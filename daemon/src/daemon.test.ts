@@ -1,7 +1,7 @@
-import { execFile, spawn } from "node:child_process";
+import { execFile, spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
@@ -10,30 +10,49 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 // Black-box tests: the real CLI and daemon processes, talking over the real socket.
 
 const main = fileURLToPath(new URL("./cli/main.ts", import.meta.url));
-const node = [process.execPath, "--disable-warning=ExperimentalWarning", main] as const;
 const run = promisify(execFile);
 
 let home: string;
-// Every daemon a test started, so none outlives it, even when the machine is slow.
-const daemons = new Set<number>();
+let marker: string;
+
+// The CLI starts its daemon with its own node flags, so this title also marks every daemon a command
+// started. A daemon that loses the lock race can still be booting when the test ends, and once the
+// winner is gone it would take the lock and outlive the test, so teardown finds daemons by title.
+const node = () => [process.execPath, "--disable-warning=ExperimentalWarning", `--title=${marker}`, main] as const;
 
 beforeEach(() => {
   // Short, because a Unix socket path must stay under about 100 bytes.
   home = mkdtempSync(join(tmpdir(), "pw-"));
+  marker = `pitwall-test-${basename(home)}`;
 });
 
 afterEach(async () => {
-  const pid = readPid();
-  if (pid !== undefined) daemons.add(pid);
-  for (const daemon of daemons) if (alive(daemon)) process.kill(daemon, "SIGTERM");
-  for (let i = 0; i < 100 && [...daemons].some(alive); i++) await sleep(50);
-  for (const daemon of daemons) if (alive(daemon)) process.kill(daemon, "SIGKILL");
-  daemons.clear();
+  for (let found = marked(); found.length > 0; found = marked()) {
+    for (const pid of found) kill(pid, "SIGTERM");
+    for (let i = 0; i < 100 && found.some(alive); i++) await sleep(50);
+    for (const pid of found) kill(pid, "SIGKILL");
+  }
   rmSync(home, { recursive: true, force: true });
 });
 
+function marked(): number[] {
+  const found = spawnSync("pgrep", ["-f", marker], { encoding: "utf8" });
+  return found.stdout.split("\n").filter(Boolean).map(Number);
+}
+
+function kill(pid: number, signal: NodeJS.Signals) {
+  try {
+    process.kill(pid, signal);
+  } catch {
+    // Already gone.
+  }
+}
+
 const env = () => ({ ...process.env, PITWALL_HOME: home });
-const pitwall = async (...args: string[]) => JSON.parse((await run(node[0], [...node.slice(1), ...args], { env: env() })).stdout) as unknown;
+const pitwall = async (...args: string[]) => {
+  const [bin, ...flags] = node();
+  return JSON.parse((await run(bin, [...flags, ...args], { env: env() })).stdout) as unknown;
+};
 const readPid = () => (existsSync(join(home, "daemon.pid")) ? Number(readFileSync(join(home, "daemon.pid"), "utf8")) : undefined);
 
 function alive(pid: number): boolean {
@@ -46,8 +65,8 @@ function alive(pid: number): boolean {
 }
 
 function daemon() {
-  const child = spawn(node[0], [...node.slice(1), "daemon"], { env: env(), stdio: ["ignore", "pipe", "pipe"] });
-  if (child.pid !== undefined) daemons.add(child.pid);
+  const [bin, ...flags] = node();
+  const child = spawn(bin, [...flags, "daemon"], { env: env(), stdio: ["ignore", "pipe", "pipe"] });
   let out = "";
   child.stdout.setEncoding("utf8").on("data", (chunk: string) => (out += chunk));
   const exit = new Promise<number | null>((resolve) => child.once("exit", resolve));
