@@ -13,6 +13,7 @@ import type { Driver } from "./drivers/driver.ts";
 import { Jobs, type DriverFactory, type Tool } from "./jobs.ts";
 import { pairedDashboard, startLink, type Link } from "./link/index.ts";
 import { defaultRoots, startTailer } from "./tailer/tailer.ts";
+import { Bridge, messageView } from "./bridge/bridge.ts";
 import { Roots } from "./roots.ts";
 import { Store } from "./store/store.ts";
 
@@ -26,7 +27,7 @@ const driverFor: Record<Tool, (sandbox: { writableRoots: readonly string[] }) =>
 };
 export const drivers: DriverFactory = (tool, sandbox) => driverFor[tool](sandbox);
 
-type Op<K extends Request["op"]> = (jobs: Jobs, request: RequestOf<K>, signal: AbortSignal, roots: Roots) => Promise<unknown>;
+type Op<K extends Request["op"]> = (jobs: Jobs, request: RequestOf<K>, signal: AbortSignal, roots: Roots, bridge?: Bridge) => Promise<unknown>;
 
 const full = async (jobs: Jobs, id: string) => {
   const job = jobs.get(id);
@@ -44,13 +45,19 @@ const ops: { [K in Request["op"]]: Op<K> } = {
     const list = jobs.list().map(async (j) => jobView(j, { branch: await jobs.branch(j.id), diff: false }));
     return { jobs: await Promise.all(list) };
   },
-  async reply(jobs, request, signal) {
-    const job = await jobs.reply(request);
+  async reply(jobs, request, signal, _roots, bridge) {
+    const job = await (bridge ? bridge.reply(request) : jobs.reply(request));
     if (request.wait) await waitForJob(jobs, job.id, request.timeout, signal);
     return full(jobs, job.id);
   },
   async stop(jobs, { job }) {
     return full(jobs, (await jobs.stop(job)).id);
+  },
+  async bridge(_jobs, request, signal, _roots, bridge) { return bridge!.call(request.call, signal); },
+  async inbox(_jobs, request, _signal, _roots, bridge) { return bridge!.inbox(request.agent, request.after); },
+  async thread(jobs, request, _signal, _roots, bridge) {
+    const job = jobs.get(request.job);
+    return { job_id: job.id, messages: bridge!.store.listMessages(job.id).map(messageView) };
   },
   async roots(_jobs, _request, _signal, roots) { return roots.list(); },
   async allow(_jobs, request, _signal, roots) { return roots.change("allow", request.path, request.agent); },
@@ -76,12 +83,12 @@ function parseJson(line: string): unknown {
 }
 
 /** Answers one request line. Every failure becomes a coded error, never a thrown one. */
-export async function answer(jobs: Jobs, line: string, signal: AbortSignal, log: (line: string) => void, roots: Roots): Promise<Response> {
+export async function answer(jobs: Jobs, line: string, signal: AbortSignal, log: (line: string) => void, roots: Roots, bridge?: Bridge): Promise<Response> {
   try {
     const request = Request.safeParse(parseJson(line));
     if (!request.success) return { ok: false, error: { code: "bad_args", message: z.prettifyError(request.error) } };
     const op = ops[request.data.op] as Op<Request["op"]>;
-    return { ok: true, result: await op(jobs, request.data, signal, roots) };
+    return { ok: true, result: await op(jobs, request.data, signal, roots, bridge) };
   } catch (error) {
     if (error instanceof PitwallError) return { ok: false, error: { code: error.code, message: error.message, ...(error.job === undefined ? {} : { job: error.job }) } };
     log(`internal error: ${error instanceof Error ? error.stack : String(error)}`);
@@ -90,7 +97,7 @@ export async function answer(jobs: Jobs, line: string, signal: AbortSignal, log:
 }
 
 /** One JSON request line in, one JSON response line out, per connection. A closed connection cancels a `--wait`. */
-function serve(jobs: Jobs, roots: Roots, log: (line: string) => void): Server {
+function serve(jobs: Jobs, roots: Roots, bridge: Bridge, log: (line: string) => void): Server {
   return createServer((socket) => {
     const abort = new AbortController();
     socket.on("close", () => abort.abort());
@@ -100,7 +107,7 @@ function serve(jobs: Jobs, roots: Roots, log: (line: string) => void): Server {
       lines.close();
       // Keep reading, and dropping, so the client's hang-up still reaches "close".
       socket.resume();
-      const response = await answer(jobs, line, abort.signal, log, roots);
+      const response = await answer(jobs, line, abort.signal, log, roots, bridge);
       if (!socket.destroyed) socket.end(`${JSON.stringify(response)}\n`);
     });
   });
@@ -170,7 +177,9 @@ export async function runDaemon(paths: Paths, log = (line: string) => console.lo
   // Only the lock holder binds the socket and writes the pid file, so any found now are stale.
   rmSync(paths.socket, { force: true });
   const store = Store.open(paths.store);
-  const jobs = new Jobs({ store, jobsDir: paths.jobs, dataHome: paths.home, config: () => loadConfig(paths.config), drivers, log });
+  let bridge: Bridge;
+  const jobs = new Jobs({ store, mcpServers: (job) => bridge.servers(job), jobsDir: paths.jobs, dataHome: paths.home, config: () => loadConfig(paths.config), drivers, log });
+  bridge = new Bridge(store, paths, jobs, log);
   jobs.reconcile();
   const roots = new Roots(paths, store);
   try {
@@ -180,7 +189,7 @@ export async function runDaemon(paths: Paths, log = (line: string) => console.lo
     // A broken config must not prevent status or stop from reaching existing jobs.
     log(error.message);
   }
-  const server = serve(jobs, roots, log);
+  const server = serve(jobs, roots, bridge, log);
   await new Promise<void>((resolve, reject) => server.once("error", reject).listen(paths.socket, resolve));
   writeFileSync(`${paths.pid}.tmp`, `${process.pid}\n`);
   renameSync(`${paths.pid}.tmp`, paths.pid);
@@ -194,6 +203,7 @@ export async function runDaemon(paths: Paths, log = (line: string) => console.lo
     server.close();
     rmSync(paths.socket, { force: true });
     rmSync(paths.pid, { force: true });
+    await bridge.close();
     await jobs.close();
     await stopServices();
     store.close();

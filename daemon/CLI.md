@@ -22,6 +22,7 @@ Starts a job: one task for one worker.
 | Flag | Default | Meaning |
 | --- | --- | --- |
 | `--worker auto\|claude\|codex` | `auto` | The worker to hire. `auto` follows [How auto picks a worker](#how-auto-picks-a-worker). |
+| `--parent <job>` | none | Records a handoff from an existing job. Only the hiring agent starts jobs. |
 | `--dir <path>` | none | A folder inside a git repo. See [Job folders](#job-folders). Without it, the job runs in an empty scratch folder. |
 | `--detach` | on | Print the job at once, in state `submitted`. |
 | `--wait` | off | Print the job when its state is `completed`, `failed`, `canceled` or `input-required`. |
@@ -78,6 +79,7 @@ Sends the worker a message. What happens depends on the job's state.
 | Flag | Default | Meaning |
 | --- | --- | --- |
 | `--wait` | off | Print the job when the worker's turn ends, instead of at once. |
+| `--message-id <id>` | generated | A stable id for retries. The same id and body are applied once. Reusing it for another job, sender or body fails with `message_conflict`. |
 | `--timeout <seconds>` | none | With `--wait` only. Stop waiting after this many seconds. Accepts positive numbers up to 2147483, including fractions. |
 | `--agent <id>` | `$PITWALL_AGENT` | Who is replying. |
 
@@ -166,6 +168,41 @@ The daemon also watches the CLIs' session log folders and records runs started w
 
 Runs the daemon in the foreground and logs to stdout. Other commands start it in the background, logging to `$PITWALL_HOME/daemon.log`. A second daemon for the same `$PITWALL_HOME` exits at once with code 0, so starting it twice leaves one daemon. Stop it with `kill $(cat ~/.pitwall/daemon.pid)`.
 
+### `pitwall inbox [--agent <id>] [--after <cursor>]`
+
+Polls the messages for jobs hired by this agent. The agent defaults to `$PITWALL_AGENT`, then `agent`. Prints up to 100 messages in insertion order, plus a numeric `cursor`. Start with `--after 0` or leave it out. Pass the returned cursor as `--after` on the next poll. Reading does not delete messages. Webhook notices use these same message ids.
+
+```json
+{
+  "messages": [{ "message_id": "job-1234:question-1", "job_id": "job-1234", "from": { "worker": "job-1234" }, "kind": "question", "body": "JSON or YAML?", "at": "2026-12-01T12:00:00.000Z" }],
+  "cursor": 12
+}
+```
+
+### `pitwall thread <job>`
+
+Prints `{"job_id": "...", "messages": [...]}` with every message in the job's thread. Messages have the same shape as inbox messages. They include questions, answers, progress notes, steering and results.
+
+### Worker questions and late answers
+
+Each worker gets a per-job MCP server with two tools: `ask({question})` and `note({body})`. It cannot hire workers or access another job's bridge. An ask records a question and sets the job to `input-required`. A timely `reply` returns through the open tool call.
+
+The tool waits 120 seconds by default. Set `askTimeoutSeconds` in `$PITWALL_HOME/config.json` to a positive number up to 540. On expiry, it tells the worker to end its turn. The job stays `input-required`. A later `reply` waits for that turn to end, then resumes the same session with the answer. A daemon restart preserves the pending question. `stop` closes the job and prevents a late resume.
+
+### Agent webhook configuration
+
+In `$PITWALL_HOME/agents.json`, map agent ids to webhook endpoints and signing secrets. This file contains webhook configuration, never CLI login credentials. Keep it private to the owner.
+
+```json
+{ "grok": { "url": "https://agent.example/wake", "secret": "replace-with-a-long-random-secret" } }
+```
+
+The daemon sends a short JSON notice for each worker question, note and result. It includes `event: "pitwall.message"`, `id`, `job`, `agent`, `kind` and `at`. Full message bodies stay in the thread and inbox. No webhook is needed when the agent polls the inbox.
+
+Headers are `X-Pitwall-Id` (the message id), `X-Pitwall-Timestamp` (Unix seconds) and `X-Pitwall-Signature` (`sha256=` followed by a hex HMAC-SHA256 of `<timestamp>.<exact request body>` using the configured secret). Verify the signature and reject timestamps older than five minutes. The exported `verifyWebhook` helper does both.
+
+Return a 2xx response after accepting a notice. Other responses and connection failures retry with increasing delays, capped at 60 seconds. Delivery state survives restarts. A response can be lost, so deduplicate by notice id. The worker's message is stored once regardless of delivery retries.
+
 ## The job object
 
 ```json
@@ -199,7 +236,7 @@ A key without a value is left out.
 | `branch` | The job's branch, for a job in a git repo. |
 | `session_id` | The tool's own session id, once the tool reports it. |
 | `requested_by` | The `--agent` that started the job. |
-| `parent` | The job this one was handed off from. Not set by any command yet. |
+| `parent` | The job this one was handed off from. Set by `run --parent <job>`. |
 | `untracked` | `true` for a run Pitwall found in the tools' own logs but did not start. Such a job takes no `reply` or `stop`. |
 | `activity` | The worker's latest step: `at`, `kind` (`message`, `tool`, `file` or `usage`) and a one-line `line`. Only in `status <job>` and single-job answers. |
 | `result` | The last finished turn. `summary` is the worker's final message, or the error when the turn failed. `files` lists every path that differs from where the job started, committed or not, relative to the repo root. `diff` is the matching `git diff`, cut at 64,000 characters. `diff` is left out of `status` lists. |
@@ -210,7 +247,7 @@ A key without a value is left out.
 | --- | --- |
 | `submitted` | Accepted. The worker's process is starting. |
 | `working` | The worker is on a turn. |
-| `input-required` | The worker asked a question and waits for a `reply`. Nothing sets this state until the ask tool lands. |
+| `input-required` | The worker asked a question and waits for a `reply`. A timed-out ask remains here until answered. |
 | `completed` | The last turn finished. A `reply` starts another. |
 | `canceled` | Stopped. Final. |
 | `failed` | The turn failed, the worker could not start, or the daemon stopped while the job ran. Final. |
@@ -257,6 +294,8 @@ Codex runs in its `workspace-write` sandbox, which keeps every `.git` folder rea
 | `job_not_found` | 1 | No job has that id. |
 | `job_closed` | 1 | The job is `canceled` or `failed`, or Pitwall did not start it, so it takes no `reply` or `stop`. |
 | `no_worker` | 1 | `--worker auto` found no worker with a working login. |
+| `bridge_denied` | 1 | A worker bridge key does not belong to the requested job. |
+| `message_conflict` | 1 | A message id was already used for a different job, sender or body. |
 | `internal` | 1 | A bug. The daemon log has the stack. |
 
 ## Files under `$PITWALL_HOME`
@@ -264,7 +303,8 @@ Codex runs in its `workspace-write` sandbox, which keeps every `.git` folder rea
 | Path | Contents |
 | --- | --- |
 | `config.json` | The `roots` allowlist. Managed by `allow` and `disallow`. |
-| `store.db` | Jobs, workers, messages and events, in SQLite. |
+| `store.db` | Jobs, workers, messages, events, pending questions and webhook delivery state, in SQLite. |
+| `agents.json` | Optional webhook endpoints and signing secrets per hiring agent. |
 | `pitwall.sock` | The daemon's socket. |
 | `daemon.pid` | The running daemon's process id. |
 | `daemon.lock` | Held by the running daemon. The OS releases it when the daemon dies, so a stale socket or pid file is replaced on the next start. |
@@ -273,6 +313,8 @@ Codex runs in its `workspace-write` sandbox, which keeps every `.git` folder rea
 | `jobs/<job>/folder.json` | The job's branch and the commit its changes are measured from. |
 
 ## Limits in this version
+
+- Codex app-server requests have a 30-second response deadline. This bounds RPC startup and acknowledgement, not the worker's model turn. Shutdown escalates signals only to the worker's own process group if it does not close gracefully.
 
 - If the daemon stops while a job runs, the next start marks that job `failed`. A completed job survives a restart, and a `reply` resumes its session.
 - `login` is always `ok`, and `plan` is `unknown`, until login checks land.

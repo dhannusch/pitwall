@@ -56,6 +56,7 @@ function prepare(db: DatabaseSync) {
     updateJob: db.prepare("UPDATE jobs SET data = ? WHERE id = ?"),
     getJob: db.prepare("SELECT data FROM jobs WHERE id = ?"),
     listJobs: db.prepare("SELECT data FROM jobs ORDER BY rowid"),
+    getMessage: db.prepare("SELECT data FROM messages WHERE id = ?"),
     insertMessage: db.prepare("INSERT INTO messages (id, data) VALUES (?, ?) ON CONFLICT (id) DO NOTHING"),
     listMessages: db.prepare("SELECT data FROM messages WHERE job = ? ORDER BY rowid"),
     insertEvent: db.prepare("INSERT INTO events (id, data) VALUES (?, ?) ON CONFLICT (id) DO NOTHING"),
@@ -65,6 +66,7 @@ function prepare(db: DatabaseSync) {
 
 export class Store {
   readonly #db: DatabaseSync;
+  #transactionId = 0;
   readonly #sql: ReturnType<typeof prepare>;
 
   private constructor(db: DatabaseSync) {
@@ -96,6 +98,22 @@ export class Store {
       throw error;
     }
     return new Store(db);
+  }
+
+  /** Shared connection for component tables; canonical job state still changes through updateJob. */
+  get database(): DatabaseSync { return this.#db; }
+
+  transaction<T>(action: () => T): T {
+    const point = `store_${++this.#transactionId}`;
+    this.#db.exec(`SAVEPOINT ${point}`);
+    try {
+      const result = action();
+      this.#db.exec(`RELEASE ${point}`);
+      return result;
+    } catch (error) {
+      this.#db.exec(`ROLLBACK TO ${point}; RELEASE ${point}`);
+      throw error;
+    }
   }
 
   get sourceId(): string {
@@ -141,8 +159,7 @@ export class Store {
   }
 
   updateJob(id: JobId, change: JobChange): Job {
-    this.#db.exec("BEGIN IMMEDIATE");
-    try {
+    return this.transaction(() => {
       const job = this.#mustGetJob(id);
       const next: Job = {
         ...job,
@@ -151,12 +168,13 @@ export class Store {
         result: change.result ?? job.result,
       };
       this.#sql.updateJob.run(JSON.stringify(next), id);
-      this.#db.exec("COMMIT");
       return next;
-    } catch (error) {
-      this.#db.exec("ROLLBACK");
-      throw error;
-    }
+    });
+  }
+
+  getMessage(id: string): Message | undefined {
+    const row = this.#sql.getMessage.get(id);
+    return row === undefined ? undefined : decodeMessage(row);
   }
 
   appendMessage(message: Message): void {

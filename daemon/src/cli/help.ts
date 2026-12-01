@@ -12,6 +12,8 @@ Usage:
   pitwall disallow <path> [--agent <id>]
   pitwall roots
   pitwall pair <dashboard-url>
+  pitwall inbox [--agent <id>] [--after <cursor>]
+  pitwall thread <job>
 
 Output:
   Each command prints one JSON value on stdout and exits 0.
@@ -51,6 +53,8 @@ Flags:
   --worker auto|claude|codex
       The worker to hire. The default, auto, picks the worker with the most room
       in its 5-hour usage window. "pitwall usage" shows the readings and the pick.
+  --parent <job>
+      Records a handoff from an existing job. Only the hiring agent starts jobs.
   --dir <path>
       A folder inside a git repo. The job gets its own git worktree on branch
       pitwall/<job>, made from the repo's current HEAD commit. Uncommitted changes
@@ -76,10 +80,18 @@ Poll "pitwall status <job>" to follow a job started with --detach.
 
 ${jobShape}`,
 
+  inbox: `pitwall inbox [--agent <id>] [--after <cursor>]
+
+Prints up to 100 messages for this agent as {"messages": [...], "cursor": 12}.
+Pass the returned cursor as --after to avoid repeats. Reading never deletes a message.`,
+  thread: `pitwall thread <job>
+
+Prints {"job_id": "...", "messages": [...]} in thread order.`,
   reply: `pitwall reply <job> <message> [flags]
 
 Sends the worker a message. Quote the message. Pass "-" to read it from stdin.
   working or submitted: steers the current turn.
+  input-required: answers the pending ask, or resumes the session when the answer is late.
   completed: starts a new turn in the same session, and the job moves back to working.
   canceled or failed: refused with code job_closed. Start a new job instead.
 
@@ -92,6 +104,7 @@ Flags:
   --agent <id>
       Who is replying. Defaults to $PITWALL_AGENT, then "agent".
 
+Use --message-id <id> for a reply that may be retried. The same id and body are applied once.
 Prints the job.`,
 
   stop: `pitwall stop <job>

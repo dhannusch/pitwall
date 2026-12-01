@@ -439,3 +439,33 @@ describe("daemon shutdown", () => {
     expect(jobs.get(job.id).state).toBe("failed");
   });
 });
+
+
+describe("handoff parent", () => {
+  withJobs();
+  it("records an existing parent and rejects an unknown one before creating a job", async () => {
+    const { job } = await started();
+    const child = await jobs.run(runRequest({ parent: job.id }));
+    expect(child.parent).toBe(job.id);
+    const count = jobs.list().length;
+    await expect(jobs.run(runRequest({ parent: "missing-parent" }))).rejects.toMatchObject({ code: "job_not_found" });
+    expect(jobs.list()).toHaveLength(count);
+  });
+});
+
+
+describe("stopping during startup", () => {
+  withJobs();
+  it("closes a worker whose start promise has not resolved", async () => {
+    const driver = new FakeDriver("codex", []);
+    let starting = false;
+    driver.start = async () => { starting = true; await new Promise<void>(() => {}); };
+    drivers.push(driver);
+    jobs = new Jobs({ store, jobsDir: join(root, "jobs"), config: () => ({ roots: [repo] }), drivers: () => driver });
+    const job = await jobs.run(runRequest());
+    await until(() => starting, Boolean, "driver startup");
+    expect((await jobs.stop(job.id)).state).toBe("canceled");
+    await sleep(20);
+    expect(driver.closed).toBe(true);
+  });
+});

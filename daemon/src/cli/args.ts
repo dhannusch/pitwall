@@ -51,6 +51,7 @@ const specs: Record<string, Spec> = {
     options: {
       worker: { type: "string", default: "auto" },
       dir: { type: "string" },
+      parent: { type: "string" },
       detach: { type: "boolean" },
       wait: { type: "boolean" },
       timeout: { type: "string" },
@@ -68,6 +69,7 @@ const specs: Record<string, Spec> = {
         dir: dir === undefined ? undefined : resolve(ctx.cwd, expandHome(dir)),
         agent: agent(values, ctx),
         wait: values.wait === true,
+        ...(string(values, "parent") === undefined ? {} : { parent: string(values, "parent") }),
         ...timeout(values),
       });
     },
@@ -80,10 +82,10 @@ const specs: Record<string, Spec> = {
     },
   },
   reply: {
-    options: { wait: { type: "boolean" }, timeout: { type: "string" }, agent: { type: "string" } },
+    options: { "message-id": { type: "string" }, wait: { type: "boolean" }, timeout: { type: "string" }, agent: { type: "string" } },
     build: (values, [job, ...rest], ctx) => {
       if (job === undefined) throw bad("reply needs a job id and a message");
-      return call({ op: "reply", job, text: text(rest, "message", ctx), agent: agent(values, ctx), wait: values.wait === true, ...timeout(values) });
+      return call({ op: "reply", job, text: text(rest, "message", ctx), agent: agent(values, ctx), wait: values.wait === true, ...(string(values, "message-id") === undefined ? {} : { messageId: string(values, "message-id") }), ...timeout(values) });
     },
   },
   stop: { options: {}, build: (_, positionals) => call({ op: "stop", job: jobArg(positionals, "stop") }) },
@@ -92,6 +94,16 @@ const specs: Record<string, Spec> = {
     build: (_, positionals) => {
       if (positionals.length > 0) throw bad("usage takes no arguments");
       return call({ op: "usage" });
+    },
+  },
+  thread: { options: {}, build: (_, positionals) => call({ op: "thread", job: jobArg(positionals, "thread") }) },
+  inbox: {
+    options: { agent: { type: "string" }, after: { type: "string" } },
+    build: (values, positionals, ctx) => {
+      const raw = string(values, "after") ?? "0";
+      const after = Number(raw);
+      if (positionals.length || !/^\d+$/.test(raw) || !Number.isSafeInteger(after)) throw bad("inbox takes --agent <id> and --after <cursor>");
+      return call({ op: "inbox", agent: agent(values, ctx), after });
     },
   },
   roots: {
@@ -134,7 +146,7 @@ export function parseCommand(argv: readonly string[], ctx: ArgsContext): Command
   if (name === undefined || name === "--help" || name === "-h") return { kind: "help", text: helpFor() };
   if (name === "help") return { kind: "help", text: helpFor(rest[0]) };
   const spec = specs[name];
-  if (!spec) throw bad(`unknown command ${name}. Commands: run, status, reply, stop, usage, allow, disallow, roots. Run pitwall --help.`);
+  if (!spec) throw bad(`unknown command ${name}. Commands: run, status, reply, stop, usage, allow, disallow, roots, pair, inbox, thread. Run pitwall --help.`);
   if (rest.includes("--help") || rest.includes("-h")) return { kind: "help", text: helpFor(name) };
   let parsed: { values: Values; positionals: string[] };
   try {

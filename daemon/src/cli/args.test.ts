@@ -104,3 +104,14 @@ describe("pair", () => {
     }
   });
 });
+
+
+describe("bridge agent commands", () => {
+  it("parses inbox cursors, threads, stable replies and handoffs", () => {
+    expect(request("inbox", "--agent", "grok", "--after", "12")).toEqual({ op: "inbox", agent: "grok", after: 12 });
+    expect(request("thread", "job-1")).toEqual({ op: "thread", job: "job-1" });
+    expect(request("reply", "job-1", "yes", "--message-id", "answer-1")).toMatchObject({ messageId: "answer-1" });
+    expect(request("run", "continue", "--parent", "job-1")).toMatchObject({ parent: "job-1" });
+    expect(() => request("inbox", "--after", "-1")).toThrow(expect.objectContaining({ code: "bad_args" }));
+  });
+});

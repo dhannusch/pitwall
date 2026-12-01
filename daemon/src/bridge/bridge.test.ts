@@ -1,0 +1,178 @@
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { createServer } from "node:http";
+import { Readable } from "node:stream";
+import { setTimeout as sleep } from "node:timers/promises";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { AgentId, BridgeCall, JobId, MessageId } from "@pitwall/protocol";
+import { loadConfig, pitwallPaths } from "../config.ts";
+import type { Driver, DriverEvent, DriverStart } from "../drivers/driver.ts";
+import { Jobs } from "../jobs.ts";
+import { Store } from "../store/store.ts";
+import { Bridge } from "./bridge.ts";
+import { signWebhook, verifyWebhook } from "./webhooks.ts";
+
+class Worker implements Driver {
+  stream = new Readable({ objectMode: true, read() {} });
+  events: AsyncIterable<DriverEvent> = this.stream;
+  sessionId = "session-1";
+  input?: DriverStart;
+  sent: string[] = [];
+  async start(input: DriverStart) { this.input = input; }
+  async send(text: string) { this.sent.push(text); }
+  async interrupt() { this.stream.push({ type: "turn-end", outcome: "canceled", text: "" }); }
+  async close() { this.stream.push(null); }
+  end(text = "done") { this.stream.push({ type: "turn-end", outcome: "completed", text }); }
+}
+let home: string;
+let store: Store;
+let jobs: Jobs;
+let bridge: Bridge;
+let worker: Worker;
+let id: string;
+let paths: ReturnType<typeof pitwallPaths>;
+const until = async (test: () => boolean) => {
+  for (let i = 0; i < 300; i++) { if (test()) return; await sleep(10); }
+  throw new Error("condition did not settle");
+};
+beforeEach(async () => {
+  home = mkdtempSync(join(tmpdir(), "pw-bridge-"));
+  paths = pitwallPaths({ PITWALL_HOME: home });
+  mkdirSync(paths.jobs);
+  writeFileSync(paths.config, JSON.stringify({ roots: [], askTimeoutSeconds: 0.05 }));
+  store = Store.open(paths.store);
+  worker = new Worker();
+  jobs = new Jobs({ store, jobsDir: paths.jobs, config: () => loadConfig(paths.config), drivers: () => worker, mcpServers: (job) => bridge.servers(job) });
+  bridge = new Bridge(store, paths, jobs, () => {});
+  jobs.reconcile();
+  id = (await jobs.run({ op: "run", task: "ask a question", agent: "grok", worker: "claude", wait: false })).id;
+  await until(() => jobs.get(id).state === "working");
+});
+afterEach(async () => {
+  await bridge.close();
+  await jobs.close();
+  await sleep(20);
+  store.close();
+  rmSync(home, { recursive: true, force: true });
+});
+const call = (kind: "ask" | "note", text = "JSON or YAML?", callId = "question-1") => BridgeCall.parse({
+  job: id, key: worker.input!.mcpServers[0]!.env.PITWALL_BRIDGE_KEY, id: callId, kind, text,
+});
+const reply = (text = "Use YAML.", messageId = "answer-1") => bridge.reply({ op: "reply", job: id, text, agent: "grok", wait: false, messageId });
+
+describe("worker bridge", () => {
+  it("records each note once and refuses the wrong job key", async () => {
+    await bridge.call(call("note", "working"), new AbortController().signal);
+    await bridge.call(call("note", "working"), new AbortController().signal);
+    expect(store.listMessages(jobs.get(id).id)).toHaveLength(1);
+    await expect(bridge.call({ ...call("note"), key: "wrong" }, new AbortController().signal)).rejects.toMatchObject({ code: "bridge_denied" });
+    await expect(bridge.call(call("note", "changed"), new AbortController().signal)).rejects.toMatchObject({ code: "message_conflict" });
+    expect(bridge.inbox("other", 0).messages).toEqual([]);
+    const inbox = bridge.inbox("grok", 0);
+    expect(inbox.messages).toHaveLength(1);
+    expect(bridge.inbox("grok", inbox.cursor).messages).toEqual([]);
+  });
+
+  it("returns a timely answer through the open tool without steering the worker", async () => {
+    const waiting = bridge.call(call("ask"), new AbortController().signal);
+    expect(jobs.get(id).state).toBe("input-required");
+    await reply();
+    expect(await waiting).toEqual({ answer: "Use YAML." });
+    expect(jobs.get(id).state).toBe("working");
+    expect(worker.sent).toEqual([]);
+    await reply();
+    expect(worker.sent).toEqual([]);
+    expect(await bridge.call(call("ask"), new AbortController().signal)).toEqual({ answer: "Use YAML." });
+    expect(store.listMessages(jobs.get(id).id)).toHaveLength(2);
+    await expect(reply("Use JSON.")).rejects.toMatchObject({ code: "message_conflict" });
+  });
+
+  it("resumes after timeout once the old turn ends and keeps the question state until answered", async () => {
+    expect(await bridge.call(call("ask"), new AbortController().signal)).toMatchObject({ waiting: true });
+    expect(jobs.get(id).state).toBe("input-required");
+    const answering = reply();
+    await sleep(20);
+    expect(worker.sent).toEqual([]);
+    worker.end("waiting for the agent");
+    await answering;
+    expect(worker.sent).toEqual(["Answer to your question: Use YAML."]);
+    expect(jobs.get(id).state).toBe("working");
+    worker.end();
+    expect((await jobs.settled(id)).state).toBe("completed");
+    expect(store.listMessages(jobs.get(id).id).filter((m) => m.kind === "answer")).toHaveLength(1);
+  });
+
+  it("handles an answer after the worker has already ended its turn", async () => {
+    await bridge.call(call("ask"), new AbortController().signal);
+    worker.end("waiting");
+    await until(() => jobs.get(id).result?.summary === "waiting");
+    expect(jobs.get(id).state).toBe("input-required");
+    await reply();
+    expect(worker.sent).toHaveLength(1);
+  });
+
+  it("resumes the saved session after a daemon restart while waiting for input", async () => {
+    const waiting = bridge.call(call("ask"), new AbortController().signal);
+    await bridge.close();
+    expect(await waiting).toMatchObject({ waiting: true });
+    await jobs.close();
+    worker = new Worker();
+    jobs = new Jobs({ store, jobsDir: paths.jobs, config: () => loadConfig(paths.config), drivers: () => worker, mcpServers: (job) => bridge.servers(job) });
+    bridge = new Bridge(store, paths, jobs, () => {});
+    jobs.reconcile();
+    await reply();
+    await until(() => worker.input !== undefined);
+    expect(worker.input!.sessionId).toBe("session-1");
+    expect(worker.input!.task).toBe("Answer to your question: Use YAML.");
+  });
+
+  it("retries signed webhook notices with the same id after an HTTP failure", async () => {
+    const received: { id: string; valid: boolean }[] = [];
+    const secret = "fixture-webhook-secret-123456";
+    const server = createServer(async (req, res) => {
+      let body = "";
+      for await (const chunk of req) body += chunk;
+      received.push({ id: JSON.parse(body).id, valid: verifyWebhook(secret, String(req.headers["x-pitwall-timestamp"]), body, String(req.headers["x-pitwall-signature"])) });
+      res.writeHead(received.length === 1 ? 503 : 200).end();
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    try {
+      const address = server.address() as { port: number };
+      writeFileSync(join(home, "agents.json"), JSON.stringify({ grok: { url: `http://127.0.0.1:${address.port}/wake`, secret } }));
+      await bridge.call(call("note", "ready"), new AbortController().signal);
+      await until(() => received.length >= 2);
+      expect(received[0]!.id).toBe(received[1]!.id);
+      expect(received.every((r) => r.valid)).toBe(true);
+      expect(store.listMessages(jobs.get(id).id)).toHaveLength(1);
+    } finally { await new Promise<void>((resolve) => server.close(() => resolve())); }
+  });
+
+  it("refuses a reply id that belongs to another job", async () => {
+    store.appendMessage({ id: MessageId.parse("other-answer"), job: JobId.parse("another-job"), from: { agent: AgentId.parse("grok") }, kind: "answer", body: "Use YAML.", at: new Date() });
+    await expect(reply("Use YAML.", "other-answer")).rejects.toMatchObject({ code: "message_conflict" });
+    expect(worker.sent).toEqual([]);
+  });
+
+  it("expires a disconnected tool and does not resume after stop", async () => {
+    const signal = new AbortController();
+    const waiting = bridge.call(call("ask"), signal.signal);
+    signal.abort();
+    expect(await waiting).toMatchObject({ waiting: true });
+    await jobs.stop(id);
+    await expect(reply()).rejects.toMatchObject({ code: "job_closed" });
+    expect(worker.sent).toEqual([]);
+  });
+});
+
+describe("webhook signatures", () => {
+  it("authenticates the timestamp and exact body and rejects stale notices", () => {
+    const timestamp = String(Math.floor(Date.now() / 1000));
+    const body = '{"id":"message-1"}';
+    const signature = signWebhook("a-secret-at-least-16-characters", timestamp, body);
+    expect(verifyWebhook("a-secret-at-least-16-characters", timestamp, body, signature)).toBe(true);
+    expect(verifyWebhook("a-secret-at-least-16-characters", timestamp, `${body} `, signature)).toBe(false);
+    expect(verifyWebhook("different-secret", timestamp, body, signature)).toBe(false);
+    expect(verifyWebhook("a-secret-at-least-16-characters", timestamp, body, signature, Date.now() + 301000)).toBe(false);
+  });
+});

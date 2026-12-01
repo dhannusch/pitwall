@@ -1,6 +1,6 @@
 # Pitwall design
 
-Status: draft for discussion. Nothing here is built yet, except the throwaway spike in `spike/`.
+Status: v0 implementation in progress. See [HANDOFF.md](HANDOFF.md) for landed work and current checks.
 
 ## What Pitwall is
 

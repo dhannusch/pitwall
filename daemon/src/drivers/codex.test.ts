@@ -220,3 +220,14 @@ describe("CodexDriver on edited recordings", () => {
     await expect(run.driver.send("still there?")).rejects.toThrow();
   });
 });
+
+
+describe("unresponsive app-server requests", () => {
+  it("bounds startup when the installed process does not answer", async () => {
+    const stalled = join(dir, "stalled.mjs");
+    writeFileSync(stalled, "process.stdin.resume(); process.on('SIGTERM', () => {}); setInterval(() => {}, 1000);\n");
+    const driver = new CodexDriver({ command: [process.execPath, stalled], requestTimeoutMs: 50, closeGraceMs: 50 });
+    await expect(driver.start({ task: "hi", dir, mcpServers: [] })).rejects.toThrow("initialize timed out");
+    await driver.close();
+  });
+});

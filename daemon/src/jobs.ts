@@ -24,7 +24,7 @@ import {
 } from "@pitwall/protocol";
 import { allowedDir, type Config } from "./config.ts";
 import { PitwallError, type RequestOf } from "./cli/wire.ts";
-import type { Driver, DriverEvent, TurnOutcome } from "./drivers/driver.ts";
+import type { McpServer, Driver, DriverEvent, TurnOutcome } from "./drivers/driver.ts";
 import type { JobChange, Store } from "./store/store.ts";
 import { applyMove, IllegalMove, type JobMove } from "./store/transitions.ts";
 
@@ -254,7 +254,7 @@ const rules: { [T in JobInput["type"]]: Rule<Extract<JobInput, { type: T }>> } =
     return [
       { kind: "job", change: { move, result: { summary: text, ...changes } } },
       ...(text ? [{ kind: "message", message: result } as const] : []),
-      { kind: "run", next: runAfter(move ? applyMove(job, move) : job.state) },
+      { kind: "run", next: job.state === "input-required" && outcome === "completed" ? "idle" : runAfter(move ? applyMove(job, move) : job.state) },
     ];
   },
 
@@ -281,6 +281,7 @@ export type JobsOptions = {
   jobsDir: string;
   dataHome?: string;
   config: () => Config;
+  mcpServers?: (job: Job) => readonly McpServer[];
   drivers: DriverFactory;
   now?: () => Date;
   idleCloseMs?: number;
@@ -301,6 +302,7 @@ const replyPlans: Partial<Record<JobState, { kind: Message["kind"]; move?: JobMo
 class Run {
   readonly driver: Promise<Driver>;
   instance: Driver | undefined;
+  active = true;
   idle: NodeJS.Timeout | undefined;
   constructor(start: (run: Run) => Promise<Driver>) {
     this.driver = start(this);
@@ -313,6 +315,7 @@ export class Jobs {
   readonly #jobsDir: string;
   readonly #dataHome: string | undefined;
   readonly #config: () => Config;
+  readonly #mcpServers: (job: Job) => readonly McpServer[];
   readonly #drivers: DriverFactory;
   readonly #now: () => Date;
   readonly #idleCloseMs: number;
@@ -321,11 +324,12 @@ export class Jobs {
   readonly #folders = new Map<JobId, Folder | undefined>();
   readonly #changed = new EventEmitter().setMaxListeners(0);
 
-  constructor({ store, jobsDir, dataHome, config, drivers, now = () => new Date(), idleCloseMs = IDLE_CLOSE_MS, log = () => {} }: JobsOptions) {
+  constructor({ store, jobsDir, dataHome, config, mcpServers = () => [], drivers, now = () => new Date(), idleCloseMs = IDLE_CLOSE_MS, log = () => {} }: JobsOptions) {
     this.#store = store;
     this.#jobsDir = jobsDir;
     this.#dataHome = dataHome;
     this.#config = config;
+    this.#mcpServers = mcpServers;
     this.#drivers = drivers;
     this.#now = now;
     this.#idleCloseMs = idleCloseMs;
@@ -335,6 +339,32 @@ export class Jobs {
   /** Closes child processes before the daemon closes its store. Unfinished jobs reconcile on restart. */
   async close(): Promise<void> {
     await Promise.all([...this.#runs].map(([id, run]) => this.#retire(id, run)));
+  }
+
+  requireInput(id: string): void { this.#update(this.get(id).id, { move: "ask" }); }
+
+  acceptAnswer(id: string): void {
+    const job = this.get(id);
+    if (job.state !== "input-required" && job.state !== "working") throw closed(job);
+    this.#update(job.id, { move: "answer" });
+  }
+
+  async answerInput(id: string, text?: string): Promise<Job> {
+    const job = this.get(id);
+    this.acceptAnswer(id);
+    if (text !== undefined) await this.#deliver(job.id, text);
+    return this.get(id);
+  }
+
+  whenIdle(id: string, signal: AbortSignal): Promise<void> {
+    const jobId = this.get(id).id;
+    return new Promise((resolve) => {
+      const check = () => { if (!this.#runs.get(jobId)?.active || signal.aborted) finish(); };
+      const finish = () => { this.#changed.off(jobId, check); signal.removeEventListener("abort", finish); resolve(); };
+      this.#changed.on(jobId, check);
+      signal.addEventListener("abort", finish);
+      check();
+    });
   }
 
   /** Registers the workers and fails the jobs a previous daemon left running. Run once, before serving. */
@@ -350,22 +380,30 @@ export class Jobs {
     }
   }
 
-  async run({ task, worker, dir, agent }: RequestOf<"run">): Promise<Job> {
+  async run({ task, worker, dir, agent, parent }: RequestOf<"run">): Promise<Job> {
+    if (parent !== undefined) this.get(parent);
     const allowed = dir === undefined ? undefined : allowedDir(dir, this.#config().roots, this.#dataHome);
     const workerId = worker === "auto" ? pickWorker(this.#store.listWorkers(), this.#now()) : WorkerId.parse(worker);
     const id = JobId.parse(`job-${randomBytes(4).toString("hex")}`);
     const folder = await prepareFolder(this.#jobsDir, id, allowed);
     this.#folders.set(id, folder);
-    const job = this.#store.createJob({ id, requestedBy: AgentId.parse(agent), worker: workerId, task, dir: folder.workdir });
+    const job = this.#store.createJob({ id, requestedBy: AgentId.parse(agent), worker: workerId, parent: parent === undefined ? undefined : JobId.parse(parent), task, dir: folder.workdir });
     this.#launch(job, task, undefined);
     return job;
   }
 
-  async reply({ job: id, text, agent }: RequestOf<"reply">): Promise<Job> {
+  async reply({ job: id, text, agent, messageId }: RequestOf<"reply">): Promise<Job> {
     const job = this.get(id);
+    if (messageId !== undefined) {
+      const old = this.#store.getMessage(messageId);
+      if (old) {
+        if (old.job !== job.id || old.body !== text || !("agent" in old.from) || old.from.agent !== agent) throw new PitwallError("message_conflict", "message id was already used");
+        return job;
+      }
+    }
     const plan = job.untracked ? undefined : replyPlans[job.state];
     if (plan === undefined) throw closed(job);
-    const note: Message = { id: MessageId.parse(randomUUID()), job: job.id, from: { agent: AgentId.parse(agent) }, kind: plan.kind, body: text, at: this.#now() };
+    const note: Message = { id: MessageId.parse(messageId ?? randomUUID()), job: job.id, from: { agent: AgentId.parse(agent) }, kind: plan.kind, body: text, at: this.#now() };
     this.#store.appendMessage(note);
     if (plan.move) this.#update(job.id, { move: plan.move });
     await this.#deliver(job.id, text);
@@ -377,7 +415,9 @@ export class Jobs {
     const job = this.get(id);
     if (job.untracked) throw closed(job);
     const run = this.#runs.get(job.id);
-    const driver = run && runningStates.includes(job.state) ? await run.driver.catch(() => undefined) : undefined;
+    const driver = run && runningStates.includes(job.state)
+      ? run.instance ?? await Promise.race([run.driver.catch(() => undefined), sleep(STOP_GRACE_MS).then(() => undefined)])
+      : undefined;
     if (driver) {
       await Promise.race([driver.interrupt().catch(() => {}), sleep(STOP_GRACE_MS)]);
       await this.settled(job.id, { timeoutMs: STOP_GRACE_MS });
@@ -476,7 +516,7 @@ export class Jobs {
     if (this.#runs.get(job.id) !== run) throw new Error("job retired before driver start");
     run.instance = driver;
     void this.#consume(job.id, run, driver);
-    await driver.start({ task, dir: job.dir, sessionId, mcpServers: [] });
+    await driver.start({ task, dir: job.dir, sessionId, mcpServers: this.#mcpServers(job) });
     this.#input(job.id, run, driver, { type: "started" });
     return driver;
   }
@@ -492,6 +532,7 @@ export class Jobs {
     } finally {
       clearTimeout(run.idle);
       if (this.#runs.get(id) === run) this.#runs.delete(id);
+      this.#changed.emit(id);
     }
   }
 
@@ -527,6 +568,8 @@ export class Jobs {
 
   #runNext(id: JobId, run: Run, next: RunNext): void {
     clearTimeout(run.idle);
+    run.active = next === "busy";
+    this.#changed.emit(id);
     run.idle = undefined;
     if (next === "idle") run.idle = setTimeout(() => this.#retire(id, run), this.#idleCloseMs).unref();
     if (next === "done") this.#retire(id, run);
@@ -535,6 +578,7 @@ export class Jobs {
   #retire(id: JobId, run: Run): Promise<void> {
     clearTimeout(run.idle);
     if (this.#runs.get(id) === run) this.#runs.delete(id);
+    this.#changed.emit(id);
     const closing = run.instance ? run.instance.close() : run.driver.then((driver) => driver.close(), () => undefined);
     return closing.catch((error) => this.#log(`job ${id}: close failed: ${message(error)}`));
   }

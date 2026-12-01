@@ -23,11 +23,11 @@ import type {
 import type { Driver, DriverEvent, DriverStart, McpServer, TurnOutcome } from "./driver.ts";
 import { workerEnv } from "./env.ts";
 
-export type CodexDriverOptions = { command?: readonly string[] };
+export type CodexDriverOptions = { command?: readonly string[]; requestTimeoutMs?: number; closeGraceMs?: number };
 
 type Activity = [kind: Event["kind"], line: string];
 type ItemTable = { [T in ThreadItem["type"]]?: (item: Extract<ThreadItem, { type: T }>, dir: string) => Activity[] };
-type Pending = { method: string; resolve: (result: unknown) => void; reject: (error: Error) => void };
+type Pending = { timer: NodeJS.Timeout; method: string; resolve: (result: unknown) => void; reject: (error: Error) => void };
 
 const MCP_TOOL_TIMEOUT_SEC = 600;
 const CLOSE_GRACE_MS = 5000;
@@ -94,6 +94,8 @@ const mcpConfig = (servers: readonly McpServer[]) => ({
 
 export class CodexDriver implements Driver {
   readonly #command: readonly string[];
+  readonly #requestTimeoutMs: number;
+  readonly #closeGraceMs: number;
   readonly #out = new Readable({ objectMode: true, read() {} });
   readonly events: AsyncIterable<DriverEvent> = this.#out;
   readonly #pending = new Map<RequestId, Pending>();
@@ -110,8 +112,10 @@ export class CodexDriver implements Driver {
   #turn: { id: string; text: string } | undefined;
   #endedTurn: string | undefined;
 
-  constructor({ command = ["codex"] }: CodexDriverOptions = {}) {
+  constructor({ command = ["codex"], requestTimeoutMs = 30000, closeGraceMs = CLOSE_GRACE_MS }: CodexDriverOptions = {}) {
     this.#command = command;
+    this.#requestTimeoutMs = requestTimeoutMs;
+    this.#closeGraceMs = closeGraceMs;
   }
 
   get sessionId(): string | undefined {
@@ -121,7 +125,7 @@ export class CodexDriver implements Driver {
   async start({ task, dir, sessionId, mcpServers }: DriverStart): Promise<void> {
     this.#dir = dir;
     const [bin = "codex", ...prefix] = this.#command;
-    const proc = spawn(bin, [...prefix, "app-server"], { cwd: dir, env: workerEnv(process.env, []), stdio: "pipe" });
+    const proc = spawn(bin, [...prefix, "app-server"], { cwd: dir, env: workerEnv(process.env, []), stdio: "pipe", detached: process.platform !== "win32" });
     this.#proc = proc;
     this.#exited = new Promise((resolve) => {
       proc.on("error", (error) => resolve(this.#finish(`could not run codex: ${error.message}`)));
@@ -195,9 +199,17 @@ export class CodexDriver implements Driver {
     if (!proc) return;
     this.#closing = true;
     proc.stdin.end();
-    const kill = setTimeout(() => proc.kill("SIGTERM"), CLOSE_GRACE_MS);
+    const kill = (signal: NodeJS.Signals) => {
+      try {
+        if (process.platform !== "win32" && proc.pid !== undefined) process.kill(-proc.pid, signal);
+        else proc.kill(signal);
+      } catch { /* The worker may have exited between the timer and the signal. */ }
+    };
+    const term = setTimeout(() => kill("SIGTERM"), this.#closeGraceMs);
+    const force = setTimeout(() => kill("SIGKILL"), this.#closeGraceMs * 2);
     await this.#exited;
-    clearTimeout(kill);
+    clearTimeout(term);
+    clearTimeout(force);
   }
 
   readonly #notifications: { [M in keyof ServerNotifications]: (params: ServerNotifications[M]) => void } = {
@@ -236,6 +248,7 @@ export class CodexDriver implements Driver {
   #onResponse(message: JsonRpcResponse | JsonRpcError) {
     const pending = this.#pending.get(message.id);
     if (!pending) return;
+    clearTimeout(pending.timer);
     this.#pending.delete(message.id);
     if ("error" in message) pending.reject(new Error(`${pending.method}: ${message.error.message}`));
     else pending.resolve(message.result);
@@ -298,9 +311,13 @@ export class CodexDriver implements Driver {
     if (this.#exit) return Promise.reject(this.#exit);
     const id = this.#nextId++;
     this.#write({ id, method, params });
-    return new Promise((resolve, reject) =>
-      this.#pending.set(id, { method, resolve: resolve as (result: unknown) => void, reject }),
-    );
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        this.#pending.delete(id);
+        reject(new Error(`${method} timed out after ${this.#requestTimeoutMs} ms`));
+      }, this.#requestTimeoutMs).unref();
+      this.#pending.set(id, { method, timer, resolve: resolve as (result: unknown) => void, reject });
+    });
   }
 
   #write(message: JsonRpcMessage) {
@@ -315,7 +332,7 @@ export class CodexDriver implements Driver {
     this.#turn = undefined;
     this.#exit = error;
     this.#out.push(null);
-    for (const pending of this.#pending.values()) pending.reject(error);
+    for (const pending of this.#pending.values()) { clearTimeout(pending.timer); pending.reject(error); }
     this.#pending.clear();
   }
 }

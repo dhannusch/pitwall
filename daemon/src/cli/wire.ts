@@ -1,9 +1,12 @@
+import { BridgeCall } from "@pitwall/protocol";
 import { z } from "zod";
 
 export const errorCodes = [
   "bad_args",
   "bad_config",
   "wait_timeout",
+  "bridge_denied",
+  "message_conflict",
   "daemon_unavailable",
   "dir_not_found",
   "dir_not_allowed",
@@ -40,14 +43,18 @@ export const Request = z.discriminatedUnion("op", [
     task: text,
     worker: WorkerChoice,
     dir: z.string().optional(),
+    parent: text.optional(),
     agent: text,
     wait: z.boolean(),
     timeout,
   }).refine((r) => r.timeout === undefined || r.wait, "timeout requires wait"),
   z.object({ op: z.literal("status"), job: text.optional() }),
-  z.object({ op: z.literal("reply"), job: text, text, agent: text, wait: z.boolean(), timeout }).refine((r) => r.timeout === undefined || r.wait, "timeout requires wait"),
+  z.object({ op: z.literal("reply"), job: text, text, agent: text, wait: z.boolean(), timeout, messageId: text.optional() }).refine((r) => r.timeout === undefined || r.wait, "timeout requires wait"),
   z.object({ op: z.literal("stop"), job: text }),
   z.object({ op: z.literal("usage") }),
+  z.object({ op: z.literal("bridge"), call: BridgeCall }),
+  z.object({ op: z.literal("inbox"), agent: text, after: z.int().nonnegative().default(0) }),
+  z.object({ op: z.literal("thread"), job: text }),
   z.object({ op: z.literal("roots") }),
   z.object({ op: z.literal("allow"), path: text, agent: text }),
   z.object({ op: z.literal("disallow"), path: text, agent: text }),

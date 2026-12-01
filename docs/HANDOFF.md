@@ -11,6 +11,8 @@ Updated 2026-12-01. Whoever picks this up next, Claude Code or Codex, starts her
 | P3 | 873a109 | Claude driver (`claude -p` stream-json) |
 | P4 | fd0d797 | Codex driver (`codex app-server`) |
 | P5 | 1b13bea, 10799d1, 5ed06df | CLI, local daemon, folder management and wait timeouts |
+| P6 | `codex/bridge` | Ask, note, threads, inbox, signed webhooks and late answers |
+| Integration | 9b315d3 | Tailer, pairing and durable dashboard streaming in the daemon |
 | | 99fa3c1, 16586eb | Shared env scrub, spike removed |
 | P7 | 3c990e2 | Log tailer for runs started without Pitwall |
 | P8 | 38bdcd0 | Dashboard base: sign-in, pairing, daemon link, secret masking |
@@ -19,7 +21,7 @@ Updated 2026-12-01. Whoever picks this up next, Claude Code or Codex, starts her
 
 ## In flight
 
-P5 and the P7/P8 daemon integration are complete. The owner approved P5 on 2026-12-01. The next change is P6, the bridge.
+P6 is complete. The next work is floor mockups. The owner must choose a direction before P9 starts.
 
 P5 includes `allow`, `disallow`, `roots`, protected-folder checks, durable root-change audit events, and `--timeout` for `run --wait` and `reply --wait`. A timeout exits 1 with `wait_timeout` and the current job in `error.job`; the job keeps running. See [daemon/CLI.md](../daemon/CLI.md).
 
@@ -38,7 +40,7 @@ For another Linux CLI check: `docker exec pitwall-live npm run cli-live -w @pitw
 
 Branches and worktrees:
 
-- `main` and `p5-review` include the landed P5. Review worktree: `/private/var/folders/d1/9r8sfj9j7v1_npf5hhbrfbq80000gn/T/p5-review`.
+- `main` includes P6 and the integration. `p5-review` is the historical P5 review branch. Review worktree: `/private/var/folders/d1/9r8sfj9j7v1_npf5hhbrfbq80000gn/T/p5-review`.
 - `p5-cli` at 4e684ff is the original P5 build. Worktree: `.claude/worktrees/agent-a7c6d887ccf86bdb3`.
 - `p5-review-roots` at eedb8d4 is a separate implementation in `/private/var/folders/d1/9r8sfj9j7v1_npf5hhbrfbq80000gn/T/p5-roots`. It was clean when checked and was left untouched. It is not part of this landing.
 
@@ -50,11 +52,22 @@ Verified on macOS and Linux: typecheck and all 235 tests. The Linux real-daemon 
 
 One Codex scratch request timed out at 90 seconds without model output. A separate tiny scratch retry completed normally. The live integration's tracked worker was Claude; both tools were checked as direct runs. No authentication data was inspected.
 
+## P6 bridge
+
+Each job gets its own stdio MCP server with only `ask` and `note`. A job capability binds calls to that job. Questions, answers, notes, results and handoff parents are durable. The CLI adds `inbox`, `thread`, `run --parent`, and `reply --message-id` for idempotent retries. See [daemon/CLI.md](../daemon/CLI.md) for formats and webhook configuration.
+
+An ask waits 120 seconds by default (`config.json` can set `askTimeoutSeconds`, up to 540). A timely answer returns through the tool. On timeout, the worker is told to end its turn, and the job stays `input-required`. A late answer waits for that turn to end, then resumes the same session. Pending questions survive daemon restarts. Stop prevents a late resume.
+
+Optional `agents.json` maps hiring agents to webhook URLs and signing secrets. Short notices are signed with timestamped HMAC-SHA256 and retried from a durable queue until a 2xx response. Receivers deduplicate by message id; full text stays in the thread and inbox. Dashboard streaming picks up these messages through the existing store feed.
+
+Checks: typecheck and all 250 tests passed on macOS and Linux. Linux bridge live checks passed 25/25: timely and late answers on both workers, same-session continuation, exact YAML output, notes, repeated answers, inbox cursors and signed webhook retries. Run `docker exec pitwall-live node daemon/scripts/bridge-live.ts`.
+
+The normal CLI regression passed Claude's cases before a Codex resume stalled. The clean Codex rerun passed 28/28, including restart/resume. That failure exposed unbounded app-server startup and shutdown: RPC responses now have a 30-second deadline; Codex close escalates signals to its own process group after grace periods. Stop can close a worker whose start promise is unresolved. Regression tests cover silent startup and a process that ignores graceful close. No installed CLI was modified.
+
 ## Next, in order
 
-1. P6, the bridge (`ask`, `note`, threads, webhooks, inbox).
-2. Floor mockups (two or three directions, owner picks), then P9.
-3. P10 to P16 per PLAN.md.
+1. Floor mockups (two or three directions, owner picks), then P9.
+2. P10 to P16 per PLAN.md.
 
 ## Owed checks
 
