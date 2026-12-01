@@ -13,7 +13,7 @@ Motion is limited to status pulses while working, worker selection and a short j
 Serve this folder locally:
 
 ```sh
-python3 -m http.server 4173 --bind 127.0.0.1 --directory docs/mockups/floor
+python3 scripts/preview-floor.py
 ```
 
 Open `http://127.0.0.1:4173/`. Nothing is published. Pick a direction before building P9.
@@ -25,3 +25,5 @@ Open `http://127.0.0.1:4173/`. Nothing is published. Pick a direction before bui
 - [Phone comparison](screenshots/phone-comparison.jpg)
 
 The screenshots folder also holds each direction at 1440x960 and 390x844, in both themes. Browser QA checked layouts, no horizontal overflow, worker selection, job and thread dialogs, sample stop, recent-job navigation and state changes. The preview is the place to compare interactions.
+
+The preview helper runs the server independently of the chat command session. The placeholder symbol was removed at the owner's request. Use the plain Pitwall wordmark until a separate logo direction is approved.

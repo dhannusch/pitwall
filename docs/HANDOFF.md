@@ -21,13 +21,13 @@ Updated 2026-12-01. Whoever picks this up next, Claude Code or Codex, starts her
 
 ## In flight
 
-P6 is complete. Three floor prototypes are ready for the owner's choice before P9 starts.
+P6 is complete. The owner chose Control room on 2026-12-01 and deferred logo design. Use a plain Pitwall wordmark. P9 is next; it needs owner review before landing.
 
 Open the local [floor preview](http://127.0.0.1:4173/) or see [the source and review notes](mockups/floor/README.md). The choices are **Control room** (worker cards), **Ledger** (task rows), and **Focus** (worker rail and selected job). Each has light and dark modes, phone and desktop layouts, job/thread inspection, and sample state changes. All data is fictional. Nothing is published.
 
-A local server is running on port 4173. If it is no longer running, use `python3 -m http.server 4173 --bind 127.0.0.1 --directory docs/mockups/floor`. Browser checks covered 1440x960 and 390x844, both themes for every direction, horizontal overflow, worker selection, job/thread dialogs, sample stop, recent-job navigation and demo state changes. Script syntax and whitespace checks passed. Twelve browser JPEGs and desktop/phone comparison images are saved under `docs/mockups/floor/screenshots/`.
+A local server is running on port 4173. If it is no longer running, use `python3 scripts/preview-floor.py` (the detached server survives chat command sessions). Browser checks covered 1440x960 and 390x844, both themes for every direction, horizontal overflow, worker selection, job/thread dialogs, sample stop, recent-job navigation and demo state changes. Script syntax and whitespace checks passed. Twelve browser JPEGs and desktop/phone comparison images are saved under `docs/mockups/floor/screenshots/`.
 
-The owner has been asked to pick a direction. Do not start P9 before the owner answers. PLAN.md calls the mockups a prototype, not a PR, and explicitly requires the owner's choice first.
+The layout choice is Control room. The placeholder logo was not approved and has been removed from the preview. Branding is deferred; it does not block the floor implementation.
 
 P5 includes `allow`, `disallow`, `roots`, protected-folder checks, durable root-change audit events, and `--timeout` for `run --wait` and `reply --wait`. A timeout exits 1 with `wait_timeout` and the current job in `error.job`; the job keeps running. See [daemon/CLI.md](../daemon/CLI.md).
 
@@ -72,7 +72,7 @@ The normal CLI regression passed Claude's cases before a Codex resume stalled. T
 
 ## Next, in order
 
-1. Floor mockups (two or three directions, owner picks), then P9.
+1. P9, the floor and meters, using the Control room layout and a plain wordmark. Get owner review before landing.
 2. P10 to P16 per PLAN.md.
 
 ## Owed checks
