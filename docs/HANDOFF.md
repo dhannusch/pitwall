@@ -21,19 +21,27 @@ Updated 2026-12-01. Whoever picks this up next, Claude Code or Codex, starts her
 
 ## In flight
 
-P9 remains unmerged on `codex/p9-floor`. The owner rejected the clarity of concurrent jobs in the first implementation and requested a new modern SaaS design on 2026-12-01. Review the three new [redesign options](http://127.0.0.1:4173/v2/) before changing the real floor. Pitwall logo design remains deferred. Official vendor tool icons are retained.
+P9 remains unmerged on `codex/p9-floor`. The owner rejected both earlier design passes and requested a stronger new direction using five specific design skills. Review [Studio and Tempo](http://127.0.0.1:4173/v3/) before replacing the real floor. Pitwall logo design remains deferred. Official vendor tool icons are retained.
 
 Open the local [floor preview](http://127.0.0.1:4173/) or see [the source and review notes](mockups/floor/README.md). The choices are **Control room** (worker cards), **Ledger** (task rows), and **Focus** (worker rail and selected job). Each has light and dark modes, phone and desktop layouts, job/thread inspection, and sample state changes. All data is fictional. Nothing is published.
 
 A local server is running on port 4173. If it is no longer running, use `python3 scripts/preview-floor.py` (the detached server survives chat command sessions). Browser checks covered 1440x960 and 390x844, both themes for every direction, horizontal overflow, worker selection, job/thread dialogs, sample stop, recent-job navigation and demo state changes. Script syntax and whitespace checks passed. Twelve browser JPEGs and desktop/phone comparison images are saved under `docs/mockups/floor/screenshots/`.
 
-The layout choice is Control room. The placeholder logo was not approved and has been removed from the preview. Branding is deferred; it does not block the floor implementation.
+Control room was the initial choice and has since been rejected. The placeholder logo was not approved and has been removed from the preview. Branding is deferred; it does not block the floor implementation.
 
 P5 includes `allow`, `disallow`, `roots`, protected-folder checks, durable root-change audit events, and `--timeout` for `run --wait` and `reply --wait`. A timeout exits 1 with `wait_timeout` and the current job in `error.job`; the job keeps running. See [daemon/CLI.md](../daemon/CLI.md).
 
 Root-change events use the reserved job id `daemon`, kind `message`, and a JSON line containing the action, path, agent and resulting roots. A pending event travels with the atomic config update and is recovered idempotently after a crash. The dashboard link now follows the durable store change feed, including these events.
 
-## New floor options
+## Current floor options
+
+The latest review is [port 4173, /v3/](http://127.0.0.1:4173/v3/). Source: `docs/mockups/floor/v3/`. Studio has a warm canvas, saturated navigation and six individual job cards. Tempo has a cobalt application bar and six labeled activity lanes sharing a Now line. Plan usage stays separate from jobs. The lane shows elapsed activity rather than percentage complete.
+
+The five requested design references were read from their authors' sources. Applicable product, accessibility, typography and interaction guidance was used. The preview remains code-native, with the existing product spec and prototype constraints taking precedence over marketing-page templates. Only the prototype and handoff changed. No global skills or hooks were installed, and the actual dashboard has not changed.
+
+Browser verification covered both themes on desktop, intermediate and phone widths, no horizontal overflow, tool filtering, search and empty reset, threads, phone details, independent stop, question-panel updates and sample completion. Syntax, whitespace and selected text-contrast checks passed. See [the review notes](mockups/floor/v3/README.md) and the sixteen saved captures for exact coverage. The owner still needs to choose or revise a direction.
+
+## Previous floor options
 
 The new prototype switcher is [port 4173, /v2/](http://127.0.0.1:4173/v2/). Source and review brief: `docs/mockups/floor/v2/`. Workspace is a searchable job table with an inspector. Board groups individual jobs by state. Monitor has tool lanes with individual job cards and an inspector. Every option shows six active sample jobs, three for each tool, plus two completed jobs. One active Claude Code job needs input. Usage belongs to the tool plan and appears separately.
 
