@@ -33,7 +33,7 @@ Checks on macOS with Node 24.4.1:
 - `npm run typecheck` passed.
 - `npm test` passed all 231 tests: 22 protocol, 197 daemon and 12 dashboard. Coverage includes protected paths, audit recovery, timeouts and daemon socket checks. Local sockets need execution outside the agent sandbox. Keep the machine awake with `caffeinate -i`.
 - The expanded CLI live check passed 45/45 with installed Claude and Codex. Both workers kept running after a timeout, committed their results, stopped on request, and resumed after a daemon restart. Folder management passed too.
-- Linux `npm run typecheck` and all 231 tests passed. Linux live worker checks remain owed below. The `pitwall-live` container is built and running from `scripts/container/Dockerfile`, with Claude 2.1.104, Codex 0.172.0 and Node 24.23.0. CLI logins use the named volumes `pitwall-live-claude` and `pitwall-live-codex`. Nothing was pushed or deployed.
+- Linux `npm run typecheck` and all 231 tests passed. Codex Linux live checks passed 28/28, including commits, stop, timeouts and restart/resume. Claude Linux live checks remain owed below. The `pitwall-live` container is built and running from `scripts/container/Dockerfile`, with Claude 2.1.104, Codex 0.172.0 and Node 24.23.0. CLI logins use the named volumes `pitwall-live-claude` and `pitwall-live-codex`. Nothing was pushed or deployed.
 
 The earlier flaky teardown was fixed at `10799d1`. Most earlier failures were the Mac sleeping with the lid closed. The fixed suite passed ten consecutive runs before these CLI additions.
 
@@ -54,7 +54,7 @@ To land P5: finish the owed Linux check, then fast-forward `main` to `p5-review`
 
 ## Owed checks
 
-- Complete Linux CLI login in the running container: `docker exec -it pitwall-live claude auth login`, then `docker exec -it pitwall-live codex login --device-auth`. The owner completes these in their terminal so tokens stay inside the CLIs. Then run `docker exec pitwall-live npm run cli-live -w @pitwall/daemon`. Codex's Linux sandbox may treat `.git` differently from macOS.
+- Codex login is complete in the Linux container. For Claude, use `docker exec -it pitwall-live claude` and complete the interactive login with its new browser link and code prompt, then `/exit`. `claude auth login` on 2.1.104 omitted the code prompt after browser approval. The owner completes these in their terminal so tokens stay inside the CLIs. Then run `docker exec pitwall-live npm run cli-live -w @pitwall/daemon -- --workers claude`. Codex already passed 28/28 separately. Codex's Linux sandbox may treat `.git` differently from macOS.
 - Run CI on Node 22.18 or later once there is a remote.
 
 ## Things learned the hard way
