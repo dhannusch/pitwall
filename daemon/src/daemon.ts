@@ -1,5 +1,6 @@
-import { mkdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:net";
+import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
@@ -10,6 +11,8 @@ import { ClaudeDriver } from "./drivers/claude.ts";
 import { CodexDriver } from "./drivers/codex.ts";
 import type { Driver } from "./drivers/driver.ts";
 import { Jobs, type DriverFactory, type Tool } from "./jobs.ts";
+import { pairedDashboard, startLink, type Link } from "./link/index.ts";
+import { defaultRoots, startTailer } from "./tailer/tailer.ts";
 import { Roots } from "./roots.ts";
 import { Store } from "./store/store.ts";
 
@@ -119,6 +122,39 @@ function holdLock(path: string): DatabaseSync | undefined {
   }
 }
 
+/** Connects the already-built tailer and paired dashboard to the daemon's durable store. */
+export function startServices(paths: Paths, store: Store, log: (line: string) => void): () => Promise<void> {
+  const report = (error: unknown) => log(`background service: ${error instanceof Error ? error.message : String(error)}`);
+  const stopTailer = startTailer({
+    store, dbPath: paths.store, roots: defaultRoots(),
+    isTracked: (sessionId) => store.listJobs().some((job) => !job.untracked && job.sessionId === sessionId),
+    onError: report,
+  });
+  let link: Link | undefined;
+  let origin: string | undefined;
+  const connect = () => {
+    try {
+      const paired = existsSync(join(paths.home, "link.db")) ? pairedDashboard(paths.home) : undefined;
+      const identity = paired && `${paired.url}/${paired.id}`;
+      if (identity === origin) return;
+      link?.close();
+      link = undefined;
+      origin = undefined;
+      if (paired) {
+        link = startLink({ store, home: paths.home, dashboardUrl: paired.url, followStore: true, onError: report });
+        origin = identity;
+      }
+    } catch (error) { report(error); }
+  };
+  connect();
+  const pairing = setInterval(connect, 1000);
+  return async () => {
+    clearInterval(pairing);
+    link?.close();
+    await stopTailer();
+  };
+}
+
 /**
  * Runs the daemon until SIGTERM or SIGINT. Returns at once when another daemon holds the lock,
  * so starting twice converges to one daemon.
@@ -149,11 +185,17 @@ export async function runDaemon(paths: Paths, log = (line: string) => console.lo
   writeFileSync(`${paths.pid}.tmp`, `${process.pid}\n`);
   renameSync(`${paths.pid}.tmp`, paths.pid);
   log(`daemon ${process.pid} listening on ${paths.socket}`);
-  const shutdown = (signal: NodeJS.Signals) => {
+  const stopServices = startServices(paths, store, log);
+  let stopping = false;
+  const shutdown = async (signal: NodeJS.Signals) => {
+    if (stopping) return;
+    stopping = true;
     log(`${signal}: stopping`);
     server.close();
     rmSync(paths.socket, { force: true });
     rmSync(paths.pid, { force: true });
+    await jobs.close();
+    await stopServices();
     store.close();
     lock.close();
     process.exit(0);

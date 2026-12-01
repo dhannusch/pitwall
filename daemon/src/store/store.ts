@@ -1,6 +1,7 @@
+import { randomUUID } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
-import { Event, Job, Message, Worker, type JobId, type JobResult } from "@pitwall/protocol";
+import { DaemonMessage, Event, Job, Message, Worker, type JobId, type JobResult } from "@pitwall/protocol";
 import { applyMove, type JobMove } from "./transitions.ts";
 
 export type NewJob = Omit<Job, "state">;
@@ -15,6 +16,8 @@ export class UnknownJob extends Error {
 }
 
 const tables = `
+  CREATE TABLE IF NOT EXISTS store_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL) STRICT;
+  CREATE TABLE IF NOT EXISTS store_changes (seq INTEGER PRIMARY KEY AUTOINCREMENT, body TEXT NOT NULL) STRICT;
   CREATE TABLE IF NOT EXISTS workers (id TEXT PRIMARY KEY, data TEXT NOT NULL) STRICT;
   CREATE TABLE IF NOT EXISTS jobs (id TEXT PRIMARY KEY, data TEXT NOT NULL) STRICT;
   CREATE TABLE IF NOT EXISTS messages (
@@ -73,7 +76,41 @@ export class Store {
     const db = new DatabaseSync(path);
     db.exec("PRAGMA journal_mode = WAL");
     db.exec(tables);
+    db.exec("BEGIN IMMEDIATE");
+    try {
+      const fresh = db.prepare("SELECT value FROM store_meta WHERE key = 'id'").get() === undefined;
+      db.prepare("INSERT OR IGNORE INTO store_meta (key, value) VALUES ('id', ?)").run(randomUUID());
+      for (const [table, type] of [["workers", "worker"], ["jobs", "job"], ["messages", "message"], ["events", "event"]] as const) {
+        const op = { worker: "worker.update", job: "job.upsert", message: "message.append", event: "event.append" }[type];
+        const body = `json_object('type', '${op}', '${type}', json(NEW.data))`;
+        db.exec(`CREATE TRIGGER IF NOT EXISTS changes_${table}_insert AFTER INSERT ON ${table} BEGIN
+          INSERT INTO store_changes (body) VALUES (${body}); END;`);
+        db.exec(`CREATE TRIGGER IF NOT EXISTS changes_${table}_update AFTER UPDATE ON ${table} WHEN OLD.data != NEW.data BEGIN
+          INSERT INTO store_changes (body) VALUES (${body}); END;`);
+        if (fresh) db.exec(`INSERT INTO store_changes (body) SELECT json_object('type', '${op}', '${type}', json(data)) FROM ${table} ORDER BY rowid`);
+      }
+      db.exec("COMMIT");
+    } catch (error) {
+      db.exec("ROLLBACK");
+      db.close();
+      throw error;
+    }
     return new Store(db);
+  }
+
+  get sourceId(): string {
+    return z.object({ value: z.string() }).parse(this.#db.prepare("SELECT value FROM store_meta WHERE key = 'id'").get()).value;
+  }
+
+  /** Committed writes, including writes from the tailer, in order. Trigger rows share each write's transaction. */
+  changesAfter(after: number, limit = 256) {
+    return this.#db.prepare("SELECT seq, body FROM store_changes WHERE seq > ? ORDER BY seq LIMIT ?").all(after, limit).map((raw) => {
+      const row = z.object({ seq: z.number(), body: z.string() }).parse(raw);
+      const parsed = DaemonMessage.parse({ ...JSON.parse(row.body), seq: row.seq });
+      if (!("seq" in parsed)) throw new Error("invalid store change");
+      const { seq, ...message } = parsed;
+      return { cursor: seq, message };
+    });
   }
 
   close(): void {

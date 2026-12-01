@@ -11,6 +11,7 @@ Usage:
   pitwall allow <path> [--agent <id>]
   pitwall disallow <path> [--agent <id>]
   pitwall roots
+  pitwall pair <dashboard-url>
 
 Output:
   Each command prints one JSON value on stdout and exits 0.
@@ -134,6 +135,11 @@ Prints {"roots": [...]}. Changes are recorded as daemon events.`,
   roots: `pitwall roots
 
 Prints {"roots": [...]} with the allowed folders, sorted and with symlinks resolved.`,
+  pair: `pitwall pair <dashboard-url>
+
+Shows a code on stderr for the owner to enter on the dashboard pairing page.
+Waits for approval, prints {"daemon_id": "..."}, and starts the local daemon.
+The paired daemon automatically streams jobs, usage, messages and events.`,
   daemon: `pitwall daemon
 
 Runs the daemon in the foreground. Other commands start it in the background

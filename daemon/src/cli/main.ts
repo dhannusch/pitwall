@@ -23,6 +23,13 @@ try {
   } else if (command.kind === "daemon") {
     const { runDaemon } = await import("../daemon.ts");
     await runDaemon(paths);
+  } else if (command.kind === "pair") {
+    const { pair } = await import("../link/index.ts");
+    const daemonId = await pair({ home: paths.home, dashboardUrl: command.dashboardUrl,
+      showCode: (code, url) => process.stderr.write(`Enter ${code} at ${url} to pair this computer.\n`),
+    });
+    await call(paths, { op: "status" });
+    process.stdout.write(`${JSON.stringify({ daemon_id: daemonId })}\n`);
   } else {
     const response = await call(paths, command.request);
     if (response.ok) process.stdout.write(`${JSON.stringify(response.result, null, 2)}\n`);

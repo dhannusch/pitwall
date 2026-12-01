@@ -182,3 +182,31 @@ describe("store", () => {
     expect(store.updateJob(id, { move: "complete", result })).toMatchObject({ state: "completed", result });
   });
 });
+
+
+describe("durable change feed", () => {
+  it("records committed writes in order and drops repeated idempotent writes", () => {
+    store.upsertWorker(worker);
+    store.upsertWorker(worker);
+    const job = store.createJob(newJob());
+    store.createJob(job);
+    store.updateJob(job.id, { move: "start" });
+    store.appendMessage(messageFor(job.id));
+    store.appendMessage(messageFor(job.id));
+    store.appendEvent(eventFor(job.id));
+    store.appendEvent(eventFor(job.id));
+    const changes = store.changesAfter(0);
+    expect(changes.map((c) => c.message.type)).toEqual(["worker.update", "job.upsert", "job.upsert", "message.append", "event.append"]);
+    const source = store.sourceId;
+    const cursor = changes.at(-1)!.cursor;
+    store.close();
+    store = Store.open(path);
+    expect(store.sourceId).toBe(source);
+    expect(store.changesAfter(0)).toEqual(changes);
+    expect(store.changesAfter(cursor)).toEqual([]);
+    store.updateJob(job.id, { move: "complete" });
+    const completedCursor = store.changesAfter(cursor).at(-1)!.cursor;
+    expect(() => store.updateJob(job.id, { move: "ask" })).toThrow();
+    expect(store.changesAfter(completedCursor)).toEqual([]);
+  });
+});

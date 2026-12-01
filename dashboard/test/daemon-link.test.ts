@@ -79,3 +79,35 @@ it("pairs, streams a job, and replays what the dashboard missed after its socket
   expect(state.daemons.find((d) => d.id === daemonId)).toMatchObject({ name: "build-box", version: "0.0.0" });
   expect(state.workers).toEqual([expect.objectContaining({ daemon: daemonId, id: "claude-max" })]);
 });
+
+it("follows committed store writes and resumes its cursor after a link restart", async () => {
+  const secondHome = mkdtempSync(join(tmpdir(), "pw-feed-"));
+  const store = Store.open(join(secondHome, "store.db"));
+  const cookie = await signIn(dashboard.origin);
+  const daemonId = await pair({ home: secondHome, dashboardUrl: dashboard.origin, pollMs: 20,
+    showCode: (code) => void approve(dashboard.origin, cookie, code) });
+  let link = startLink({ store, home: secondHome, dashboardUrl: dashboard.origin, followStore: true });
+  const read = async () => (await (await fetch(`${dashboard.origin}/api/events?daemon=${daemonId}&job=daemon`, { headers: { cookie } })).json()) as { id: string }[];
+  const wait = async (count: number) => {
+    for (let i = 0; i < 200; i++) {
+      if ((await read()).length === count) return;
+      await new Promise((done) => setTimeout(done, 20));
+    }
+    throw new Error("store change did not reach dashboard");
+  };
+  const append = (id: string) => store.appendEvent({ id: EventId.parse(id), job: JobId.parse("daemon"), at: new Date(), kind: "message", line: "root changed" });
+  try {
+    append("root-1");
+    await wait(1);
+    link.close();
+    append("root-2");
+    append("root-2");
+    link = startLink({ store, home: secondHome, dashboardUrl: dashboard.origin, followStore: true });
+    await wait(2);
+    expect((await read()).map((e) => e.id)).toEqual(["root-1", "root-2"]);
+  } finally {
+    link.close();
+    store.close();
+    rmSync(secondHome, { recursive: true, force: true });
+  }
+});

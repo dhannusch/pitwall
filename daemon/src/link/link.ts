@@ -5,7 +5,7 @@ import type { Store } from "../store/store.ts";
 import { openLinkDb, readCredentials } from "./db.ts";
 import { Outbox, type Outgoing } from "./outbox.ts";
 
-export type LinkOptions = { store: Store; home: string; dashboardUrl: string };
+export type LinkOptions = { store: Store; home: string; dashboardUrl: string; followStore?: boolean; onError?: (error: unknown) => void };
 
 export interface Link {
   /** Masks and stores `message`, sends it once the link is up, and returns its seq. */
@@ -50,7 +50,7 @@ function parseFrame(data: unknown): DashboardMessage | undefined {
  * dashboard acks it. After each reconnect the dashboard's first ack says what it already has, and
  * the link replays the outbox from there.
  */
-export function startLink({ store, home, dashboardUrl }: LinkOptions): Link {
+export function startLink({ store, home, dashboardUrl, followStore = false, onError = console.error }: LinkOptions): Link {
   const origin = new URL(dashboardUrl).origin;
   const db = openLinkDb(home);
   const credentials = readCredentials(db);
@@ -124,7 +124,30 @@ export function startLink({ store, home, dashboardUrl }: LinkOptions): Link {
   }
 
   outbox.enqueue({ type: "hello", daemonId: credentials.daemonId, version, workers: store.listWorkers() });
-  connect();
+  // Outbox writes and the source checkpoint commit together. A crash can replay, but cannot skip a write.
+  const source = store.sourceId;
+  function syncStore() {
+    db.exec("BEGIN IMMEDIATE");
+    try {
+      const row = z.object({ cursor: z.number() }).optional().parse(db.prepare("SELECT cursor FROM link_source_cursor WHERE source = ?").get(source));
+      const changes = store.changesAfter(row?.cursor ?? 0);
+      for (const change of changes) outbox.enqueue(change.message);
+      if (changes.length) db.prepare("INSERT INTO link_source_cursor (source, cursor) VALUES (?, ?) ON CONFLICT(source) DO UPDATE SET cursor = excluded.cursor").run(source, changes.at(-1)!.cursor);
+      db.exec("COMMIT");
+    } catch (error) {
+      db.exec("ROLLBACK");
+      throw error;
+    }
+    socket?.flush();
+  }
+  try {
+    if (followStore) syncStore();
+    connect();
+  } catch (error) {
+    db.close();
+    throw error;
+  }
+  const sync = followStore ? setInterval(() => { try { syncStore(); } catch (error) { onError(error); } }, 100) : undefined;
 
   return {
     enqueue(message) {
@@ -139,6 +162,7 @@ export function startLink({ store, home, dashboardUrl }: LinkOptions): Link {
     close() {
       closed = true;
       clearTimeout(retry);
+      clearInterval(sync);
       socket?.drop();
       db.close();
     },

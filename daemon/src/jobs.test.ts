@@ -426,3 +426,16 @@ describe("wait timeouts over the request boundary", () => {
     expect(jobs.list()).toHaveLength(0);
   });
 });
+
+
+describe("daemon shutdown", () => {
+  withJobs();
+  it("closes workers while preserving unfinished jobs for reconciliation", async () => {
+    const { job, driver } = await started();
+    await jobs.close();
+    expect(driver.closed).toBe(true);
+    expect(jobs.get(job.id).state).toBe("working");
+    jobs.reconcile();
+    expect(jobs.get(job.id).state).toBe("failed");
+  });
+});

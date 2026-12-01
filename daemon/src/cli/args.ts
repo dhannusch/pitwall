@@ -4,7 +4,7 @@ import { expandHome } from "../config.ts";
 import { helpFor } from "./help.ts";
 import { PitwallError, WorkerChoice, type Request } from "./wire.ts";
 
-export type Command = { kind: "help"; text: string } | { kind: "daemon" } | { kind: "call"; request: Request };
+export type Command = { kind: "help"; text: string } | { kind: "daemon" } | { kind: "pair"; dashboardUrl: string } | { kind: "call"; request: Request };
 
 export type ArgsContext = {
   cwd: string;
@@ -108,6 +108,17 @@ const specs: Record<string, Spec> = {
       return call({ op, path: resolve(ctx.cwd, expandHome(positionals[0])), agent: agent(values, ctx) });
     },
   }])),
+  pair: {
+    options: {},
+    build: (_, positionals) => {
+      if (positionals.length !== 1) throw bad("pair takes exactly one dashboard URL");
+      try {
+        const url = new URL(positionals[0]!);
+        if (!["http:", "https:"].includes(url.protocol) || url.username || url.password) throw bad("pair needs an HTTP or HTTPS dashboard URL");
+        return { kind: "pair", dashboardUrl: url.origin };
+      } catch { throw bad("pair needs an HTTP or HTTPS dashboard URL"); }
+    },
+  },
   daemon: {
     options: {},
     build: (_, positionals) => {

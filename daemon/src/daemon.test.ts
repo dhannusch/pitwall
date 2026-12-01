@@ -48,7 +48,7 @@ function kill(pid: number, signal: NodeJS.Signals) {
   }
 }
 
-const env = () => ({ ...process.env, PITWALL_HOME: home });
+const env = () => ({ ...process.env, PITWALL_HOME: home, CODEX_HOME: join(home, "codex"), CLAUDE_CONFIG_DIR: join(home, "claude") });
 const pitwall = async (...args: string[]) => {
   const [bin, ...flags] = node();
   return JSON.parse((await run(bin, [...flags, ...args], { env: env() })).stdout) as unknown;

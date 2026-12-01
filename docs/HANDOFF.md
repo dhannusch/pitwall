@@ -19,11 +19,11 @@ Updated 2026-12-01. Whoever picks this up next, Claude Code or Codex, starts her
 
 ## In flight
 
-Nothing. P5 is complete. The owner approved its CLI and landing on 2026-12-01. Main was fast-forwarded to `p5-review` after the Linux checks passed.
+P5 and the P7/P8 daemon integration are complete. The owner approved P5 on 2026-12-01. The next change is P6, the bridge.
 
 P5 includes `allow`, `disallow`, `roots`, protected-folder checks, durable root-change audit events, and `--timeout` for `run --wait` and `reply --wait`. A timeout exits 1 with `wait_timeout` and the current job in `error.job`; the job keeps running. See [daemon/CLI.md](../daemon/CLI.md).
 
-Root-change events use the reserved job id `daemon`, kind `message`, and a JSON line containing the action, path, agent and resulting roots. A pending event travels with the atomic config update and is recovered idempotently after a crash. Include these events when wiring the dashboard link.
+Root-change events use the reserved job id `daemon`, kind `message`, and a JSON line containing the action, path, agent and resulting roots. A pending event travels with the atomic config update and is recovered idempotently after a crash. The dashboard link now follows the durable store change feed, including these events.
 
 ## Verified for P5
 
@@ -42,12 +42,19 @@ Branches and worktrees:
 - `p5-cli` at 4e684ff is the original P5 build. Worktree: `.claude/worktrees/agent-a7c6d887ccf86bdb3`.
 - `p5-review-roots` at eedb8d4 is a separate implementation in `/private/var/folders/d1/9r8sfj9j7v1_npf5hhbrfbq80000gn/T/p5-roots`. It was clean when checked and was left untouched. It is not part of this landing.
 
+## Daemon integration
+
+The daemon starts the session tailer with the store database path and skips its own tracked sessions. `pitwall pair <dashboard-url>` exposes the existing pairing flow. The daemon discovers pairing without a restart and streams committed store changes. SQLite triggers record the change feed in the same transaction as each write. The link commits its source cursor and masked outbox writes together, so crashes cannot skip a change. Shutdown closes workers, the link and the tailer before closing the store.
+
+Verified on macOS and Linux: typecheck and all 235 tests. The Linux real-daemon live check passed 6/6: CLI pairing, both direct workers appearing in status, tracked completion, tracked-session deduplication, audit replay after a 30-second network outage and offline daemon restart, and dashboard job delivery. Run it with `docker exec pitwall-live node daemon/scripts/integration-live.ts`.
+
+One Codex scratch request timed out at 90 seconds without model output. A separate tiny scratch retry completed normally. The live integration's tracked worker was Claude; both tools were checked as direct runs. No authentication data was inspected.
+
 ## Next, in order
 
-1. Wire P7 and P8 into the daemon. Start the tailer with the store's database path and `isTracked = sessionId => store.listJobs().some(j => !j.untracked && j.sessionId === sessionId)`. Start the link once the computer is paired. This is small. It can go with P6 or on its own.
-2. P6, the bridge (`ask`, `note`, threads, webhooks, inbox).
-3. Floor mockups (two or three directions, owner picks), then P9.
-4. P10 to P16 per PLAN.md.
+1. P6, the bridge (`ask`, `note`, threads, webhooks, inbox).
+2. Floor mockups (two or three directions, owner picks), then P9.
+3. P10 to P16 per PLAN.md.
 
 ## Owed checks
 

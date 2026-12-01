@@ -94,3 +94,13 @@ describe("folder commands and timeout arguments", () => {
     expect(() => request(...argv)).toThrow(expect.objectContaining({ code: "bad_args" }));
   });
 });
+
+
+describe("pair", () => {
+  it("accepts an HTTP dashboard origin", () => {
+    expect(parse("pair", "https://pitwall.example/pair")).toEqual({ kind: "pair", dashboardUrl: "https://pitwall.example" });
+    for (const args of [["pair"], ["pair", "file:///tmp/x"], ["pair", "https://user:secret@example.com"]]) {
+      expect(() => parse(...args)).toThrow(expect.objectContaining({ code: "bad_args" }));
+    }
+  });
+});

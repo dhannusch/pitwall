@@ -300,6 +300,7 @@ const replyPlans: Partial<Record<JobState, { kind: Message["kind"]; move?: JobMo
 /** One worker process serving one job. A reply after it closed starts a new run that resumes the session. */
 class Run {
   readonly driver: Promise<Driver>;
+  instance: Driver | undefined;
   idle: NodeJS.Timeout | undefined;
   constructor(start: (run: Run) => Promise<Driver>) {
     this.driver = start(this);
@@ -329,6 +330,11 @@ export class Jobs {
     this.#now = now;
     this.#idleCloseMs = idleCloseMs;
     this.#log = log;
+  }
+
+  /** Closes child processes before the daemon closes its store. Unfinished jobs reconcile on restart. */
+  async close(): Promise<void> {
+    await Promise.all([...this.#runs].map(([id, run]) => this.#retire(id, run)));
   }
 
   /** Registers the workers and fails the jobs a previous daemon left running. Run once, before serving. */
@@ -467,6 +473,8 @@ export class Jobs {
     const tool = this.#toolOf(job);
     const folder = await this.#folder(job.id);
     const driver = this.#drivers(tool, { writableRoots: folder ? await gitWritableRoots(folder) : [] });
+    if (this.#runs.get(job.id) !== run) throw new Error("job retired before driver start");
+    run.instance = driver;
     void this.#consume(job.id, run, driver);
     await driver.start({ task, dir: job.dir, sessionId, mcpServers: [] });
     this.#input(job.id, run, driver, { type: "started" });
@@ -524,13 +532,11 @@ export class Jobs {
     if (next === "done") this.#retire(id, run);
   }
 
-  #retire(id: JobId, run: Run): void {
+  #retire(id: JobId, run: Run): Promise<void> {
     clearTimeout(run.idle);
     if (this.#runs.get(id) === run) this.#runs.delete(id);
-    // A driver that never started has nothing to close. Its start failure is already on the job.
-    run.driver
-      .then((driver) => driver.close(), () => undefined)
-      .catch((error) => this.#log(`job ${id}: close failed: ${message(error)}`));
+    const closing = run.instance ? run.instance.close() : run.driver.then((driver) => driver.close(), () => undefined);
+    return closing.catch((error) => this.#log(`job ${id}: close failed: ${message(error)}`));
   }
 
   #update(id: JobId, change: JobChange): void {

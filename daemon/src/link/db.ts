@@ -8,6 +8,7 @@ import { DaemonId } from "@pitwall/protocol";
 // seq it has already stored for a key, so a key that outlived its counter would see every new
 // message dropped as a replay. Losing this file loses both, and pairing again starts both fresh.
 const tables = `
+  CREATE TABLE IF NOT EXISTS link_source_cursor (source TEXT PRIMARY KEY, cursor INTEGER NOT NULL) STRICT;
   CREATE TABLE IF NOT EXISTS link_credentials (
     id INTEGER PRIMARY KEY CHECK (id = 1),
     dashboard_url TEXT NOT NULL,
@@ -43,8 +44,32 @@ export function readCredentials(db: DatabaseSync): Credentials | undefined {
 }
 
 export function writeCredentials(db: DatabaseSync, credentials: Credentials): void {
-  db.prepare(
-    `INSERT INTO link_credentials (id, dashboard_url, daemon_id, key) VALUES (1, ?, ?, ?)
-     ON CONFLICT (id) DO UPDATE SET dashboard_url = excluded.dashboard_url, daemon_id = excluded.daemon_id, key = excluded.key`,
-  ).run(credentials.dashboardUrl, credentials.daemonId, credentials.key);
+  db.exec("BEGIN IMMEDIATE");
+  try {
+    const old = readCredentials(db);
+    if (old && (old.daemonId !== credentials.daemonId || old.dashboardUrl !== credentials.dashboardUrl || old.key !== credentials.key)) {
+      db.exec("DELETE FROM link_outbox; DELETE FROM link_source_cursor;");
+    }
+    db.prepare(
+      `INSERT INTO link_credentials (id, dashboard_url, daemon_id, key) VALUES (1, ?, ?, ?)
+       ON CONFLICT (id) DO UPDATE SET dashboard_url = excluded.dashboard_url, daemon_id = excluded.daemon_id, key = excluded.key`,
+    ).run(credentials.dashboardUrl, credentials.daemonId, credentials.key);
+    db.exec("COMMIT");
+  } catch (error) {
+    db.exec("ROLLBACK");
+    throw error;
+  }
+}
+
+/** The paired origin and identity only. Callers never need the daemon key. */
+export function pairedDashboard(home: string): { url: string; id: string } | undefined {
+  const db = openLinkDb(home);
+  try {
+    const row = db.prepare("SELECT dashboard_url, daemon_id FROM link_credentials WHERE id = 1").get();
+    if (row === undefined) return undefined;
+    const parsed = z.object({ dashboard_url: z.string().url(), daemon_id: DaemonId }).parse(row);
+    return { url: parsed.dashboard_url, id: parsed.daemon_id };
+  } finally {
+    db.close();
+  }
 }

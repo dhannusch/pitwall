@@ -154,6 +154,14 @@ Both `run --wait` and `reply --wait` accept `--timeout <seconds>`. The clock sta
 
 `error.job` has the same shape as `status <job>`. Poll it with `status`. A timeout never stops the job.
 
+### `pitwall pair <dashboard-url>`
+
+Pairs this computer with a dashboard. Prints a code and the dashboard pairing page on stderr. The owner signs in there and enters the code. After approval, prints `{"daemon_id": "..."}` on stdout and starts the local daemon if needed.
+
+The daemon picks up pairing without a restart. It streams saved jobs, workers, messages and events, including root-change events under the reserved job id `daemon`. Changes made while offline remain durable and are replayed after reconnect. Pairing data and the outgoing queue live in `$PITWALL_HOME/link.db`.
+
+The daemon also watches the CLIs' session log folders and records runs started without Pitwall as untracked jobs. It skips sessions it started itself. `CODEX_HOME` and `CLAUDE_CONFIG_DIR` select alternate CLI data folders.
+
 ### `pitwall daemon`
 
 Runs the daemon in the foreground and logs to stdout. Other commands start it in the background, logging to `$PITWALL_HOME/daemon.log`. A second daemon for the same `$PITWALL_HOME` exits at once with code 0, so starting it twice leaves one daemon. Stop it with `kill $(cat ~/.pitwall/daemon.pid)`.
