@@ -18,7 +18,7 @@ Updated 2026-12-01. Whoever picks this up next, Claude Code or Codex, starts her
 
 ## In flight
 
-**P5, the CLI and local daemon.** The approved CLI additions are built on `p5-review`. P5 still needs the owner's final review of [daemon/CLI.md](../daemon/CLI.md) before it lands. Do not fast-forward `main` until the owner says yes.
+**P5, the CLI and local daemon.** The approved CLI additions are built on `p5-review`. The owner approved the CLI and landing P5 on 2026-12-01, after the Linux checks pass. Do not fast-forward `main` before those checks pass.
 
 Built on `p5-review`:
 
@@ -33,7 +33,7 @@ Checks on macOS with Node 24.4.1:
 - `npm run typecheck` passed.
 - `npm test` passed all 231 tests: 22 protocol, 197 daemon and 12 dashboard. Coverage includes protected paths, audit recovery, timeouts and daemon socket checks. Local sockets need execution outside the agent sandbox. Keep the machine awake with `caffeinate -i`.
 - The expanded CLI live check passed 45/45 with installed Claude and Codex. Both workers kept running after a timeout, committed their results, stopped on request, and resumed after a daemon restart. Folder management passed too.
-- Linux remains owed below. No live-check container currently exists. Nothing was pushed or deployed.
+- Linux `npm run typecheck` and all 231 tests passed. Linux live worker checks remain owed below. The `pitwall-live` container is built and running from `scripts/container/Dockerfile`, with Claude 2.1.104, Codex 0.172.0 and Node 24.23.0. CLI logins use the named volumes `pitwall-live-claude` and `pitwall-live-codex`. Nothing was pushed or deployed.
 
 The earlier flaky teardown was fixed at `10799d1`. Most earlier failures were the Mac sleeping with the lid closed. The fixed suite passed ten consecutive runs before these CLI additions.
 
@@ -42,7 +42,7 @@ Branches:
 - `p5-cli` at 4e684ff is P5 as originally built, based on 16586eb. Worktree: `.claude/worktrees/agent-a7c6d887ccf86bdb3`.
 - `p5-review` contains main, P5, the teardown fix and the CLI additions. Main's later documentation commits were merged into it so it can eventually land by fast-forward. Worktree: `/private/var/folders/d1/9r8sfj9j7v1_npf5hhbrfbq80000gn/T/p5-review`. Check its status before continuing.
 
-To land P5: finish the owner's CLI review and the owed Linux check, then fast-forward `main` to `p5-review`. Do not start P6 before P5's checks pass.
+To land P5: finish the owed Linux check, then fast-forward `main` to `p5-review`. Do not start P6 before P5's checks pass.
 
 ## Next, in order
 
@@ -54,7 +54,7 @@ To land P5: finish the owner's CLI review and the owed Linux check, then fast-fo
 
 ## Owed checks
 
-- Rerun the live checks in the Linux container (`scripts/container/Dockerfile` on `p5-cli`). The owner must log in again: `claude setup-token` into an env file with no quotes around the value, and `codex login --device-auth` into a named volume. Codex's Linux sandbox may treat `.git` differently from macOS.
+- Complete Linux CLI login in the running container: `docker exec -it pitwall-live claude auth login`, then `docker exec -it pitwall-live codex login --device-auth`. The owner completes these in their terminal so tokens stay inside the CLIs. Then run `docker exec pitwall-live npm run cli-live -w @pitwall/daemon`. Codex's Linux sandbox may treat `.git` differently from macOS.
 - Run CI on Node 22.18 or later once there is a remote.
 
 ## Things learned the hard way
