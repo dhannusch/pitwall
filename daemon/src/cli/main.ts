@@ -1,0 +1,34 @@
+#!/usr/bin/env -S node --disable-warning=ExperimentalWarning
+import { readFileSync } from "node:fs";
+import { pitwallPaths } from "../config.ts";
+import { parseCommand } from "./args.ts";
+import { call } from "./client.ts";
+import { PitwallError, type ErrorBody } from "./wire.ts";
+
+// Exit codes are set, never forced with process.exit, so a large answer on a pipe is written in full.
+function fail(error: ErrorBody): void {
+  process.stderr.write(`${JSON.stringify({ error }, null, 2)}\n`);
+  process.exitCode = error.code === "bad_args" ? 2 : 1;
+}
+
+try {
+  const paths = pitwallPaths();
+  const command = parseCommand(process.argv.slice(2), {
+    cwd: process.cwd(),
+    env: process.env,
+    stdin: () => readFileSync(0, "utf8"),
+  });
+  if (command.kind === "help") {
+    process.stdout.write(command.text);
+  } else if (command.kind === "daemon") {
+    const { runDaemon } = await import("../daemon.ts");
+    await runDaemon(paths);
+  } else {
+    const response = await call(paths, command.request);
+    if (response.ok) process.stdout.write(`${JSON.stringify(response.result, null, 2)}\n`);
+    else fail(response.error);
+  }
+} catch (error) {
+  if (error instanceof PitwallError) fail({ code: error.code, message: error.message });
+  else fail({ code: "internal", message: error instanceof Error ? error.message : String(error) });
+}

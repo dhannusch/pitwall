@@ -1,0 +1,76 @@
+import { homedir } from "node:os";
+import { join } from "node:path";
+import { describe, expect, it } from "vitest";
+import { parseCommand, type ArgsContext } from "./args.ts";
+
+const ctx: ArgsContext = { cwd: "/work", env: {}, stdin: () => "task from stdin\n" };
+const parse = (...argv: string[]) => parseCommand(argv, ctx);
+const request = (...argv: string[]) => {
+  const command = parse(...argv);
+  if (command.kind !== "call") throw new Error(`expected a request, got ${command.kind}`);
+  return command.request;
+};
+
+describe("run", () => {
+  it("defaults to auto, detached, and the agent named by PITWALL_AGENT", () => {
+    expect(parseCommand(["run", "fix the bug"], { ...ctx, env: { PITWALL_AGENT: "grok" } })).toEqual({
+      kind: "call",
+      request: { op: "run", task: "fix the bug", worker: "auto", dir: undefined, agent: "grok", wait: false },
+    });
+    expect(request("run", "x")).toMatchObject({ agent: "agent" });
+  });
+
+  it("resolves --dir against the working folder and expands ~", () => {
+    expect(request("run", "x", "--dir", "repo/sub")).toMatchObject({ dir: "/work/repo/sub" });
+    expect(request("run", "x", "--dir=~/code")).toMatchObject({ dir: join(homedir(), "code") });
+  });
+
+  it("takes the worker, --wait and --agent", () => {
+    expect(request("run", "x", "--worker", "claude", "--wait", "--agent", "bot")).toMatchObject({ worker: "claude", wait: true, agent: "bot" });
+  });
+
+  it("joins an unquoted task and reads - from stdin", () => {
+    expect(request("run", "fix", "the", "bug")).toMatchObject({ task: "fix the bug" });
+    expect(request("run", "-")).toMatchObject({ task: "task from stdin\n" });
+  });
+});
+
+describe("reply, status, stop and usage", () => {
+  it("builds each request", () => {
+    expect(request("reply", "job-1", "use", "green", "--wait")).toEqual({ op: "reply", job: "job-1", text: "use green", agent: "agent", wait: true });
+    expect(request("status")).toEqual({ op: "status", job: undefined });
+    expect(request("status", "job-1")).toEqual({ op: "status", job: "job-1" });
+    expect(request("stop", "job-1")).toEqual({ op: "stop", job: "job-1" });
+    expect(request("usage")).toEqual({ op: "usage" });
+  });
+});
+
+describe("help", () => {
+  it("prints help for no arguments, --help, help <command> and <command> --help", () => {
+    for (const argv of [[], ["--help"], ["help"], ["help", "run"], ["run", "--help"], ["stop", "-h"]]) {
+      expect(parse(...argv).kind).toBe("help");
+    }
+    expect(parse("run", "--help")).toMatchObject({ text: expect.stringContaining("pitwall run <task>") });
+  });
+
+  it("runs the daemon for the daemon command", () => {
+    expect(parse("daemon")).toEqual({ kind: "daemon" });
+  });
+});
+
+describe("bad arguments", () => {
+  const cases: [name: string, argv: string[]][] = [
+    ["an unknown command", ["start", "x"]],
+    ["an unknown flag", ["run", "x", "--model", "opus"]],
+    ["a run without a task", ["run"]],
+    ["--wait with --detach", ["run", "x", "--wait", "--detach"]],
+    ["an unknown worker", ["run", "x", "--worker", "gemini"]],
+    ["a reply without a message", ["reply", "job-1"]],
+    ["a stop without a job", ["stop"]],
+    ["a stop with two jobs", ["stop", "job-1", "job-2"]],
+    ["usage with an argument", ["usage", "now"]],
+  ];
+  it.each(cases)("refuses %s with bad_args", (_, argv) => {
+    expect(() => parse(...argv)).toThrow(expect.objectContaining({ code: "bad_args" }));
+  });
+});

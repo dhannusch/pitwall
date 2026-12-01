@@ -1,0 +1,125 @@
+// Help text, written for an agent that reads it once and then calls the CLI. daemon/CLI.md has the full reference.
+
+const overview = `pitwall hires the Claude Code and Codex CLIs on this computer as workers.
+
+Usage:
+  pitwall run <task> [--worker auto|claude|codex] [--dir <path>] [--detach | --wait] [--agent <id>]
+  pitwall status [<job>]
+  pitwall reply <job> <message> [--wait] [--agent <id>]
+  pitwall stop <job>
+  pitwall usage
+
+Output:
+  Each command prints one JSON value on stdout and exits 0.
+  On failure it prints {"error": {"code": "...", "message": "..."}} on stderr
+  and exits 1, or 2 for bad arguments. The code is stable. Branch on it.
+
+A job moves through these states:
+  submitted -> working -> completed | failed | canceled
+  A reply to a completed job moves it back to working.
+
+The first command starts the background daemon if it is not running.
+State lives in $PITWALL_HOME, which defaults to ~/.pitwall.
+Run "pitwall <command> --help" for a command's flags and output.
+`;
+
+const jobShape = `The job is printed as:
+  {
+    "job_id": "job-3f9a01bc",
+    "state": "completed",
+    "worker": "codex",
+    "task": "Add a test for parseDate",
+    "dir": "<where the worker runs>",
+    "branch": "pitwall/job-3f9a01bc",
+    "session_id": "<the tool's session id>",
+    "requested_by": "grok",
+    "activity": { "at": "...", "kind": "tool", "line": "$ npm test" },
+    "result": { "summary": "<the worker's last message>", "files": ["src/date.test.ts"], "diff": "..." }
+  }
+Keys without a value are left out. "result" describes the last finished turn.`;
+
+const commands: Record<string, string> = {
+  run: `pitwall run <task> [flags]
+
+Starts a job: one task for one worker. Quote the task. Pass "-" to read it from stdin.
+
+Flags:
+  --worker auto|claude|codex
+      The worker to hire. The default, auto, picks the worker with the most room
+      in its 5-hour usage window. "pitwall usage" shows the readings and the pick.
+  --dir <path>
+      A folder inside a git repo. The job gets its own git worktree on branch
+      pitwall/<job>, made from the repo's current HEAD commit. Uncommitted changes
+      in <path> are not copied. The path must be inside one of the "roots" in
+      $PITWALL_HOME/config.json. Without --dir, the job runs in an empty scratch folder.
+  --detach
+      Print the job at once, in state "submitted". This is the default.
+  --wait
+      Print the job when it is completed, failed, canceled or input-required.
+  --agent <id>
+      Who is asking. Defaults to $PITWALL_AGENT, then "agent".
+
+${jobShape}`,
+
+  status: `pitwall status [<job>]
+
+With a job id, prints that job, with its last activity and its result's diff.
+Without one, prints {"jobs": [...]}, newest first, without activity or diffs.
+Poll "pitwall status <job>" to follow a job started with --detach.
+
+${jobShape}`,
+
+  reply: `pitwall reply <job> <message> [flags]
+
+Sends the worker a message. Quote the message. Pass "-" to read it from stdin.
+  working or submitted: steers the current turn.
+  completed: starts a new turn in the same session, and the job moves back to working.
+  canceled or failed: refused with code job_closed. Start a new job instead.
+
+Flags:
+  --wait
+      Print the job when the worker's turn ends, instead of at once.
+  --agent <id>
+      Who is replying. Defaults to $PITWALL_AGENT, then "agent".
+
+Prints the job.`,
+
+  stop: `pitwall stop <job>
+
+Interrupts the worker and ends the job as canceled. Files the worker already
+wrote stay in its folder. A job that is not running is printed unchanged, so
+running stop twice is safe.
+
+Prints the job.`,
+
+  usage: `pitwall usage
+
+Prints each worker's latest usage readings, and the worker --worker auto picks now:
+  {
+    "workers": [
+      { "worker": "codex", "tool": "codex", "plan": "unknown", "login": "ok",
+        "limits": [ { "window": "5h", "used_percent": 12, "resets_at": "2026-12-01T03:00:00.000Z" } ] },
+      { "worker": "claude", "tool": "claude", "plan": "unknown", "login": "ok",
+        "limits": [ { "window": "5h", "resets_at": "2026-12-01T02:00:00.000Z" } ] }
+    ],
+    "auto": "codex"
+  }
+Readings come from the jobs each worker ran, so a worker that has not run yet has none.
+Claude reports no used percent.
+
+Auto skips workers without a working login, then ranks the rest:
+  1. Known 5-hour use under 80%, least used first.
+  2. No used percent known.
+  3. 80% or more, or a weekly window at 100%.
+A reading whose reset time has passed counts as 0%. Ties go to codex.`,
+
+  daemon: `pitwall daemon
+
+Runs the daemon in the foreground. Other commands start it in the background
+when it is not running, so you rarely need this. A second daemon for the same
+$PITWALL_HOME exits at once with code 0.`,
+};
+
+export function helpFor(command?: string): string {
+  return `${(command && commands[command]) || overview}\n`;
+}

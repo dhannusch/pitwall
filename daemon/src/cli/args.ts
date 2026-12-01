@@ -1,0 +1,109 @@
+import { resolve } from "node:path";
+import { parseArgs, type ParseArgsOptionsConfig } from "node:util";
+import { expandHome } from "../config.ts";
+import { helpFor } from "./help.ts";
+import { PitwallError, WorkerChoice, type Request } from "./wire.ts";
+
+export type Command = { kind: "help"; text: string } | { kind: "daemon" } | { kind: "call"; request: Request };
+
+export type ArgsContext = {
+  cwd: string;
+  env: Readonly<Record<string, string | undefined>>;
+  stdin: () => string;
+};
+
+type Values = Record<string, string | boolean | (string | boolean)[] | undefined>;
+type Spec = {
+  options: ParseArgsOptionsConfig;
+  build: (values: Values, positionals: string[], ctx: ArgsContext) => Command;
+};
+
+const bad = (message: string) => new PitwallError("bad_args", message);
+const call = (request: Request): Command => ({ kind: "call", request });
+const string = (values: Values, name: string) => (typeof values[name] === "string" ? values[name] : undefined);
+
+function text(positionals: readonly string[], name: string, ctx: ArgsContext): string {
+  const joined = positionals.length === 1 && positionals[0] === "-" ? ctx.stdin() : positionals.join(" ");
+  if (!joined.trim()) throw bad(`the ${name} is missing`);
+  return joined;
+}
+
+function jobArg(positionals: readonly string[], command: string): string {
+  const [job, ...extra] = positionals;
+  if (job === undefined || extra.length > 0) throw bad(`${command} takes exactly one job id`);
+  return job;
+}
+
+const agent = (values: Values, ctx: ArgsContext) => string(values, "agent") || ctx.env.PITWALL_AGENT || "agent";
+
+const specs: Record<string, Spec> = {
+  run: {
+    options: {
+      worker: { type: "string", default: "auto" },
+      dir: { type: "string" },
+      detach: { type: "boolean" },
+      wait: { type: "boolean" },
+      agent: { type: "string" },
+    },
+    build: (values, positionals, ctx) => {
+      if (values.detach && values.wait) throw bad("--detach and --wait cannot be used together");
+      const worker = WorkerChoice.safeParse(values.worker);
+      if (!worker.success) throw bad(`--worker must be auto, claude or codex, not ${String(values.worker)}`);
+      const dir = string(values, "dir");
+      return call({
+        op: "run",
+        task: text(positionals, "task", ctx),
+        worker: worker.data,
+        dir: dir === undefined ? undefined : resolve(ctx.cwd, expandHome(dir)),
+        agent: agent(values, ctx),
+        wait: values.wait === true,
+      });
+    },
+  },
+  status: {
+    options: {},
+    build: (_, positionals) => {
+      if (positionals.length > 1) throw bad("status takes at most one job id");
+      return call({ op: "status", job: positionals[0] });
+    },
+  },
+  reply: {
+    options: { wait: { type: "boolean" }, agent: { type: "string" } },
+    build: (values, [job, ...rest], ctx) => {
+      if (job === undefined) throw bad("reply needs a job id and a message");
+      return call({ op: "reply", job, text: text(rest, "message", ctx), agent: agent(values, ctx), wait: values.wait === true });
+    },
+  },
+  stop: { options: {}, build: (_, positionals) => call({ op: "stop", job: jobArg(positionals, "stop") }) },
+  usage: {
+    options: {},
+    build: (_, positionals) => {
+      if (positionals.length > 0) throw bad("usage takes no arguments");
+      return call({ op: "usage" });
+    },
+  },
+  daemon: {
+    options: {},
+    build: (_, positionals) => {
+      if (positionals.length > 0) throw bad("daemon takes no arguments");
+      return { kind: "daemon" };
+    },
+  },
+};
+
+/** Turns argv (without `node` and the script) into a help page, the daemon, or one request. Throws `bad_args`. */
+export function parseCommand(argv: readonly string[], ctx: ArgsContext): Command {
+  const [name, ...rest] = argv;
+  if (name === undefined || name === "--help" || name === "-h") return { kind: "help", text: helpFor() };
+  if (name === "help") return { kind: "help", text: helpFor(rest[0]) };
+  const spec = specs[name];
+  if (!spec) throw bad(`unknown command ${name}. Commands: run, status, reply, stop, usage. Run pitwall --help.`);
+  if (rest.includes("--help") || rest.includes("-h")) return { kind: "help", text: helpFor(name) };
+  let parsed: { values: Values; positionals: string[] };
+  try {
+    parsed = parseArgs({ args: [...rest], options: spec.options, allowPositionals: true, strict: true });
+  } catch (error) {
+    throw bad(`${(error as Error).message}. Run pitwall ${name} --help.`);
+  }
+  return spec.build(parsed.values, parsed.positionals, ctx);
+}

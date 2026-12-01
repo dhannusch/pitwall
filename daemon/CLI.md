@@ -1,0 +1,236 @@
+# The pitwall CLI
+
+`pitwall` lets an agent hire the Claude Code and Codex CLIs that are installed and logged in on this computer. This page is the reference for its commands, flags, JSON output and error codes.
+
+## Conventions
+
+- Each command prints one JSON value on stdout and exits 0.
+- A failed command prints `{"error": {"code": "...", "message": "..."}}` on stderr. It exits 2 for `bad_args` and 1 for every other code. The `code` values in [Error codes](#error-codes) are stable. The `message` is for people and can change.
+- `--help` after any command prints plain text, not JSON.
+- The first command starts the background daemon if it is not running. The CLI and the daemon talk over the Unix socket `$PITWALL_HOME/pitwall.sock`.
+- `$PITWALL_HOME` defaults to `~/.pitwall`.
+- `--agent <id>` names who is asking. It defaults to `$PITWALL_AGENT`, then to `agent`. The job keeps it as `requested_by`.
+- A task or message can be `-`, which reads it from stdin. Words after the task are joined with spaces, but quote the task anyway.
+
+## Commands
+
+### `pitwall run <task>`
+
+Starts a job: one task for one worker.
+
+| Flag | Default | Meaning |
+| --- | --- | --- |
+| `--worker auto\|claude\|codex` | `auto` | The worker to hire. `auto` follows [How auto picks a worker](#how-auto-picks-a-worker). |
+| `--dir <path>` | none | A folder inside a git repo. See [Job folders](#job-folders). Without it, the job runs in an empty scratch folder. |
+| `--detach` | on | Print the job at once, in state `submitted`. |
+| `--wait` | off | Print the job when its state is `completed`, `failed`, `canceled` or `input-required`. |
+| `--agent <id>` | `$PITWALL_AGENT` | Who is asking. |
+
+`--detach` and `--wait` together fail with `bad_args`.
+
+```sh
+pitwall run "Add a test for parseDate" --worker codex --dir ~/code/app
+```
+
+```json
+{
+  "job_id": "job-3f9a01bc",
+  "state": "submitted",
+  "worker": "codex",
+  "task": "Add a test for parseDate",
+  "dir": "/Users/me/.pitwall/jobs/job-3f9a01bc/work",
+  "branch": "pitwall/job-3f9a01bc",
+  "requested_by": "grok"
+}
+```
+
+With `--wait`, the same command prints the finished job, as in [The job object](#the-job-object).
+
+### `pitwall status [<job>]`
+
+With a job id, prints that [job](#the-job-object), with `activity` and the result's `diff`.
+
+Without one, prints every job, newest first, without `activity` or `diff`:
+
+```json
+{
+  "jobs": [
+    { "job_id": "job-3f9a01bc", "state": "working", "worker": "codex", "task": "Add a test for parseDate", "dir": "...", "branch": "pitwall/job-3f9a01bc", "session_id": "...", "requested_by": "grok" }
+  ]
+}
+```
+
+Poll `pitwall status <job>` to follow a job started with `--detach`.
+
+### `pitwall reply <job> <message>`
+
+Sends the worker a message. What happens depends on the job's state.
+
+| State | Effect |
+| --- | --- |
+| `submitted`, `working` | The message steers the current turn. Claude applies it after its current step. Codex applies it within the same turn. |
+| `completed` | The job moves back to `working`, and the message starts a new turn in the same session. If the worker's process has closed, Pitwall starts a new one that resumes the session. |
+| `input-required` | The message answers the worker's question, and the job moves back to `working`. |
+| `canceled`, `failed` | Refused with `job_closed`. Start a new job instead. |
+
+| Flag | Default | Meaning |
+| --- | --- | --- |
+| `--wait` | off | Print the job when the worker's turn ends, instead of at once. |
+| `--agent <id>` | `$PITWALL_AGENT` | Who is replying. |
+
+Prints the job.
+
+### `pitwall stop <job>`
+
+Interrupts the worker, then ends the job as `canceled`, and closes the worker's process. Files the worker already wrote stay in its folder, and the result lists them.
+
+A job that is not running is printed unchanged. Running `stop` twice is safe. A job that completed before the interrupt landed stays `completed`.
+
+Prints the job.
+
+### `pitwall usage`
+
+Prints each worker's latest usage readings, and the worker that `--worker auto` picks now.
+
+```json
+{
+  "workers": [
+    {
+      "worker": "claude",
+      "tool": "claude",
+      "plan": "unknown",
+      "login": "ok",
+      "limits": [{ "window": "5h", "resets_at": "2026-12-01T12:00:00.000Z" }]
+    },
+    {
+      "worker": "codex",
+      "tool": "codex",
+      "plan": "unknown",
+      "login": "ok",
+      "limits": [
+        { "window": "5h", "used_percent": 12, "resets_at": "2026-12-01T11:24:00.000Z" },
+        { "window": "week", "used_percent": 31, "resets_at": "2026-12-04T08:10:00.000Z" }
+      ]
+    }
+  ],
+  "auto": "codex"
+}
+```
+
+Readings come from the jobs each worker ran, so a worker that has not run yet has no limits. Claude reports one window at a time, whichever it chooses, with a reset time but no used percent. `auto` is `null` when no worker has a working login.
+
+### `pitwall daemon`
+
+Runs the daemon in the foreground and logs to stdout. Other commands start it in the background, logging to `$PITWALL_HOME/daemon.log`. A second daemon for the same `$PITWALL_HOME` exits at once with code 0, so starting it twice leaves one daemon. Stop it with `kill $(cat ~/.pitwall/daemon.pid)`.
+
+## The job object
+
+```json
+{
+  "job_id": "job-3f9a01bc",
+  "state": "completed",
+  "worker": "codex",
+  "task": "Add a test for parseDate",
+  "dir": "/Users/me/.pitwall/jobs/job-3f9a01bc/work",
+  "branch": "pitwall/job-3f9a01bc",
+  "session_id": "019acf3e-5be1-7d02-9d6c-2a4c0b5f6e11",
+  "requested_by": "grok",
+  "activity": { "at": "2026-12-01T09:14:03.120Z", "kind": "message", "line": "Added src/date.test.ts and ran npm test." },
+  "result": {
+    "summary": "Added src/date.test.ts. npm test passes.",
+    "files": ["src/date.test.ts"],
+    "diff": "diff --git a/src/date.test.ts b/src/date.test.ts\n..."
+  }
+}
+```
+
+A key without a value is left out.
+
+| Key | Meaning |
+| --- | --- |
+| `job_id` | The job's id, `job-` and 8 hex digits. |
+| `state` | See [Job states](#job-states). |
+| `worker` | `claude` or `codex`. |
+| `task` | The task as given. |
+| `dir` | The folder the worker runs in. |
+| `branch` | The job's branch, for a job in a git repo. |
+| `session_id` | The tool's own session id, once the tool reports it. |
+| `requested_by` | The `--agent` that started the job. |
+| `parent` | The job this one was handed off from. Not set by any command yet. |
+| `untracked` | `true` for a run Pitwall found in the tools' own logs but did not start. Such a job takes no `reply` or `stop`. |
+| `activity` | The worker's latest step: `at`, `kind` (`message`, `tool`, `file` or `usage`) and a one-line `line`. Only in `status <job>` and single-job answers. |
+| `result` | The last finished turn. `summary` is the worker's final message, or the error when the turn failed. `files` lists every path that differs from where the job started, committed or not, relative to the repo root. `diff` is the matching `git diff`, cut at 64,000 characters. `diff` is left out of `status` lists. |
+
+## Job states
+
+| State | Meaning |
+| --- | --- |
+| `submitted` | Accepted. The worker's process is starting. |
+| `working` | The worker is on a turn. |
+| `input-required` | The worker asked a question and waits for a `reply`. Nothing sets this state until the ask tool lands. |
+| `completed` | The last turn finished. A `reply` starts another. |
+| `canceled` | Stopped. Final. |
+| `failed` | The turn failed, the worker could not start, or the daemon stopped while the job ran. Final. |
+
+## How auto picks a worker
+
+Workers whose login is not `ok` are skipped. The rest are ranked by their 5-hour window:
+
+1. A known used percent under 80%, least used first.
+2. No used percent known. Claude is always here, because it reports none.
+3. 80% or more, or a weekly window at 100%, least used first.
+
+A reading whose reset time has passed counts as 0% used. Ties go to Codex, because each Codex run refreshes its used percent. In practice, auto hires Codex until its 5-hour window reaches 80%, then Claude.
+
+## Job folders
+
+Each job gets its own folder under `$PITWALL_HOME/jobs/<job>/work`.
+
+- With `--dir` inside a git repo, the folder is a git worktree of that repo on a new branch, `pitwall/<job>`, made from the repo's current `HEAD` commit. Uncommitted changes in `--dir` are not copied. The worker runs in the matching subfolder, and can commit on its branch. You review or merge the branch in your repo.
+- Without `--dir`, the folder is an empty scratch git repo.
+
+`--dir` must be one of the `roots` in `$PITWALL_HOME/config.json`, or inside one. Paths are compared after symlinks are resolved. With no config file, no roots are set, so every `--dir` is refused.
+
+```json
+{ "roots": ["~/code", "/srv/repos"] }
+```
+
+The daemon reads the file on each `run`, so edits take effect without a restart.
+
+Codex runs in its `workspace-write` sandbox, which keeps every `.git` folder read-only. A worktree's git data lives in the main repo, so Pitwall also makes the paths a commit on `pitwall/<job>` writes writable for that run: the worktree's own git folder, `objects`, `refs/heads/pitwall` and `logs/refs/heads/pitwall`. Hooks and config stay read-only. Claude runs without a sandbox.
+
+## Error codes
+
+| Code | Exit | Meaning |
+| --- | --- | --- |
+| `bad_args` | 2 | An unknown command or flag, a missing argument, or flags that conflict. |
+| `bad_config` | 1 | `config.json` is not valid JSON, or its `roots` is not a list of strings. |
+| `daemon_unavailable` | 1 | The daemon did not start or did not answer. The message names the log. |
+| `dir_not_found` | 1 | `--dir` does not exist. |
+| `dir_not_allowed` | 1 | `--dir` is outside every root in `config.json`. |
+| `not_a_repo` | 1 | `--dir` is not inside a git repo. Run `git init`, or leave out `--dir`. |
+| `folder_failed` | 1 | Git could not make the job's worktree, for example in a repo with no commits. |
+| `job_not_found` | 1 | No job has that id. |
+| `job_closed` | 1 | The job is `canceled` or `failed`, or Pitwall did not start it, so it takes no `reply` or `stop`. |
+| `no_worker` | 1 | `--worker auto` found no worker with a working login. |
+| `internal` | 1 | A bug. The daemon log has the stack. |
+
+## Files under `$PITWALL_HOME`
+
+| Path | Contents |
+| --- | --- |
+| `config.json` | The `roots` allowlist. Written by the owner. |
+| `store.db` | Jobs, workers, messages and events, in SQLite. |
+| `pitwall.sock` | The daemon's socket. |
+| `daemon.pid` | The running daemon's process id. |
+| `daemon.lock` | Held by the running daemon. The OS releases it when the daemon dies, so a stale socket or pid file is replaced on the next start. |
+| `daemon.log` | The background daemon's log. |
+| `jobs/<job>/work` | The job's folder. |
+| `jobs/<job>/folder.json` | The job's branch and the commit its changes are measured from. |
+
+## Limits in this version
+
+- If the daemon stops while a job runs, the next start marks that job `failed`. A completed job survives a restart, and a `reply` resumes its session.
+- `login` is always `ok`, and `plan` is `unknown`, until login checks land.
+- Claude's rate limit events carry `status: "rejected"` when a window is spent, but the Claude driver drops that field, so auto cannot see it.
+- `usage` shows the readings from the last runs. It does not ask the tools.

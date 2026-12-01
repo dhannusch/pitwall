@@ -3,10 +3,14 @@
   "version": "0.0.0",
   "private": true,
   "type": "module",
+  "bin": {
+    "pitwall": "./src/cli/main.ts"
+  },
   "scripts": {
     "typecheck": "tsc -p .",
     "test": "vitest run",
-    "crash-loop": "node scripts/crash-loop.ts"
+    "crash-loop": "node scripts/crash-loop.ts",
+    "cli-live": "node scripts/cli-live.ts"
   },
   "dependencies": {
     "@pitwall/protocol": "*",

@@ -1,0 +1,144 @@
+import { mkdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { createServer, type Server } from "node:net";
+import { createInterface } from "node:readline";
+import { DatabaseSync } from "node:sqlite";
+import { z } from "zod";
+import { loadConfig, type Paths } from "./config.ts";
+import { jobView, usageView } from "./cli/views.ts";
+import { PitwallError, Request, type RequestOf, type Response } from "./cli/wire.ts";
+import { ClaudeDriver } from "./drivers/claude.ts";
+import { CodexDriver } from "./drivers/codex.ts";
+import type { Driver } from "./drivers/driver.ts";
+import { Jobs, type DriverFactory, type Tool } from "./jobs.ts";
+import { Store } from "./store/store.ts";
+
+const driverFor: Record<Tool, (sandbox: { writableRoots: readonly string[] }) => Driver> = {
+  claude: () => new ClaudeDriver(),
+  // `-c` sets Codex config for this app-server process only, so each job gets its own writable roots.
+  codex: ({ writableRoots }) =>
+    new CodexDriver({
+      command: ["codex", ...(writableRoots.length ? ["-c", `sandbox_workspace_write.writable_roots=${JSON.stringify(writableRoots)}`] : [])],
+    }),
+};
+export const drivers: DriverFactory = (tool, sandbox) => driverFor[tool](sandbox);
+
+type Op<K extends Request["op"]> = (jobs: Jobs, request: RequestOf<K>, signal: AbortSignal) => Promise<unknown>;
+
+const full = async (jobs: Jobs, id: string) => {
+  const job = jobs.get(id);
+  return jobView(job, { branch: await jobs.branch(job.id), activity: jobs.lastActivity(job.id), diff: true });
+};
+
+const ops: { [K in Request["op"]]: Op<K> } = {
+  async run(jobs, request, signal) {
+    const job = await jobs.run(request);
+    if (request.wait) await jobs.settled(job.id, { signal });
+    return full(jobs, job.id);
+  },
+  async status(jobs, { job }) {
+    if (job !== undefined) return full(jobs, job);
+    const list = jobs.list().map(async (j) => jobView(j, { branch: await jobs.branch(j.id), diff: false }));
+    return { jobs: await Promise.all(list) };
+  },
+  async reply(jobs, request, signal) {
+    const job = await jobs.reply(request);
+    if (request.wait) await jobs.settled(job.id, { signal });
+    return full(jobs, job.id);
+  },
+  async stop(jobs, { job }) {
+    return full(jobs, (await jobs.stop(job)).id);
+  },
+  async usage(jobs) {
+    return usageView(jobs.workers(), jobs.autoPick());
+  },
+};
+
+function parseJson(line: string): unknown {
+  try {
+    return JSON.parse(line);
+  } catch {
+    return undefined;
+  }
+}
+
+/** Answers one request line. Every failure becomes a coded error, never a thrown one. */
+export async function answer(jobs: Jobs, line: string, signal: AbortSignal, log: (line: string) => void): Promise<Response> {
+  try {
+    const request = Request.safeParse(parseJson(line));
+    if (!request.success) return { ok: false, error: { code: "bad_args", message: z.prettifyError(request.error) } };
+    const op = ops[request.data.op] as Op<Request["op"]>;
+    return { ok: true, result: await op(jobs, request.data, signal) };
+  } catch (error) {
+    if (error instanceof PitwallError) return { ok: false, error: { code: error.code, message: error.message } };
+    log(`internal error: ${error instanceof Error ? error.stack : String(error)}`);
+    return { ok: false, error: { code: "internal", message: error instanceof Error ? error.message : String(error) } };
+  }
+}
+
+/** One JSON request line in, one JSON response line out, per connection. A closed connection cancels a `--wait`. */
+function serve(jobs: Jobs, log: (line: string) => void): Server {
+  return createServer((socket) => {
+    const abort = new AbortController();
+    socket.on("close", () => abort.abort());
+    socket.on("error", () => {});
+    const lines = createInterface({ input: socket, crlfDelay: Infinity });
+    lines.once("line", async (line) => {
+      lines.close();
+      // Keep reading, and dropping, so the client's hang-up still reaches "close".
+      socket.resume();
+      const response = await answer(jobs, line, abort.signal, log);
+      if (!socket.destroyed) socket.end(`${JSON.stringify(response)}\n`);
+    });
+  });
+}
+
+const SQLITE_BUSY = 5;
+
+// An exclusive SQLite transaction on a lock file. The OS drops the lock when the process dies, however
+// it dies, so a crashed daemon never leaves a lock that the next one has to judge.
+function holdLock(path: string): DatabaseSync | undefined {
+  const db = new DatabaseSync(path);
+  try {
+    db.exec("BEGIN EXCLUSIVE");
+    return db;
+  } catch (error) {
+    db.close();
+    if ((error as { errcode?: number }).errcode === SQLITE_BUSY) return undefined;
+    throw error;
+  }
+}
+
+/**
+ * Runs the daemon until SIGTERM or SIGINT. Returns at once when another daemon holds the lock,
+ * so starting twice converges to one daemon.
+ */
+export async function runDaemon(paths: Paths, log = (line: string) => console.log(`${new Date().toISOString()} ${line}`)): Promise<void> {
+  mkdirSync(paths.home, { recursive: true, mode: 0o700 });
+  mkdirSync(paths.jobs, { recursive: true });
+  const lock = holdLock(paths.lock);
+  if (!lock) {
+    log(`another daemon holds ${paths.lock}; exiting`);
+    return;
+  }
+  // Only the lock holder binds the socket and writes the pid file, so any found now are stale.
+  rmSync(paths.socket, { force: true });
+  const store = Store.open(paths.store);
+  const jobs = new Jobs({ store, jobsDir: paths.jobs, config: () => loadConfig(paths.config), drivers, log });
+  jobs.reconcile();
+  const server = serve(jobs, log);
+  await new Promise<void>((resolve, reject) => server.once("error", reject).listen(paths.socket, resolve));
+  writeFileSync(`${paths.pid}.tmp`, `${process.pid}\n`);
+  renameSync(`${paths.pid}.tmp`, paths.pid);
+  log(`daemon ${process.pid} listening on ${paths.socket}`);
+  const shutdown = (signal: NodeJS.Signals) => {
+    log(`${signal}: stopping`);
+    server.close();
+    rmSync(paths.socket, { force: true });
+    rmSync(paths.pid, { force: true });
+    store.close();
+    lock.close();
+    process.exit(0);
+  };
+  process.once("SIGTERM", shutdown);
+  process.once("SIGINT", shutdown);
+}

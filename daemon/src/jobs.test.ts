@@ -1,0 +1,385 @@
+import { execFileSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { Readable } from "node:stream";
+import { setTimeout as sleep } from "node:timers/promises";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { AgentId, JobId, WorkerId, type Job, type Worker } from "@pitwall/protocol";
+import type { Driver, DriverEvent, DriverStart } from "./drivers/driver.ts";
+import { Jobs, pickWorker, type Tool } from "./jobs.ts";
+import { PitwallError, type RequestOf } from "./cli/wire.ts";
+import { Store } from "./store/store.ts";
+
+const now = new Date("2026-12-01T12:00:00.000Z");
+const later = new Date("2026-12-01T14:00:00.000Z");
+const earlier = new Date("2026-12-01T10:00:00.000Z");
+
+const worker = (tool: Tool, limits: Worker["limits"] = [], login: Worker["login"] = "ok"): Worker => ({
+  id: WorkerId.parse(tool),
+  tool,
+  plan: "unknown",
+  login,
+  limits,
+});
+
+describe("pickWorker", () => {
+  const cases: [name: string, workers: Worker[], expected: string][] = [
+    ["known room beats no reading", [worker("claude", [{ window: "5h", resetsAt: later }]), worker("codex", [{ window: "5h", usedPercent: 30, resetsAt: later }])], "codex"],
+    ["no reading beats a full window", [worker("claude", [{ window: "5h", resetsAt: later }]), worker("codex", [{ window: "5h", usedPercent: 85, resetsAt: later }])], "claude"],
+    ["ties go to codex when nothing has run", [worker("claude"), worker("codex")], "codex"],
+    ["a passed reset counts as 0% used", [worker("claude"), worker("codex", [{ window: "5h", usedPercent: 95, resetsAt: earlier }])], "codex"],
+    ["a passed reset without a percent stays unknown", [worker("claude", [{ window: "5h", resetsAt: earlier }]), worker("codex", [{ window: "5h", usedPercent: 50, resetsAt: later }])], "codex"],
+    ["a full weekly window counts as full", [worker("claude"), worker("codex", [{ window: "5h", usedPercent: 10, resetsAt: later }, { window: "week", usedPercent: 100, resetsAt: later }])], "claude"],
+    ["a worker without a working login is skipped", [worker("claude"), worker("codex", [{ window: "5h", usedPercent: 5, resetsAt: later }], "expired")], "claude"],
+    ["the least full wins when all are full", [worker("claude", [], "missing"), worker("codex", [{ window: "5h", usedPercent: 95, resetsAt: later }])], "codex"],
+  ];
+  it.each(cases)("%s", (_, workers, expected) => {
+    expect(pickWorker(workers, now)).toBe(expected);
+  });
+
+  it("throws no_worker when no login works", () => {
+    expect(() => pickWorker([worker("claude", [], "expired"), worker("codex", [], "missing")], now)).toThrow(
+      expect.objectContaining({ code: "no_worker" }),
+    );
+  });
+});
+
+// ---- The job lifecycle, against a fake driver and a real store and git
+
+class FakeDriver implements Driver {
+  readonly #out = new Readable({ objectMode: true, read() {} });
+  readonly events: AsyncIterable<DriverEvent> = this.#out;
+  readonly tool: Tool;
+  readonly writableRoots: readonly string[];
+  started: DriverStart | undefined;
+  sent: string[] = [];
+  interrupts = 0;
+  closed = false;
+  sessionId: string | undefined;
+
+  constructor(tool: Tool, writableRoots: readonly string[]) {
+    this.tool = tool;
+    this.writableRoots = writableRoots;
+  }
+
+  async start(input: DriverStart) {
+    this.started = input;
+    this.sessionId = input.sessionId ?? `session-${Math.random().toString(16).slice(2)}`;
+  }
+  async send(text: string) {
+    this.sent.push(text);
+  }
+  async interrupt() {
+    this.interrupts++;
+    this.emit({ type: "turn-end", outcome: "canceled", text: "" });
+  }
+  async close() {
+    if (this.closed) return;
+    this.closed = true;
+    this.#out.push(null);
+  }
+  emit(event: DriverEvent) {
+    if (!this.closed) this.#out.push(event);
+  }
+}
+
+let root: string;
+let repo: string;
+let store: Store;
+let drivers: FakeDriver[];
+let jobs: Jobs;
+
+const git = (cwd: string, ...args: string[]) =>
+  execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false", ...args], {
+    cwd,
+    stdio: "pipe",
+    encoding: "utf8",
+  });
+
+async function setup() {
+  root = realpathSync(mkdtempSync(join(tmpdir(), "pitwall-jobs-")));
+  repo = join(root, "repos", "app");
+  mkdirSync(join(repo, "src"), { recursive: true });
+  writeFileSync(join(repo, "README.md"), "# app\n");
+  git(repo, "init", "-q");
+  git(repo, "add", ".");
+  git(repo, "commit", "-qm", "init");
+  store = Store.open(join(root, "store.db"));
+  drivers = [];
+  jobs = new Jobs({
+    store,
+    jobsDir: join(root, "jobs"),
+    config: () => ({ roots: [join(root, "repos")] }),
+    drivers: (tool, { writableRoots }) => {
+      const driver = new FakeDriver(tool, writableRoots);
+      drivers.push(driver);
+      return driver;
+    },
+    now: () => now,
+    idleCloseMs: 50,
+  });
+  jobs.reconcile();
+}
+
+async function teardown() {
+  for (const driver of drivers) await driver.close();
+  await sleep(20);
+  store.close();
+  rmSync(root, { recursive: true, force: true });
+}
+
+// Only the lifecycle tests need a repo, a store and git, so only they pay for them.
+function withJobs() {
+  beforeEach(setup);
+  afterEach(teardown);
+}
+
+const runRequest = (over: Partial<RequestOf<"run">> = {}): RequestOf<"run"> => ({
+  op: "run",
+  task: "add a test",
+  worker: "codex",
+  dir: repo,
+  agent: "grok",
+  wait: false,
+  ...over,
+});
+
+async function until<T>(read: () => T, ok: (value: T) => boolean, what: string): Promise<T> {
+  for (let i = 0; i < 200; i++) {
+    const value = read();
+    if (ok(value)) return value;
+    await sleep(10);
+  }
+  throw new Error(`timed out waiting for ${what}; last ${JSON.stringify(read())}`);
+}
+
+const working = (id: string) => until(() => jobs.get(id), (job) => job.state === "working", "working");
+const lastDriver = () => drivers.at(-1)!;
+
+async function started(over: Partial<RequestOf<"run">> = {}): Promise<{ job: Job; driver: FakeDriver }> {
+  const job = await jobs.run(runRequest(over));
+  await working(job.id);
+  return { job: jobs.get(job.id), driver: lastDriver() };
+}
+
+describe("run", () => {
+  withJobs();
+
+  it("gives a job in a repo its own worktree on pitwall/<job> and starts the worker there", async () => {
+    const { job, driver } = await started({ dir: join(repo, "src") });
+    expect(job.dir).toBe(join(root, "jobs", job.id, "work", "src"));
+    expect(git(repo, "rev-parse", "--abbrev-ref", `pitwall/${job.id}`).trim()).toBe(`pitwall/${job.id}`);
+    expect(git(job.dir, "rev-parse", "--abbrev-ref", "HEAD").trim()).toBe(`pitwall/${job.id}`);
+    expect(driver.tool).toBe("codex");
+    expect(driver.started).toMatchObject({ task: "add a test", dir: job.dir, sessionId: undefined });
+    expect(job.sessionId).toBe(driver.sessionId);
+    expect(job.requestedBy).toBe("grok");
+  });
+
+  it("opens the main repo's git paths for the job's branch to the worker's sandbox", async () => {
+    const { driver } = await started();
+    const gitDir = realpathSync(join(repo, ".git"));
+    expect(driver.writableRoots).toEqual([
+      expect.stringMatching(new RegExp(`^${gitDir}/worktrees/`)),
+      join(gitDir, "objects"),
+      join(gitDir, "refs", "heads", "pitwall"),
+      join(gitDir, "logs", "refs", "heads", "pitwall"),
+    ]);
+  });
+
+  it("runs a job without a dir in an empty scratch repo", async () => {
+    const { job, driver } = await started({ dir: undefined, worker: "claude" });
+    expect(job.dir).toBe(join(root, "jobs", job.id, "work"));
+    expect(existsSync(join(job.dir, ".git"))).toBe(true);
+    expect(driver.tool).toBe("claude");
+    expect(driver.writableRoots).toEqual([]);
+  });
+
+  it("picks a worker for auto from the usage readings", async () => {
+    store.upsertWorker(worker("codex", [{ window: "5h", usedPercent: 90, resetsAt: later }]));
+    const { job } = await started({ worker: "auto" });
+    expect(job.worker).toBe("claude");
+  });
+
+  const refusals: [name: string, dir: () => string, code: string][] = [
+    ["a dir outside every root", () => tmpdir(), "dir_not_allowed"],
+    ["a dir that does not exist", () => join(root, "repos", "nope"), "dir_not_found"],
+    ["a dir outside git", () => mkdirSync(join(root, "repos", "plain"), { recursive: true }) ?? join(root, "repos", "plain"), "not_a_repo"],
+  ];
+  it.each(refusals)("refuses %s and creates no job", async (_, dir, code) => {
+    await expect(jobs.run(runRequest({ dir: dir() }))).rejects.toMatchObject({ code });
+    expect(jobs.list()).toEqual([]);
+    expect(drivers).toEqual([]);
+  });
+});
+
+describe("driver events", () => {
+  withJobs();
+
+  it("records activity as events", async () => {
+    const { job, driver } = await started();
+    driver.emit({ type: "activity", at: now, kind: "tool", line: "$ npm test" });
+    const events = await until(() => store.listEvents(job.id), (e) => e.length === 1, "event");
+    expect(events[0]).toMatchObject({ job: job.id, at: now, kind: "tool", line: "$ npm test" });
+  });
+
+  it("merges limits into the worker row by window", async () => {
+    store.upsertWorker(worker("codex", [{ window: "week", usedPercent: 40, resetsAt: later }, { window: "5h", usedPercent: 1, resetsAt: earlier }]));
+    const { driver } = await started();
+    driver.emit({ type: "limits", limits: [{ window: "5h", usedPercent: 12, resetsAt: later }] });
+    const codex = await until(
+      () => store.listWorkers().find((w) => w.id === "codex")!,
+      (w) => w.limits.some((l) => l.usedPercent === 12),
+      "limits",
+    );
+    expect(codex.limits).toEqual([
+      { window: "week", usedPercent: 40, resetsAt: later },
+      { window: "5h", usedPercent: 12, resetsAt: later },
+    ]);
+  });
+
+  it("completes the job with the summary, every changed file, the diff and the branch", async () => {
+    const { job, driver } = await started();
+    writeFileSync(join(job.dir, "a.txt"), "a\n");
+    git(job.dir, "add", "a.txt");
+    git(job.dir, "commit", "-qm", "add a");
+    writeFileSync(join(job.dir, "b.txt"), "b\n");
+    writeFileSync(join(job.dir, "README.md"), "# app\nmore\n");
+    driver.emit({ type: "turn-end", outcome: "completed", text: "Added a and b." });
+    const done = await jobs.settled(job.id);
+    expect(done.state).toBe("completed");
+    expect(done.result).toMatchObject({ summary: "Added a and b.", files: ["README.md", "a.txt", "b.txt"], branch: `pitwall/${job.id}` });
+    expect(done.result?.diff).toContain("+more");
+    expect(done.result?.diff).toContain("+b");
+    expect(store.listMessages(job.id)).toMatchObject([{ kind: "result", body: "Added a and b.", from: { worker: job.id } }]);
+    // The worker's own index is untouched: b.txt is still untracked.
+    expect(git(job.dir, "status", "--porcelain")).toContain("?? b.txt");
+  });
+
+  it.each([
+    ["failed", "failed"],
+    ["canceled", "canceled"],
+  ] as const)("ends the job as %s when the turn ends %s, and closes the process", async (outcome, state) => {
+    const { job, driver } = await started();
+    driver.emit({ type: "turn-end", outcome, text: "it broke" });
+    expect((await jobs.settled(job.id)).state).toBe(state);
+    await until(() => driver.closed, Boolean, "close");
+  });
+
+  it("moves a completed job back to working when the worker starts another turn", async () => {
+    const { job, driver } = await started();
+    driver.emit({ type: "turn-end", outcome: "completed", text: "done" });
+    await jobs.settled(job.id);
+    driver.emit({ type: "activity", at: now, kind: "usage", line: "tokens total=10" });
+    await until(() => store.listEvents(job.id), (e) => e.length === 1, "usage event");
+    expect(jobs.get(job.id).state).toBe("completed");
+    driver.emit({ type: "activity", at: now, kind: "message", line: "also doing the steer" });
+    await working(job.id);
+  });
+
+  it("fails a working job whose process ends without a turn end", async () => {
+    const { job, driver } = await started();
+    await driver.close();
+    const ended = await jobs.settled(job.id);
+    expect(ended.state).toBe("failed");
+    expect(ended.result?.summary).toMatch(/process ended/);
+  });
+
+  it("fails the job when the worker cannot start", async () => {
+    const failing = new Jobs({
+      store,
+      jobsDir: join(root, "jobs"),
+      config: () => ({ roots: [join(root, "repos")] }),
+      drivers: (tool, sandbox) =>
+        Object.assign(new FakeDriver(tool, sandbox.writableRoots), {
+          start: () => Promise.reject(new Error("spawn codex ENOENT")),
+        }),
+    });
+    const job = await failing.run(runRequest());
+    const ended = await failing.settled(job.id);
+    expect(ended).toMatchObject({ state: "failed", result: { summary: "could not start the worker: spawn codex ENOENT" } });
+  });
+});
+
+describe("reply", () => {
+  withJobs();
+
+  const reply = (job: Job, text: string) => jobs.reply({ op: "reply", job: job.id, text, agent: "grok", wait: false });
+
+  it("steers a working job through the running process", async () => {
+    const { job, driver } = await started();
+    const after = await reply(job, "use green");
+    expect(driver.sent).toEqual(["use green"]);
+    expect(after.state).toBe("working");
+    expect(store.listMessages(job.id)).toMatchObject([{ kind: "steer", body: "use green", from: { agent: "grok" } }]);
+  });
+
+  it("continues a completed job in its process while it is still open", async () => {
+    const { job, driver } = await started();
+    driver.emit({ type: "turn-end", outcome: "completed", text: "done" });
+    await jobs.settled(job.id);
+    const after = await reply(job, "now add docs");
+    expect(after.state).toBe("working");
+    expect(driver.sent).toEqual(["now add docs"]);
+    expect(drivers).toHaveLength(1);
+  });
+
+  it("resumes the session in a new process once the old one closed", async () => {
+    const { job, driver } = await started();
+    driver.emit({ type: "turn-end", outcome: "completed", text: "done" });
+    await jobs.settled(job.id);
+    await until(() => driver.closed, Boolean, "idle close");
+    expect((await reply(job, "now add docs")).state).toBe("working");
+    await until(() => drivers[1]?.started, Boolean, "a second process");
+    expect(lastDriver().started).toEqual({ task: "now add docs", dir: job.dir, sessionId: driver.sessionId, mcpServers: [] });
+  });
+
+  it("refuses a canceled job with job_closed", async () => {
+    const { job } = await started();
+    await jobs.stop(job.id);
+    await expect(reply(job, "more")).rejects.toMatchObject({ code: "job_closed" });
+  });
+});
+
+describe("stop", () => {
+  withJobs();
+
+  it("interrupts the worker, cancels the job and closes the process", async () => {
+    const { job, driver } = await started();
+    const stopped = await jobs.stop(job.id);
+    expect(stopped.state).toBe("canceled");
+    expect(driver.interrupts).toBe(1);
+    await until(() => driver.closed, Boolean, "close");
+  });
+
+  it("leaves a job that is not running as it is, so a second stop changes nothing", async () => {
+    const { job, driver } = await started();
+    driver.emit({ type: "turn-end", outcome: "completed", text: "done" });
+    await jobs.settled(job.id);
+    expect((await jobs.stop(job.id)).state).toBe("completed");
+    expect((await jobs.stop(job.id)).state).toBe("completed");
+    expect(driver.interrupts).toBe(0);
+  });
+
+  it("reports an unknown job as job_not_found", async () => {
+    await expect(jobs.stop("job-missing")).rejects.toBeInstanceOf(PitwallError);
+    await expect(jobs.stop("job-missing")).rejects.toMatchObject({ code: "job_not_found" });
+  });
+});
+
+describe("reconcile", () => {
+  withJobs();
+
+  it("fails jobs a previous daemon left running, and leaves untracked jobs alone", () => {
+    const base = { requestedBy: AgentId.parse("grok"), worker: WorkerId.parse("codex"), task: "t", dir: repo };
+    store.createJob({ ...base, id: JobId.parse("job-left") });
+    store.updateJob(JobId.parse("job-left"), { move: "start" });
+    store.createJob({ ...base, id: JobId.parse("job-untracked"), untracked: true });
+    store.updateJob(JobId.parse("job-untracked"), { move: "start" });
+    jobs.reconcile();
+    expect(jobs.get("job-left")).toMatchObject({ state: "failed", result: { summary: "The Pitwall daemon stopped while this job ran." } });
+    expect(jobs.get("job-untracked").state).toBe("working");
+    expect(store.listWorkers().map((w) => w.id)).toEqual(["claude", "codex"]);
+  });
+});

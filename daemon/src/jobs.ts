@@ -1,0 +1,571 @@
+import { execFile } from "node:child_process";
+import { randomBytes, randomUUID } from "node:crypto";
+import { EventEmitter } from "node:events";
+import { existsSync } from "node:fs";
+import { copyFile, mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join, relative, resolve } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
+import { promisify } from "node:util";
+import { z } from "zod";
+import {
+  AgentId,
+  EventId,
+  JobId,
+  MessageId,
+  WorkerId,
+  type Event,
+  type Job,
+  type JobResult,
+  type JobState,
+  type Message,
+  type Worker,
+  type WorkerLimit,
+} from "@pitwall/protocol";
+import { allowedDir, type Config } from "./config.ts";
+import { PitwallError, type RequestOf } from "./cli/wire.ts";
+import type { Driver, DriverEvent, TurnOutcome } from "./drivers/driver.ts";
+import type { JobChange, Store } from "./store/store.ts";
+import { applyMove, IllegalMove, type JobMove } from "./store/transitions.ts";
+
+export type Tool = Worker["tool"];
+export const tools = ["claude", "codex"] as const satisfies readonly Tool[];
+
+const message = (error: unknown) =>
+  (error as { stderr?: unknown }).stderr
+    ? String((error as { stderr: unknown }).stderr).trim()
+    : error instanceof Error
+      ? error.message
+      : String(error);
+
+// ---- Picking a worker for `--worker auto`
+
+/** A worker whose known 5-hour used percent is at or above this counts as full. */
+const FULL_PERCENT = 80;
+
+// Codex wins ties because each Codex run reports its used percent, which refreshes the reading this rule depends on.
+const tieOrder: readonly Tool[] = ["codex", "claude"];
+
+// Tier 0 has known room, tier 1 is unknown (Claude reports no used percent), tier 2 is full.
+type Room = { tier: 0 | 1 | 2; used: number };
+
+function usedPercent(worker: Worker, window: WorkerLimit["window"], now: Date): number | undefined {
+  const limit = worker.limits.find((l) => l.window === window);
+  if (limit?.usedPercent === undefined) return undefined;
+  return limit.resetsAt > now ? limit.usedPercent : 0;
+}
+
+function roomOf(worker: Worker, now: Date): Room {
+  if ((usedPercent(worker, "week", now) ?? 0) >= 100) return { tier: 2, used: 100 };
+  const used = usedPercent(worker, "5h", now);
+  if (used === undefined) return { tier: 1, used: 0 };
+  return { tier: used < FULL_PERCENT ? 0 : 2, used };
+}
+
+/**
+ * The worker `--worker auto` hires. Workers without a working login are skipped. The rest rank by
+ * their 5-hour window: known room under FULL_PERCENT first, least used first, then workers with no
+ * used percent, then full ones. A reading whose reset time has passed counts as 0% used, and a
+ * weekly window at 100% counts as full.
+ */
+export function pickWorker(workers: readonly Worker[], now: Date): WorkerId {
+  const [best] = workers
+    .filter((worker) => worker.login === "ok")
+    .map((worker) => ({ worker, room: roomOf(worker, now), tie: tieOrder.indexOf(worker.tool) }))
+    .sort((a, b) => a.room.tier - b.room.tier || a.room.used - b.room.used || a.tie - b.tie);
+  if (!best) throw new PitwallError("no_worker", "no worker has a working login");
+  return best.worker.id;
+}
+
+// ---- Job folders
+
+/** Where a job's worker runs, and what its changes are measured against. */
+type Folder = { workdir: string; base: string; branch?: string };
+const FolderFile = z.object({ workdir: z.string(), base: z.string(), branch: z.string().optional() });
+
+/** A job's result without the worker's summary. */
+export type Changes = Omit<JobResult, "summary">;
+
+const MAX_DIFF_CHARS = 64_000;
+const exec = promisify(execFile);
+
+async function git(cwd: string, args: readonly string[], env?: NodeJS.ProcessEnv): Promise<string> {
+  const { stdout } = await exec("git", args, { cwd, env, maxBuffer: 256 * 1024 * 1024 });
+  return stdout;
+}
+
+async function repoTop(dir: string): Promise<string> {
+  try {
+    return (await git(dir, ["rev-parse", "--show-toplevel"])).trim();
+  } catch {
+    throw new PitwallError(
+      "not_a_repo",
+      `${dir} is not inside a git repo. Run git init there, or leave out --dir to work in a scratch folder.`,
+    );
+  }
+}
+
+async function worktree(top: string, dir: string, work: string, branch: string): Promise<Folder> {
+  const base = (await git(top, ["rev-parse", "HEAD"])).trim();
+  await git(top, ["worktree", "add", "--quiet", "-b", branch, work, base]);
+  const workdir = join(work, relative(top, dir));
+  // A folder with no tracked files is not checked out.
+  await mkdir(workdir, { recursive: true });
+  return { workdir, base, branch };
+}
+
+async function scratch(work: string): Promise<Folder> {
+  await mkdir(work, { recursive: true });
+  await git(work, ["init", "--quiet"]);
+  const emptyTree = (await git(work, ["hash-object", "-t", "tree", "/dev/null"])).trim();
+  return { workdir: work, base: emptyTree };
+}
+
+/** Makes `<jobs>/<id>/work`: a worktree of the repo around `dir`, or a scratch repo when `dir` is undefined. */
+async function prepareFolder(jobsDir: string, id: JobId, dir: string | undefined): Promise<Folder> {
+  const top = dir === undefined ? undefined : await repoTop(dir);
+  const root = join(jobsDir, id);
+  const work = join(root, "work");
+  await mkdir(root, { recursive: true });
+  try {
+    const folder = top === undefined || dir === undefined ? await scratch(work) : await worktree(top, dir, work, `pitwall/${id}`);
+    const file = join(root, "folder.json");
+    await writeFile(`${file}.tmp`, JSON.stringify(folder));
+    await rename(`${file}.tmp`, file);
+    return folder;
+  } catch (error) {
+    await rm(root, { recursive: true, force: true });
+    if (top !== undefined) await git(top, ["worktree", "prune"]).catch(() => {});
+    throw new PitwallError("folder_failed", `could not prepare the job folder: ${message(error)}`);
+  }
+}
+
+async function readFolder(file: string): Promise<Folder | undefined> {
+  if (!existsSync(file)) return undefined;
+  return FolderFile.parse(JSON.parse(await readFile(file, "utf8")));
+}
+
+/** Every file that differs from the folder's base, committed or not, read through a scratch index so the worker's own index is untouched. */
+async function collectChanges({ workdir, base, branch }: Folder): Promise<Changes> {
+  const top = (await git(workdir, ["rev-parse", "--show-toplevel"])).trim();
+  const realIndex = resolve(top, (await git(top, ["rev-parse", "--git-path", "index"])).trim());
+  const index = join(tmpdir(), `pitwall-index-${randomUUID()}`);
+  try {
+    // A copy keeps the stat cache, so `add` rehashes only files that changed.
+    if (existsSync(realIndex)) await copyFile(realIndex, index);
+    const env = { ...process.env, GIT_INDEX_FILE: index };
+    await git(top, ["add", "--all"], env);
+    const names = await git(top, ["diff", "--cached", "--name-only", "-z", base], env);
+    const diff = await git(top, ["diff", "--cached", "--no-color", "--no-ext-diff", base], env);
+    return {
+      files: names.split("\0").filter(Boolean),
+      diff:
+        diff.length <= MAX_DIFF_CHARS
+          ? diff
+          : `${diff.slice(0, MAX_DIFF_CHARS)}\n[pitwall: diff cut at ${MAX_DIFF_CHARS} characters. Run git diff ${base} in ${top} for the rest.]\n`,
+      branch,
+    };
+  } finally {
+    await rm(index, { force: true });
+  }
+}
+
+/**
+ * The paths a commit on the job's branch writes in the main repo's git dir. Codex's workspace-write
+ * sandbox keeps every .git directory read-only, even one listed as a writable root, and a worktree's git
+ * dir lives in the main repo, so without these a Codex worker cannot commit. Hooks and config stay read-only.
+ */
+async function gitWritableRoots({ workdir, branch }: Folder): Promise<string[]> {
+  if (branch === undefined) return [];
+  const out = await git(workdir, ["rev-parse", "--path-format=absolute", "--git-dir", "--git-common-dir"]);
+  const [gitDir, common] = out.trim().split("\n");
+  if (gitDir === undefined || common === undefined) return [];
+  const refDir = join(...branch.split("/").slice(0, -1));
+  return [gitDir, join(common, "objects"), join(common, "refs", "heads", refDir), join(common, "logs", "refs", "heads", refDir)].filter(
+    (path) => existsSync(path),
+  );
+}
+
+// ---- The reducer: what each step of a run writes
+
+type TurnEnd = Extract<DriverEvent, { type: "turn-end" }>;
+
+/** What happens to a job's run, in order: the driver's events plus the run's own lifecycle. */
+export type JobInput =
+  | { type: "started" }
+  | { type: "start-failed"; reason: string }
+  | Extract<DriverEvent, { type: "activity" | "limits" }>
+  | (TurnEnd & { changes: Changes })
+  | { type: "exited"; changes: Changes };
+
+/** What the run's process should do next: keep going, wait for a reply, or close. */
+export type RunNext = "busy" | "idle" | "done";
+
+export type Effect =
+  | { kind: "event"; event: Event }
+  | { kind: "message"; message: Message }
+  | { kind: "limits"; worker: WorkerId; limits: readonly WorkerLimit[] }
+  | { kind: "job"; change: JobChange }
+  | { kind: "run"; next: RunNext };
+
+export type ReduceContext = { now: Date; newId: () => string; sessionId: string | undefined };
+
+const outcomeMoves: Record<TurnOutcome, JobMove> = { completed: "complete", canceled: "cancel", failed: "fail" };
+const runningStates: readonly JobState[] = ["submitted", "working", "input-required"];
+const settledStates: readonly JobState[] = ["completed", "canceled", "failed", "input-required"];
+
+function legal(job: Job, move: JobMove): JobMove | undefined {
+  try {
+    applyMove(job, move);
+    return move;
+  } catch (error) {
+    if (error instanceof IllegalMove) return undefined;
+    throw error;
+  }
+}
+
+const runAfter = (state: JobState): RunNext =>
+  state === "completed" ? "idle" : runningStates.includes(state) ? "busy" : "done";
+
+type Rule<I extends JobInput> = (job: Job, input: I, ctx: ReduceContext) => Effect[];
+
+const rules: { [T in JobInput["type"]]: Rule<Extract<JobInput, { type: T }>> } = {
+  started: (job) => [{ kind: "job", change: { move: legal(job, "start") } }],
+
+  "start-failed": (job, { reason }) => {
+    const move = legal(job, "fail");
+    const failed: Effect[] = move ? [{ kind: "job", change: { move, result: { summary: reason, files: [] } } }] : [];
+    return [...failed, { kind: "run", next: "done" }];
+  },
+
+  activity: (job, { at, kind, line }, ctx) => [
+    // A reply that reaches Claude as a turn ends runs as Claude's next turn, after the job completed.
+    ...(job.state === "completed" && kind !== "usage"
+      ? [{ kind: "job", change: { move: "resume" } } as const, { kind: "run", next: "busy" } as const]
+      : []),
+    { kind: "event", event: { id: EventId.parse(ctx.newId()), job: job.id, at, kind, line } },
+  ],
+
+  limits: (job, { limits }) => [{ kind: "limits", worker: job.worker, limits }],
+
+  "turn-end": (job, { outcome, text, changes }, ctx) => {
+    const move = legal(job, outcomeMoves[outcome]);
+    const result: Message = { id: MessageId.parse(ctx.newId()), job: job.id, from: { worker: job.id }, kind: "result", body: text, at: ctx.now };
+    return [
+      { kind: "job", change: { move, result: { summary: text, ...changes } } },
+      ...(text ? [{ kind: "message", message: result } as const] : []),
+      { kind: "run", next: runAfter(move ? applyMove(job, move) : job.state) },
+    ];
+  },
+
+  exited: (job, { changes }) =>
+    job.state === "submitted" || job.state === "working"
+      ? [{ kind: "job", change: { move: "fail", result: { summary: "The worker process ended before its turn did.", ...changes } } }]
+      : [],
+};
+
+/** The store writes and run steps for one input. A session id the driver reports is saved with the first input that carries it. */
+export function reduce(job: Job, input: JobInput, ctx: ReduceContext): Effect[] {
+  const rule = rules[input.type] as Rule<JobInput>;
+  const session: Effect[] =
+    ctx.sessionId !== undefined && ctx.sessionId !== job.sessionId ? [{ kind: "job", change: { sessionId: ctx.sessionId } }] : [];
+  return [...session, ...rule(job, input, ctx)];
+}
+
+// ---- The job lifecycle
+
+export type DriverFactory = (tool: Tool, sandbox: { writableRoots: readonly string[] }) => Driver;
+
+export type JobsOptions = {
+  store: Store;
+  jobsDir: string;
+  config: () => Config;
+  drivers: DriverFactory;
+  now?: () => Date;
+  idleCloseMs?: number;
+  log?: (line: string) => void;
+};
+
+const IDLE_CLOSE_MS = 60_000;
+const STOP_GRACE_MS = 2_000;
+
+const replyPlans: Partial<Record<JobState, { kind: Message["kind"]; move?: JobMove }>> = {
+  submitted: { kind: "steer" },
+  working: { kind: "steer" },
+  "input-required": { kind: "answer", move: "answer" },
+  completed: { kind: "steer", move: "resume" },
+};
+
+/** One worker process serving one job. A reply after it closed starts a new run that resumes the session. */
+class Run {
+  readonly driver: Promise<Driver>;
+  idle: NodeJS.Timeout | undefined;
+  constructor(start: (run: Run) => Promise<Driver>) {
+    this.driver = start(this);
+  }
+}
+
+/** Owns every job: creates it, prepares its folder, runs its driver, and turns driver events into store writes. */
+export class Jobs {
+  readonly #store: Store;
+  readonly #jobsDir: string;
+  readonly #config: () => Config;
+  readonly #drivers: DriverFactory;
+  readonly #now: () => Date;
+  readonly #idleCloseMs: number;
+  readonly #log: (line: string) => void;
+  readonly #runs = new Map<JobId, Run>();
+  readonly #folders = new Map<JobId, Folder | undefined>();
+  readonly #changed = new EventEmitter().setMaxListeners(0);
+
+  constructor({ store, jobsDir, config, drivers, now = () => new Date(), idleCloseMs = IDLE_CLOSE_MS, log = () => {} }: JobsOptions) {
+    this.#store = store;
+    this.#jobsDir = jobsDir;
+    this.#config = config;
+    this.#drivers = drivers;
+    this.#now = now;
+    this.#idleCloseMs = idleCloseMs;
+    this.#log = log;
+  }
+
+  /** Registers the workers and fails the jobs a previous daemon left running. Run once, before serving. */
+  reconcile(): void {
+    const known = new Set<string>(this.#store.listWorkers().map((w) => w.id));
+    for (const tool of tools) {
+      if (!known.has(tool)) this.#store.upsertWorker({ id: WorkerId.parse(tool), tool, plan: "unknown", login: "ok", limits: [] });
+    }
+    for (const job of this.#store.listJobs()) {
+      if (job.untracked || (job.state !== "submitted" && job.state !== "working")) continue;
+      const summary = "The Pitwall daemon stopped while this job ran.";
+      this.#update(job.id, { move: "fail", result: { files: [], ...job.result, summary } });
+    }
+  }
+
+  async run({ task, worker, dir, agent }: RequestOf<"run">): Promise<Job> {
+    const allowed = dir === undefined ? undefined : allowedDir(dir, this.#config().roots);
+    const workerId = worker === "auto" ? pickWorker(this.#store.listWorkers(), this.#now()) : WorkerId.parse(worker);
+    const id = JobId.parse(`job-${randomBytes(4).toString("hex")}`);
+    const folder = await prepareFolder(this.#jobsDir, id, allowed);
+    this.#folders.set(id, folder);
+    const job = this.#store.createJob({ id, requestedBy: AgentId.parse(agent), worker: workerId, task, dir: folder.workdir });
+    this.#launch(job, task, undefined);
+    return job;
+  }
+
+  async reply({ job: id, text, agent }: RequestOf<"reply">): Promise<Job> {
+    const job = this.get(id);
+    const plan = job.untracked ? undefined : replyPlans[job.state];
+    if (plan === undefined) throw closed(job);
+    const note: Message = { id: MessageId.parse(randomUUID()), job: job.id, from: { agent: AgentId.parse(agent) }, kind: plan.kind, body: text, at: this.#now() };
+    this.#store.appendMessage(note);
+    if (plan.move) this.#update(job.id, { move: plan.move });
+    await this.#deliver(job.id, text);
+    return this.get(id);
+  }
+
+  /** Interrupts the turn, then cancels the job. A job that is not running is returned as it is. */
+  async stop(id: string): Promise<Job> {
+    const job = this.get(id);
+    if (job.untracked) throw closed(job);
+    const run = this.#runs.get(job.id);
+    const driver = run && runningStates.includes(job.state) ? await run.driver.catch(() => undefined) : undefined;
+    if (driver) {
+      await Promise.race([driver.interrupt().catch(() => {}), sleep(STOP_GRACE_MS)]);
+      await this.settled(job.id, { timeoutMs: STOP_GRACE_MS });
+    }
+    const move = runningStates.includes(this.get(id).state) ? legal(this.get(id), "cancel") : undefined;
+    if (move) this.#update(job.id, { move });
+    if (run) this.#retire(job.id, run);
+    return this.get(id);
+  }
+
+  /** Resolves with the job once it is completed, canceled, failed or input-required, or when the timeout or signal fires. */
+  settled(id: string, { timeoutMs, signal }: { timeoutMs?: number; signal?: AbortSignal } = {}): Promise<Job> {
+    const jobId = this.get(id).id;
+    return new Promise((done) => {
+      const finish = () => {
+        this.#changed.off(jobId, check);
+        clearTimeout(timer);
+        signal?.removeEventListener("abort", finish);
+        done(this.get(jobId));
+      };
+      const check = () => {
+        if (settledStates.includes(this.get(jobId).state)) finish();
+      };
+      const timer = timeoutMs === undefined ? undefined : setTimeout(finish, timeoutMs);
+      this.#changed.on(jobId, check);
+      signal?.addEventListener("abort", finish);
+      check();
+    });
+  }
+
+  get(id: string): Job {
+    const job = this.#store.getJob(JobId.parse(id));
+    if (!job) throw new PitwallError("job_not_found", `no job ${id}`);
+    return job;
+  }
+
+  /** Every job, newest first. */
+  list(): Job[] {
+    return this.#store.listJobs().reverse();
+  }
+
+  lastActivity(id: JobId): Event | undefined {
+    return this.#store.listEvents(id).at(-1);
+  }
+
+  async branch(id: JobId): Promise<string | undefined> {
+    return (await this.#folder(id))?.branch;
+  }
+
+  workers(): Worker[] {
+    return this.#store.listWorkers();
+  }
+
+  autoPick(): WorkerId | undefined {
+    try {
+      return pickWorker(this.#store.listWorkers(), this.#now());
+    } catch {
+      return undefined;
+    }
+  }
+
+  async #deliver(id: JobId, text: string): Promise<void> {
+    const run = this.#runs.get(id);
+    if (run) {
+      try {
+        const driver = await run.driver;
+        this.#runNext(id, run, "busy");
+        await driver.send(text);
+        return;
+      } catch (error) {
+        this.#log(`job ${id}: send failed, resuming the session instead: ${message(error)}`);
+        this.#retire(id, run);
+      }
+    }
+    const job = this.get(id);
+    if (job.sessionId === undefined || !runningStates.includes(job.state)) throw closed(job);
+    this.#launch(job, text, job.sessionId);
+  }
+
+  #launch(job: Job, task: string, sessionId: string | undefined): void {
+    const run = new Run((self) => this.#start(self, job, task, sessionId));
+    this.#runs.set(job.id, run);
+    run.driver.catch((error) => {
+      try {
+        this.#input(job.id, run, undefined, { type: "start-failed", reason: `could not start the worker: ${message(error)}` });
+      } catch (failure) {
+        this.#log(`job ${job.id}: ${failure instanceof Error ? failure.stack : String(failure)}`);
+      }
+    });
+  }
+
+  async #start(run: Run, job: Job, task: string, sessionId: string | undefined): Promise<Driver> {
+    const tool = this.#toolOf(job);
+    const folder = await this.#folder(job.id);
+    const driver = this.#drivers(tool, { writableRoots: folder ? await gitWritableRoots(folder) : [] });
+    void this.#consume(job.id, run, driver);
+    await driver.start({ task, dir: job.dir, sessionId, mcpServers: [] });
+    this.#input(job.id, run, driver, { type: "started" });
+    return driver;
+  }
+
+  async #consume(id: JobId, run: Run, driver: Driver): Promise<void> {
+    try {
+      for await (const event of driver.events) {
+        this.#input(id, run, driver, event.type === "turn-end" ? { ...event, changes: await this.#changes(id) } : event);
+      }
+      this.#input(id, run, driver, { type: "exited", changes: await this.#changes(id) });
+    } catch (error) {
+      this.#log(`job ${id}: ${error instanceof Error ? error.stack : String(error)}`);
+    } finally {
+      clearTimeout(run.idle);
+      if (this.#runs.get(id) === run) this.#runs.delete(id);
+    }
+  }
+
+  #input(id: JobId, run: Run, driver: Driver | undefined, input: JobInput): void {
+    // Drop late output from a retired run. Either stop already settled the job, or a newer run owns it.
+    if (this.#runs.get(id) !== run) return;
+    const job = this.#store.getJob(id);
+    if (!job) return;
+    this.#apply(id, run, reduce(job, input, { now: this.#now(), newId: randomUUID, sessionId: driver?.sessionId }));
+  }
+
+  #apply(id: JobId, run: Run, effects: readonly Effect[]): void {
+    for (const effect of effects) {
+      switch (effect.kind) {
+        case "event":
+          this.#store.appendEvent(effect.event);
+          break;
+        case "message":
+          this.#store.appendMessage(effect.message);
+          break;
+        case "limits":
+          this.#mergeLimits(effect.worker, effect.limits);
+          break;
+        case "job":
+          this.#update(id, effect.change);
+          break;
+        case "run":
+          this.#runNext(id, run, effect.next);
+          break;
+      }
+    }
+  }
+
+  #runNext(id: JobId, run: Run, next: RunNext): void {
+    clearTimeout(run.idle);
+    run.idle = undefined;
+    if (next === "idle") run.idle = setTimeout(() => this.#retire(id, run), this.#idleCloseMs).unref();
+    if (next === "done") this.#retire(id, run);
+  }
+
+  #retire(id: JobId, run: Run): void {
+    clearTimeout(run.idle);
+    if (this.#runs.get(id) === run) this.#runs.delete(id);
+    // A driver that never started has nothing to close. Its start failure is already on the job.
+    run.driver
+      .then((driver) => driver.close(), () => undefined)
+      .catch((error) => this.#log(`job ${id}: close failed: ${message(error)}`));
+  }
+
+  #update(id: JobId, change: JobChange): void {
+    this.#store.updateJob(id, change);
+    this.#changed.emit(id);
+  }
+
+  #mergeLimits(id: WorkerId, limits: readonly WorkerLimit[]): void {
+    const worker = this.#store.listWorkers().find((w) => w.id === id);
+    if (!worker) return;
+    const windows = new Set(limits.map((l) => l.window));
+    this.#store.upsertWorker({ ...worker, limits: [...worker.limits.filter((l) => !windows.has(l.window)), ...limits] });
+  }
+
+  async #changes(id: JobId): Promise<Changes> {
+    const folder = await this.#folder(id);
+    if (!folder) return { files: [] };
+    try {
+      return await collectChanges(folder);
+    } catch (error) {
+      this.#log(`job ${id}: could not read changes: ${message(error)}`);
+      return { files: [], branch: folder.branch };
+    }
+  }
+
+  async #folder(id: JobId): Promise<Folder | undefined> {
+    if (!this.#folders.has(id)) this.#folders.set(id, await readFolder(join(this.#jobsDir, id, "folder.json")));
+    return this.#folders.get(id);
+  }
+
+  #toolOf(job: Job): Tool {
+    const worker = this.#store.listWorkers().find((w) => w.id === job.worker);
+    if (!worker) throw new Error(`unknown worker ${job.worker}`);
+    return worker.tool;
+  }
+}
+
+function closed(job: Job): PitwallError {
+  const why = job.untracked ? "was not started by Pitwall" : `is ${job.state}`;
+  return new PitwallError("job_closed", `job ${job.id} ${why} and cannot take this command. Start a new job instead.`);
+}
