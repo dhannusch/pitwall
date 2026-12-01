@@ -2,5 +2,14 @@
   "name": "@pitwall/daemon",
   "version": "0.0.0",
   "private": true,
-  "type": "module"
+  "type": "module",
+  "scripts": {
+    "typecheck": "tsc -p .",
+    "test": "vitest run",
+    "crash-loop": "node scripts/crash-loop.ts"
+  },
+  "dependencies": {
+    "@pitwall/protocol": "*",
+    "zod": "^4.6.7"
+  }
 }
