@@ -21,7 +21,7 @@ Updated 2026-12-01. Whoever picks this up next, Claude Code or Codex, starts her
 
 ## In flight
 
-P9 is ready for owner review on `codex/p9-floor`. The owner chose Control room on 2026-12-01 and deferred logo design. Use a plain Pitwall wordmark. Do not land P9 until the owner approves the implementation.
+P9 remains unmerged on `codex/p9-floor`. The owner rejected the clarity of concurrent jobs in the first implementation and requested a new modern SaaS design on 2026-12-01. Review the three new [redesign options](http://127.0.0.1:4173/v2/) before changing the real floor. Pitwall logo design remains deferred. Official vendor tool icons are retained.
 
 Open the local [floor preview](http://127.0.0.1:4173/) or see [the source and review notes](mockups/floor/README.md). The choices are **Control room** (worker cards), **Ledger** (task rows), and **Focus** (worker rail and selected job). Each has light and dark modes, phone and desktop layouts, job/thread inspection, and sample state changes. All data is fictional. Nothing is published.
 
@@ -33,7 +33,17 @@ P5 includes `allow`, `disallow`, `roots`, protected-folder checks, durable root-
 
 Root-change events use the reserved job id `daemon`, kind `message`, and a JSON line containing the action, path, agent and resulting roots. A pending event travels with the atomic config update and is recovered idempotently after a crash. The dashboard link now follows the durable store change feed, including these events.
 
-## P9 ready for review
+## New floor options
+
+The new prototype switcher is [port 4173, /v2/](http://127.0.0.1:4173/v2/). Source and review brief: `docs/mockups/floor/v2/`. Workspace is a searchable job table with an inspector. Board groups individual jobs by state. Monitor has tool lanes with individual job cards and an inspector. Every option shows six active sample jobs, three for each tool, plus two completed jobs. One active Claude Code job needs input. Usage belongs to the tool plan and appears separately.
+
+The owner asked to research design and UX skills before this pass. Relevant visual and interaction guidance was read from primary author repositories and applied. The prototype uses the existing official tool assets. No new global skills, dependencies, accounts or deployments were added.
+
+Browser checks covered all three options in both themes on desktop and phone. Actual iframe CSS widths were 1309 and 354 pixels, without horizontal overflow. Search narrowed Claude jobs from three to one, empty search reset worked, job selection and the phone dialog worked, stop confirmation could be canceled, confirmed stop changed only one sample job, and Advance demo completed one job while the others remained active. Twelve screenshots and a comparison image are in `docs/mockups/floor/v2/screenshots/`. Script syntax and whitespace checks passed. The browser also logged an injected MutationObserver error during iframe navigation; these source files do not use MutationObserver, and the checked interactions worked.
+
+Next: the owner chooses or revises the new direction. Then replace the P9 UI and rerun its required checks before asking for landing approval. The old implementation below is historical review evidence, not an approved design.
+
+## P9 first implementation
 
 Open the [live local floor](http://127.0.0.1:4174/). It uses the real Worker, Durable Object, daemon store and installed worker drivers. The browser is signed in. The detached local dashboard and the container link remain running for review. The older port 4173 page is the fictional mockup switcher.
 
@@ -84,7 +94,7 @@ The normal CLI regression passed Claude's cases before a Codex resume stalled. T
 
 ## Next, in order
 
-1. Owner reviews P9 on `codex/p9-floor`. Land only after approval.
+1. Owner picks or revises a new floor direction. Update P9, repeat its checks and get approval before landing.
 2. P10 to P16 per PLAN.md.
 
 ## Owed checks
