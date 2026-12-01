@@ -11,7 +11,7 @@ Updated 2026-12-01. Whoever picks this up next, Claude Code or Codex, starts her
 | P3 | 873a109 | Claude driver (`claude -p` stream-json) |
 | P4 | fd0d797 | Codex driver (`codex app-server`) |
 | P5 | 1b13bea, 10799d1, 5ed06df | CLI, local daemon, folder management and wait timeouts |
-| P6 | `codex/bridge` | Ask, note, threads, inbox, signed webhooks and late answers |
+| P6 | 731d7e8 | Ask, note, threads, inbox, signed webhooks and late answers |
 | Integration | 9b315d3 | Tailer, pairing and durable dashboard streaming in the daemon |
 | | 99fa3c1, 16586eb | Shared env scrub, spike removed |
 | P7 | 3c990e2 | Log tailer for runs started without Pitwall |
@@ -21,7 +21,13 @@ Updated 2026-12-01. Whoever picks this up next, Claude Code or Codex, starts her
 
 ## In flight
 
-P6 is complete. The next work is floor mockups. The owner must choose a direction before P9 starts.
+P6 is complete. Three floor prototypes are ready for the owner's choice before P9 starts.
+
+Open the local [floor preview](http://127.0.0.1:4173/) or see [the source and review notes](mockups/floor/README.md). The choices are **Control room** (worker cards), **Ledger** (task rows), and **Focus** (worker rail and selected job). Each has light and dark modes, phone and desktop layouts, job/thread inspection, and sample state changes. All data is fictional. Nothing is published.
+
+A local server is running on port 4173. If it is no longer running, use `python3 -m http.server 4173 --bind 127.0.0.1 --directory docs/mockups/floor`. Browser checks covered 1440x960 and 390x844, both themes for every direction, horizontal overflow, worker selection, job/thread dialogs, sample stop, recent-job navigation and demo state changes. Script syntax and whitespace checks passed. Twelve browser JPEGs and desktop/phone comparison images are saved under `docs/mockups/floor/screenshots/`.
+
+The owner has been asked to pick a direction. Do not start P9 before the owner answers. PLAN.md calls the mockups a prototype, not a PR, and explicitly requires the owner's choice first.
 
 P5 includes `allow`, `disallow`, `roots`, protected-folder checks, durable root-change audit events, and `--timeout` for `run --wait` and `reply --wait`. A timeout exits 1 with `wait_timeout` and the current job in `error.job`; the job keeps running. See [daemon/CLI.md](../daemon/CLI.md).
 
