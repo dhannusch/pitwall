@@ -1,0 +1,222 @@
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { CodexDriver } from "./codex.ts";
+import type { DriverEvent } from "./driver.ts";
+
+const fixtures = fileURLToPath(new URL("./codex-fixtures/", import.meta.url));
+const fixture = (name: string) => join(fixtures, `${name}.jsonl`);
+
+let dir: string;
+
+beforeEach(() => {
+  dir = mkdtempSync(join(tmpdir(), "pitwall-codex-"));
+});
+
+afterEach(() => {
+  rmSync(dir, { recursive: true, force: true });
+});
+
+function replay(path: string) {
+  const driver = new CodexDriver({ command: [process.execPath, join(fixtures, "replay.ts"), path, dir] });
+  const events = driver.events[Symbol.asyncIterator]();
+  const until = async (match: (event: DriverEvent) => boolean) => {
+    const seen: DriverEvent[] = [];
+    for (;;) {
+      const next = await events.next();
+      if (next.done) throw new Error(`events ended; saw ${JSON.stringify(seen)}`);
+      seen.push(next.value);
+      if (match(next.value)) return seen;
+    }
+  };
+  const ended = async () => (await events.next()).done === true;
+  const rest = async () => {
+    const seen: DriverEvent[] = [];
+    for (let next = await events.next(); !next.done; next = await events.next()) seen.push(next.value);
+    return seen;
+  };
+  const start = (task: string, sessionId?: string) => driver.start({ task, dir, sessionId, mcpServers: [] });
+  return { driver, until, ended, rest, start };
+}
+
+function rewrite(name: string, edit: (lines: Record<string, unknown>[]) => unknown[]) {
+  const lines = readFileSync(fixture(name), "utf8")
+    .split("\n")
+    .filter(Boolean)
+    .map((line) => JSON.parse(line) as Record<string, unknown>);
+  const path = join(dir, `${name}-edited.jsonl`);
+  writeFileSync(path, edit(lines).map((line) => JSON.stringify(line)).join("\n"));
+  return path;
+}
+
+const turnEnd = (event: DriverEvent) => event.type === "turn-end";
+const tool = (pattern: RegExp) => (event: DriverEvent) =>
+  event.type === "activity" && event.kind === "tool" && pattern.test(event.line);
+const lines = (seen: DriverEvent[]) => seen.flatMap((e) => (e.type === "activity" ? [`${e.kind} ${e.line}`] : []));
+const limits = (seen: DriverEvent[]) => seen.flatMap((e) => (e.type === "limits" ? [e.limits] : []));
+
+const fiveHour = (usedPercent: number) => ({ window: "5h", usedPercent, resetsAt: new Date(1796088804 * 1000) });
+const week = (usedPercent: number) => ({ window: "week", usedPercent, resetsAt: new Date(1796566206 * 1000) });
+
+describe("CodexDriver on recorded app-server output", () => {
+  it("turns a simple run into activity, both usage windows and a completed turn", async () => {
+    const run = replay(fixture("simple"));
+    await run.start("Create hello.js and test.js, then run node test.js.");
+    const seen = await run.until(turnEnd);
+
+    expect(run.driver.sessionId).toBe("01a22e58-a9b4-7f23-a926-a62bff2837f2");
+    expect(lines(seen)).toEqual([
+      "message thread 01a22e58-a9b4-7f23-a926-a62bff2837f2 model=gpt-6.1-sol effort=low",
+      "message I’ll create both files and run the test.\n",
+      "tool $ /bin/zsh -lc 'pwd; rg --files -g AGENTS.md -g hello.js -g test.js'",
+      "tool exit 1 $ /bin/zsh -lc 'pwd; rg --files -g AGENTS.md -g hello.js -g test.js'",
+      "usage tokens total=22089 last=22089",
+      "file add hello.js",
+      "file add test.js",
+      "tool $ /bin/zsh -lc 'node test.js'",
+      "tool exit 0 $ /bin/zsh -lc 'node test.js'",
+      "usage tokens total=44494 last=22405",
+      "message Created `hello.js` and `test.js`. `node test.js` passed.",
+      "usage tokens total=66979 last=22485",
+    ]);
+    expect(limits(seen)).toEqual([
+      [fiveHour(0), week(5)],
+      [fiveHour(1), week(5)],
+    ]);
+    expect(seen.at(-1)).toEqual({
+      type: "turn-end",
+      outcome: "completed",
+      text: "Created `hello.js` and `test.js`. `node test.js` passed.",
+    });
+
+    await run.driver.close();
+    expect(await run.ended()).toBe(true);
+  });
+
+  it("reports the ask tool call and its answer", async () => {
+    const run = replay(fixture("ask"));
+    await run.start("Ask which settings format to use.");
+    const seen = await run.until(turnEnd);
+
+    expect(lines(seen)).toEqual(
+      expect.arrayContaining([
+        'tool mcp ask.ask {"question":"Which format should I use: settings.json or settings.yaml?"}',
+        'tool mcp ask.ask done [{"type":"text","text":"Use YAML: create settings.yaml."}]',
+        "file add settings.yaml",
+      ]),
+    );
+    expect(seen.at(-1)).toEqual({
+      type: "turn-end",
+      outcome: "completed",
+      text: "Created `settings.yaml` as requested by the ask tool:\n\n```yaml\ntheme: dark\n```",
+    });
+    await run.driver.close();
+  });
+
+  it("steers the running turn instead of starting another", async () => {
+    const run = replay(fixture("steer"));
+    await run.start("Run node wait.js 20, then write blue to color.txt.");
+    await run.until(tool(/^\$ .*node wait\.js 20/));
+    await run.driver.send("Change of plan: green, not blue.");
+    const seen = await run.until(turnEnd);
+
+    expect(lines(seen)).toContain("tool exit 0 $ /bin/zsh -lc 'printf green > color.txt'");
+    expect(seen.at(-1)).toEqual({
+      type: "turn-end",
+      outcome: "completed",
+      text: "Command finished. Created `color.txt` containing only `green`.",
+    });
+    expect(limits(seen)).toEqual([[fiveHour(4), week(6)]]);
+    await run.driver.close();
+    expect(await run.ended()).toBe(true);
+  });
+
+  it("ends an interrupted turn as canceled and keeps the process", async () => {
+    const run = replay(fixture("interrupt"));
+    await run.start("Run node wait.js 60, then create done.txt.");
+    await run.until(tool(/^\$ .*node wait\.js 60/));
+    await run.driver.interrupt();
+    const seen = await run.until(turnEnd);
+
+    expect(seen.at(-1)).toEqual({
+      type: "turn-end",
+      outcome: "canceled",
+      text: "I’ll run the command, wait for it to finish, then create `done.txt`.\n",
+    });
+    await run.driver.close();
+    expect(await run.ended()).toBe(true);
+  });
+
+  it("resumes the same thread in a new process", async () => {
+    const first = replay(fixture("resume-1"));
+    await first.start("Create a.txt containing pomegranate1222.");
+    expect((await first.until(turnEnd)).at(-1)).toMatchObject({ outcome: "completed" });
+    const sessionId = first.driver.sessionId;
+    await first.driver.close();
+    expect(await first.ended()).toBe(true);
+
+    const second = replay(fixture("resume-2"));
+    await second.start("Create b.txt with the same word.", sessionId);
+    expect((await second.until(turnEnd)).at(-1)).toEqual({
+      type: "turn-end",
+      outcome: "completed",
+      text: "Created `b.txt` containing exactly `pomegranate1222`, with no newline.",
+    });
+    expect(second.driver.sessionId).toBe("01a22e63-534d-7a71-81bb-70de0c8e2e93");
+    expect(second.driver.sessionId).toBe(sessionId);
+    await second.driver.close();
+  });
+});
+
+describe("CodexDriver on edited recordings", () => {
+  it("keeps the last known window when a rate limit update leaves it out", async () => {
+    let edited = false;
+    const path = rewrite("simple", (all) =>
+      all.map((line) => {
+        if (edited || line.method !== "account/rateLimits/updated") return line;
+        edited = true;
+        const window = { usedPercent: 7, windowDurationMins: 10080, resetsAt: 1796566206 };
+        return { method: line.method, params: { rateLimits: { limitId: "codex", primary: null, secondary: window } } };
+      }),
+    );
+    const run = replay(path);
+    await run.start("Create hello.js and test.js, then run node test.js.");
+    const seen = await run.until(turnEnd);
+
+    expect(limits(seen)).toEqual([
+      [fiveHour(0), week(5)],
+      [fiveHour(0), week(7)],
+      [fiveHour(1), week(5)],
+    ]);
+    await run.driver.close();
+  });
+
+  it("rejects start and stops app-server when the thread cannot resume", async () => {
+    const path = rewrite("resume-2", (all) =>
+      all.map((line) =>
+        line.reply === "thread/resume" ? { reply: line.reply, error: { code: -32600, message: "no such thread" } } : line,
+      ),
+    );
+    const run = replay(path);
+    await expect(run.start("Create b.txt with the same word.", "01a22e63-0000-7000-8000-000000000000")).rejects.toThrow(
+      "thread/resume: no such thread",
+    );
+    expect(await run.rest()).not.toContainEqual(expect.objectContaining({ type: "turn-end" }));
+  });
+
+  it("fails the turn and ends events when app-server dies mid-turn", async () => {
+    const path = rewrite("simple", (all) => {
+      const cut = all.findIndex((line) => line.method === "item/started" && JSON.stringify(line).includes("node test.js"));
+      return [...all.slice(0, cut + 1), { exit: 3 }];
+    });
+    const run = replay(path);
+    await run.start("Create hello.js and test.js, then run node test.js.");
+    const seen = await run.until(turnEnd);
+
+    expect(seen.at(-1)).toEqual({ type: "turn-end", outcome: "failed", text: "codex app-server exited (3)" });
+    expect(await run.ended()).toBe(true);
+    await expect(run.driver.send("still there?")).rejects.toThrow();
+  });
+});

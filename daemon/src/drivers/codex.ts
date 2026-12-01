@@ -1,0 +1,322 @@
+import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
+import { relative } from "node:path";
+import { createInterface } from "node:readline";
+import { Readable } from "node:stream";
+import type { Event, WorkerLimit } from "@pitwall/protocol";
+import type {
+  ClientRequests,
+  JsonRpcError,
+  JsonRpcMessage,
+  JsonRpcNotification,
+  JsonRpcRequest,
+  JsonRpcResponse,
+  RateLimitSnapshot,
+  RequestId,
+  ServerNotifications,
+  ServerRequestResults,
+  ThreadItem,
+  ThreadStartParams,
+  Turn,
+  TurnStatus,
+  UserInput,
+} from "./codex-protocol.ts";
+import type { Driver, DriverEvent, DriverStart, McpServer, TurnOutcome } from "./driver.ts";
+
+export type CodexDriverOptions = { command?: readonly string[] };
+
+type Activity = [kind: Event["kind"], line: string];
+type ItemTable = { [T in ThreadItem["type"]]?: (item: Extract<ThreadItem, { type: T }>, dir: string) => Activity[] };
+type Pending = { method: string; resolve: (result: unknown) => void; reject: (error: Error) => void };
+
+const MCP_TOOL_TIMEOUT_SEC = 600;
+const CLOSE_GRACE_MS = 5000;
+const STDERR_TAIL_CHARS = 2000;
+
+const outcomes: Record<TurnStatus, TurnOutcome> = {
+  completed: "completed",
+  interrupted: "canceled",
+  failed: "failed",
+  inProgress: "failed",
+};
+
+const windowsByMinutes: Partial<Record<number, WorkerLimit["window"]>> = { 300: "5h", 10080: "week" };
+
+const declines = {
+  "item/commandExecution/requestApproval": { decision: "decline" },
+  "item/fileChange/requestApproval": { decision: "decline" },
+  "mcpServer/elicitation/request": { action: "decline", content: null, _meta: null },
+} satisfies ServerRequestResults;
+
+const brief = (value: unknown) =>
+  (typeof value === "string" ? value : value === undefined ? "" : JSON.stringify(value))
+    .replace(/\s+/g, " ")
+    .slice(0, 300);
+
+const itemStarted: ItemTable = {
+  commandExecution: (item) => [["tool", `$ ${brief(item.command)}`]],
+  mcpToolCall: (item) => [["tool", `mcp ${item.server}.${item.tool} ${brief(item.arguments)}`]],
+};
+
+const itemCompleted: ItemTable = {
+  agentMessage: (item) => [["message", item.text]],
+  commandExecution: (item) => [["tool", `exit ${item.exitCode} $ ${brief(item.command)}`]],
+  fileChange: (item, dir) => item.changes.map((change) => ["file", `${change.kind.type} ${relative(dir, change.path)}`]),
+  mcpToolCall: (item) => {
+    const outcome = item.error ? `failed ${item.error.message}` : `done ${brief(item.result?.content)}`;
+    return [["tool", `mcp ${item.server}.${item.tool} ${outcome}`]];
+  },
+};
+
+function toLimits(snapshot: RateLimitSnapshot): WorkerLimit[] {
+  return [snapshot.primary, snapshot.secondary].flatMap((w) => {
+    const window = w?.windowDurationMins == null ? undefined : windowsByMinutes[w.windowDurationMins];
+    if (!w || !window || w.resetsAt == null) return [];
+    return [{ window, usedPercent: w.usedPercent, resetsAt: new Date(w.resetsAt * 1000) }];
+  });
+}
+
+const scrubbedEnv = /^(CLAUDECODE|CLAUDE_|MCP_|ANTHROPIC_)/;
+const codexEnv = () => Object.fromEntries(Object.entries(process.env).filter(([key]) => !scrubbedEnv.test(key)));
+
+const mcpConfig = (servers: readonly McpServer[]) => ({
+  mcp_servers: Object.fromEntries(
+    servers.map((s) => [
+      s.name,
+      {
+        command: s.command,
+        args: [...s.args],
+        env: { ...s.env },
+        tool_timeout_sec: MCP_TOOL_TIMEOUT_SEC,
+        default_tools_approval_mode: "approve",
+      },
+    ]),
+  ),
+});
+
+export class CodexDriver implements Driver {
+  readonly #command: readonly string[];
+  readonly #out = new Readable({ objectMode: true, read() {} });
+  readonly events: AsyncIterable<DriverEvent> = this.#out;
+  readonly #pending = new Map<RequestId, Pending>();
+  readonly #limits = new Map<WorkerLimit["window"], WorkerLimit>();
+  #limitsKey = "";
+  #proc: ChildProcessWithoutNullStreams | undefined;
+  #exited: Promise<void> = Promise.resolve();
+  #exit: Error | undefined;
+  #closing = false;
+  #stderr = "";
+  #nextId = 1;
+  #dir = "";
+  #thread: string | undefined;
+  #turn: { id: string; text: string } | undefined;
+  #endedTurn: string | undefined;
+
+  constructor({ command = ["codex"] }: CodexDriverOptions = {}) {
+    this.#command = command;
+  }
+
+  get sessionId(): string | undefined {
+    return this.#thread;
+  }
+
+  async start({ task, dir, sessionId, mcpServers }: DriverStart): Promise<void> {
+    this.#dir = dir;
+    const [bin = "codex", ...prefix] = this.#command;
+    const proc = spawn(bin, [...prefix, "app-server"], { cwd: dir, env: codexEnv(), stdio: "pipe" });
+    this.#proc = proc;
+    this.#exited = new Promise((resolve) => {
+      proc.on("error", (error) => resolve(this.#finish(`could not run codex: ${error.message}`)));
+      proc.on("close", (code, signal) => resolve(this.#finish(`codex app-server exited (${code ?? signal})`)));
+    });
+    proc.stdin.on("error", () => {});
+    proc.stderr.on("data", (chunk: Buffer) => {
+      this.#stderr = (this.#stderr + chunk.toString()).slice(-STDERR_TAIL_CHARS);
+    });
+    createInterface({ input: proc.stdout }).on("line", (line) => this.#onLine(line));
+
+    try {
+      await this.#request("initialize", {
+        clientInfo: { name: "pitwall", title: "Pitwall", version: "0.0.0" },
+        capabilities: { experimentalApi: false, requestAttestation: false },
+      });
+      this.#write({ method: "initialized" });
+      this.#request("account/rateLimits/read", { excludeResetCreditDetails: true }).then(
+        (read) => this.#takeLimits(read.rateLimits),
+        (error: Error) => this.#activity("usage", `rate limits unavailable: ${error.message}`),
+      );
+      const params: ThreadStartParams = {
+        cwd: dir,
+        approvalPolicy: "never",
+        sandbox: "workspace-write",
+        config: mcpConfig(mcpServers),
+      };
+      const thread =
+        sessionId === undefined
+          ? await this.#request("thread/start", params)
+          : await this.#request("thread/resume", { ...params, threadId: sessionId, excludeTurns: true });
+      this.#thread = thread.thread.id;
+      this.#activity("message", `thread ${thread.thread.id} model=${thread.model} effort=${thread.reasoningEffort ?? "default"}`);
+      await this.send(task);
+    } catch (error) {
+      await this.close();
+      throw error;
+    }
+  }
+
+  async send(text: string): Promise<void> {
+    const threadId = this.#thread;
+    if (threadId === undefined) throw new Error("send before start");
+    const input: UserInput[] = [{ type: "text", text, text_elements: [] }];
+    const turn = this.#turn;
+    if (turn) {
+      try {
+        await this.#request("turn/steer", { threadId, input, expectedTurnId: turn.id });
+        return;
+      } catch (error) {
+        if (this.#turn?.id === turn.id) throw error;
+      }
+    }
+    const started = await this.#request("turn/start", { threadId, input });
+    this.#beginTurn(started.turn.id);
+  }
+
+  async interrupt(): Promise<void> {
+    const threadId = this.#thread;
+    const turn = this.#turn;
+    if (threadId === undefined || !turn) return;
+    try {
+      await this.#request("turn/interrupt", { threadId, turnId: turn.id });
+    } catch (error) {
+      if (this.#turn?.id === turn.id) throw error;
+    }
+  }
+
+  async close(): Promise<void> {
+    const proc = this.#proc;
+    if (!proc) return;
+    this.#closing = true;
+    proc.stdin.end();
+    const kill = setTimeout(() => proc.kill("SIGTERM"), CLOSE_GRACE_MS);
+    await this.#exited;
+    clearTimeout(kill);
+  }
+
+  readonly #notifications: { [M in keyof ServerNotifications]: (params: ServerNotifications[M]) => void } = {
+    "turn/started": (p) => this.#beginTurn(p.turn.id),
+    "turn/completed": (p) => this.#endTurn(p.turn),
+    "item/started": (p) => this.#item(itemStarted, p.item),
+    "item/completed": (p) => {
+      if (p.item.type === "agentMessage" && this.#turn?.id === p.turnId) this.#turn.text = p.item.text;
+      this.#item(itemCompleted, p.item);
+    },
+    error: (p) => this.#activity("message", `error ${p.error.message}${p.willRetry ? " (retrying)" : ""}`),
+    "thread/tokenUsage/updated": (p) =>
+      this.#activity("usage", `tokens total=${p.tokenUsage.total.totalTokens} last=${p.tokenUsage.last.totalTokens}`),
+    "account/rateLimits/updated": (p) => this.#takeLimits(p.rateLimits),
+    "mcpServer/startupStatus/updated": (p) => {
+      if (p.status === "failed") this.#activity("message", `mcp ${p.name} failed to start: ${p.error ?? "no reason given"}`);
+    },
+  };
+
+  #onLine(line: string) {
+    let message: JsonRpcMessage;
+    try {
+      message = JSON.parse(line) as JsonRpcMessage;
+    } catch {
+      return;
+    }
+    try {
+      if (!("method" in message)) this.#onResponse(message);
+      else if ("id" in message) this.#onServerRequest(message);
+      else this.#onNotification(message);
+    } catch (error) {
+      this.#activity("message", `could not read a codex message: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
+
+  #onResponse(message: JsonRpcResponse | JsonRpcError) {
+    const pending = this.#pending.get(message.id);
+    if (!pending) return;
+    this.#pending.delete(message.id);
+    if ("error" in message) pending.reject(new Error(`${pending.method}: ${message.error.message}`));
+    else pending.resolve(message.result);
+  }
+
+  #onServerRequest({ id, method }: JsonRpcRequest) {
+    const result = (declines as Partial<Record<string, unknown>>)[method];
+    this.#activity("message", `codex asked for ${method}; declined, the worker runs unattended`);
+    this.#write(
+      result === undefined
+        ? { id, error: { code: -32601, message: `pitwall does not handle ${method}` } }
+        : { id, result },
+    );
+  }
+
+  #onNotification({ method, params }: JsonRpcNotification) {
+    const threadId = (params as { threadId?: unknown } | undefined)?.threadId;
+    if (typeof threadId === "string" && this.#thread !== undefined && threadId !== this.#thread) return;
+    const handle = this.#notifications[method as keyof ServerNotifications] as ((p: unknown) => void) | undefined;
+    handle?.(params);
+  }
+
+  #beginTurn(id: string) {
+    if (this.#turn?.id !== id && this.#endedTurn !== id) this.#turn = { id, text: "" };
+  }
+
+  #endTurn(turn: Turn) {
+    const text = this.#turn?.id === turn.id ? this.#turn.text : "";
+    this.#turn = undefined;
+    this.#endedTurn = turn.id;
+    this.#emit({ type: "turn-end", outcome: outcomes[turn.status], text: text || turn.error?.message || "" });
+  }
+
+  #item(table: ItemTable, item: ThreadItem) {
+    const describe = table[item.type] as ((item: ThreadItem, dir: string) => Activity[]) | undefined;
+    for (const [kind, line] of describe?.(item, this.#dir) ?? []) this.#activity(kind, line);
+  }
+
+  #takeLimits(snapshot: RateLimitSnapshot) {
+    for (const limit of toLimits(snapshot)) this.#limits.set(limit.window, limit);
+    const limits = [...this.#limits.values()];
+    const key = JSON.stringify(limits);
+    if (key === this.#limitsKey) return;
+    this.#limitsKey = key;
+    this.#emit({ type: "limits", limits });
+  }
+
+  #activity(kind: Event["kind"], line: string) {
+    this.#emit({ type: "activity", at: new Date(), kind, line });
+  }
+
+  #emit(event: DriverEvent) {
+    if (!this.#exit) this.#out.push(event);
+  }
+
+  #request<M extends keyof ClientRequests>(
+    method: M,
+    params: ClientRequests[M]["params"],
+  ): Promise<ClientRequests[M]["result"]> {
+    if (this.#exit) return Promise.reject(this.#exit);
+    const id = this.#nextId++;
+    this.#write({ id, method, params });
+    return new Promise((resolve, reject) =>
+      this.#pending.set(id, { method, resolve: resolve as (result: unknown) => void, reject }),
+    );
+  }
+
+  #write(message: JsonRpcMessage) {
+    this.#proc?.stdin.write(`${JSON.stringify(message)}\n`);
+  }
+
+  #finish(reason: string) {
+    if (this.#exit) return;
+    const stderr = this.#stderr.replace(/\x1b\[[0-9;]*m/g, "").trim();
+    const error = new Error(stderr ? `${reason}: ${stderr}` : reason);
+    if (this.#turn) this.#emit({ type: "turn-end", outcome: this.#closing ? "canceled" : "failed", text: error.message });
+    this.#turn = undefined;
+    this.#exit = error;
+    this.#out.push(null);
+    for (const pending of this.#pending.values()) pending.reject(error);
+    this.#pending.clear();
+  }
+}
