@@ -21,6 +21,7 @@ import type {
   UserInput,
 } from "./codex-protocol.ts";
 import type { Driver, DriverEvent, DriverStart, McpServer, TurnOutcome } from "./driver.ts";
+import { workerEnv } from "./env.ts";
 
 export type CodexDriverOptions = { command?: readonly string[] };
 
@@ -75,8 +76,6 @@ function toLimits(snapshot: RateLimitSnapshot): WorkerLimit[] {
   });
 }
 
-const scrubbedEnv = /^(CLAUDECODE|CLAUDE_|MCP_|ANTHROPIC_)/;
-const codexEnv = () => Object.fromEntries(Object.entries(process.env).filter(([key]) => !scrubbedEnv.test(key)));
 
 const mcpConfig = (servers: readonly McpServer[]) => ({
   mcp_servers: Object.fromEntries(
@@ -122,7 +121,7 @@ export class CodexDriver implements Driver {
   async start({ task, dir, sessionId, mcpServers }: DriverStart): Promise<void> {
     this.#dir = dir;
     const [bin = "codex", ...prefix] = this.#command;
-    const proc = spawn(bin, [...prefix, "app-server"], { cwd: dir, env: codexEnv(), stdio: "pipe" });
+    const proc = spawn(bin, [...prefix, "app-server"], { cwd: dir, env: workerEnv(process.env, []), stdio: "pipe" });
     this.#proc = proc;
     this.#exited = new Promise((resolve) => {
       proc.on("error", (error) => resolve(this.#finish(`could not run codex: ${error.message}`)));
