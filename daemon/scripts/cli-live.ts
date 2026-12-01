@@ -87,7 +87,6 @@ function makeFixture() {
   git(app, "config", "commit.gpgsign", "false");
   git(app, "add", ".");
   git(app, "commit", "-qm", "fixture");
-  writeFileSync(join(home, "config.json"), JSON.stringify({ roots: [fixtures, plain] }));
 }
 
 async function poll(id: string, until: (j: Job) => boolean, timeoutMs: number): Promise<Job> {
@@ -123,8 +122,10 @@ async function steerAndStop(worker: string) {
   check(`${worker}: run --detach answers at once with the job`, started.code === 0 && /^job-/.test(id ?? "") && job(started).state === "submitted", { ms: Math.round(performance.now() - t0), ...brief(job(started)) });
   const busy = await poll(id, (j) => !["submitted", "working"].includes(j.state) || /wait\.js/.test(j.activity?.line ?? ""), 5 * MIN);
   check(`${worker}: status shows the job working on wait.js`, busy.state === "working" && /wait\.js/.test(busy.activity?.line ?? ""), { state: busy.state, activity: busy.activity, session_id: busy.session_id });
-  const replied = await pitwall("reply", id, "Change of plan: color.txt must contain only the word green.");
-  check(`${worker}: reply steers the working job`, replied.code === 0 && job(replied).state === "working", replied.code === 0 ? brief(job(replied)) : replied.err);
+  const replied = await pitwall("reply", id, "Change of plan: color.txt must contain only the word green.", "--wait", "--timeout", "0.01");
+  const snapshot = (replied.err.error as { job?: Job } | undefined)?.job;
+  check(`${worker}: reply --wait times out with the running job`, replied.code === 1 && replied.err.error?.code === "wait_timeout" && snapshot?.job_id === id && snapshot.state === "working", replied.err);
+  check(`${worker}: timeout leaves the job running`, job(await pitwall("status", id)).state === "working");
   await sleep(2000);
   const t1 = performance.now();
   const stopped = await pitwall("stop", id);
@@ -140,12 +141,15 @@ async function waitAndCommit(worker: string) {
   console.log(`\n== ${worker}: run --wait`);
   const t0 = performance.now();
   const done = await pitwall(
-    "run", "--wait", "--worker", worker, "--dir", app,
+    "run", "--wait", "--timeout", "0.001", "--worker", worker, "--dir", app,
     "Create hello.txt containing exactly the word hi. Then commit it with: git add hello.txt && git commit -m 'add hello'. Reply with one short sentence.",
   );
-  const j = job(done);
+  const snapshot = (done.err.error as { job?: Job } | undefined)?.job;
+  check(`${worker}: run --wait times out with a job id`, done.code === 1 && done.err.error?.code === "wait_timeout" && !!snapshot?.job_id, done.err);
+  if (!snapshot?.job_id) throw new Error("timeout did not return the job");
+  const j = await poll(snapshot.job_id, (j) => !["submitted", "working"].includes(j.state), 5 * MIN);
   console.log(JSON.stringify({ ...j, result: j.result && { ...j.result, diff: `${j.result.diff?.length ?? 0} characters` } }, null, 2));
-  check(`${worker}: run --wait returns the completed job`, done.code === 0 && j.state === "completed", { ms: Math.round(performance.now() - t0), state: j.state });
+  check(`${worker}: the timed-out job completes normally`, j.state === "completed", { ms: Math.round(performance.now() - t0), state: j.state });
   check(`${worker}: the result lists hello.txt`, j.result?.files.includes("hello.txt") === true, j.result?.files);
   check(`${worker}: the job ran on its own branch`, j.branch === `pitwall/${j.job_id}`, j.branch);
   let log = "";
@@ -206,6 +210,13 @@ async function main() {
   const canceled: Record<string, string> = {};
   const done: Record<string, string> = {};
   try {
+    const forbidden = await pitwall("allow", "/");
+    check("allow refuses /", forbidden.code === 1 && forbidden.err.error?.code === "dir_not_allowed");
+    check("allow adds the fixture folder", (await pitwall("allow", fixtures)).code === 0);
+    await pitwall("allow", plain);
+    await pitwall("allow", fixtures);
+    const roots = (await pitwall("roots")).out as { roots: string[] };
+    check("roots lists each folder once", roots.roots.length === 2);
     await errors();
     for (const worker of workers) {
       canceled[worker] = await steerAndStop(worker);
@@ -213,6 +224,10 @@ async function main() {
     }
     await usage();
     await restartAndResume(done, canceled);
+    await pitwall("disallow", fixtures);
+    await pitwall("disallow", fixtures);
+    const refused = await pitwall("run", "x", "--dir", app);
+    check("disallow is idempotent and prevents new jobs", refused.code === 1 && refused.err.error?.code === "dir_not_allowed");
   } catch (error) {
     check("the script ran without throwing", false, error instanceof Error ? error.stack : String(error));
   } finally {

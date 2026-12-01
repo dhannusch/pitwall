@@ -279,6 +279,7 @@ export type DriverFactory = (tool: Tool, sandbox: { writableRoots: readonly stri
 export type JobsOptions = {
   store: Store;
   jobsDir: string;
+  dataHome?: string;
   config: () => Config;
   drivers: DriverFactory;
   now?: () => Date;
@@ -309,6 +310,7 @@ class Run {
 export class Jobs {
   readonly #store: Store;
   readonly #jobsDir: string;
+  readonly #dataHome: string | undefined;
   readonly #config: () => Config;
   readonly #drivers: DriverFactory;
   readonly #now: () => Date;
@@ -318,9 +320,10 @@ export class Jobs {
   readonly #folders = new Map<JobId, Folder | undefined>();
   readonly #changed = new EventEmitter().setMaxListeners(0);
 
-  constructor({ store, jobsDir, config, drivers, now = () => new Date(), idleCloseMs = IDLE_CLOSE_MS, log = () => {} }: JobsOptions) {
+  constructor({ store, jobsDir, dataHome, config, drivers, now = () => new Date(), idleCloseMs = IDLE_CLOSE_MS, log = () => {} }: JobsOptions) {
     this.#store = store;
     this.#jobsDir = jobsDir;
+    this.#dataHome = dataHome;
     this.#config = config;
     this.#drivers = drivers;
     this.#now = now;
@@ -342,7 +345,7 @@ export class Jobs {
   }
 
   async run({ task, worker, dir, agent }: RequestOf<"run">): Promise<Job> {
-    const allowed = dir === undefined ? undefined : allowedDir(dir, this.#config().roots);
+    const allowed = dir === undefined ? undefined : allowedDir(dir, this.#config().roots, this.#dataHome);
     const workerId = worker === "auto" ? pickWorker(this.#store.listWorkers(), this.#now()) : WorkerId.parse(worker);
     const id = JobId.parse(`job-${randomBytes(4).toString("hex")}`);
     const folder = await prepareFolder(this.#jobsDir, id, allowed);

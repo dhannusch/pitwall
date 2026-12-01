@@ -8,6 +8,9 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { AgentId, JobId, WorkerId, type Job, type Worker } from "@pitwall/protocol";
 import type { Driver, DriverEvent, DriverStart } from "./drivers/driver.ts";
 import { Jobs, pickWorker, type Tool } from "./jobs.ts";
+import { pitwallPaths } from "./config.ts";
+import { Roots } from "./roots.ts";
+import { answer } from "./daemon.ts";
 import { PitwallError, type RequestOf } from "./cli/wire.ts";
 import { Store } from "./store/store.ts";
 
@@ -381,5 +384,45 @@ describe("reconcile", () => {
     expect(jobs.get("job-left")).toMatchObject({ state: "failed", result: { summary: "The Pitwall daemon stopped while this job ran." } });
     expect(jobs.get("job-untracked").state).toBe("working");
     expect(store.listWorkers().map((w) => w.id)).toEqual(["claude", "codex"]);
+  });
+});
+
+
+describe("wait timeouts over the request boundary", () => {
+  withJobs();
+  const request = (body: unknown) => answer(jobs, JSON.stringify(body), new AbortController().signal, () => {}, new Roots(pitwallPaths({ PITWALL_HOME: root }), store));
+
+  it("returns a coded error and the running job, then permits it to complete", async () => {
+    const response = await request(runRequest({ wait: true, timeout: 0.01 }));
+    expect(response).toMatchObject({ ok: false, error: { code: "wait_timeout", job: { state: expect.stringMatching(/^(submitted|working)$/), worker: "codex" } } });
+    const job = jobs.list()[0]!;
+    await working(job.id);
+    expect(lastDriver().closed).toBe(false);
+    expect(lastDriver().interrupts).toBe(0);
+    lastDriver().emit({ type: "turn-end", outcome: "completed", text: "done" });
+    expect((await jobs.settled(job.id)).state).toBe("completed");
+  });
+
+  it("bounds a reply wait without interrupting the turn", async () => {
+    const { job, driver } = await started();
+    const response = await request({ op: "reply", job: job.id, text: "continue", agent: "grok", wait: true, timeout: 0.01 });
+    expect(response).toMatchObject({ ok: false, error: { code: "wait_timeout", job: { job_id: job.id, state: "working" } } });
+    expect(driver.sent).toContain("continue");
+    expect(driver.interrupts).toBe(0);
+  });
+
+  it("returns a settled job successfully before the deadline", async () => {
+    const { job, driver } = await started();
+    const response = request({ op: "reply", job: job.id, text: "finish", agent: "grok", wait: true, timeout: 1 });
+    await until(() => driver.sent, (sent) => sent.includes("finish"), "reply delivery");
+    driver.emit({ type: "turn-end", outcome: "completed", text: "done" });
+    expect(await response).toMatchObject({ ok: true, result: { state: "completed" } });
+  });
+
+  it("rejects an invalid timeout over the socket schema too", async () => {
+    for (const over of [{ wait: false, timeout: 1 }, { wait: true, timeout: -1 }, { wait: true, timeout: 2147484 }]) {
+      expect(await request(runRequest(over))).toMatchObject({ ok: false, error: { code: "bad_args" } });
+    }
+    expect(jobs.list()).toHaveLength(0);
   });
 });

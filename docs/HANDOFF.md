@@ -18,21 +18,31 @@ Updated 2026-12-01. Whoever picks this up next, Claude Code or Codex, starts her
 
 ## In flight
 
-**P5, the CLI and local daemon.** Built and passing its live check (37 of 37 on macOS). Two things block it from landing.
+**P5, the CLI and local daemon.** The approved CLI additions are built on `p5-review`. P5 still needs the owner's final review of [daemon/CLI.md](../daemon/CLI.md) before it lands. Do not fast-forward `main` until the owner says yes.
 
-1. **Owner review of `daemon/CLI.md`.** Decided 2026-12-01, to build before P5 lands:
-   - The agent manages the allowed folders itself: `pitwall allow <path>`, `pitwall disallow <path>`, and `pitwall roots` to list them. Refuse `/`, the home folder itself, and the folders that hold logins and Pitwall's own data (`~/.ssh`, `~/.claude`, `~/.codex`, `~/.pitwall`, `~/.config`, `~/.aws`, `~/.gnupg`). Record every change as an event so the owner sees it on the dashboard.
-   - Add `--timeout <seconds>` to `run --wait` and `reply --wait`. On timeout, print the job as it stands with a stable error code. The job keeps running.
-   - `--worker auto` stays as built, preferring Codex on ties.
-   After these are built and CLI.md is updated, the owner gets one last look.
-2. **Flaky daemon tests: fixed** on `p5-review` (10799d1). Most failures were the Mac sleeping mid-run with the lid closed, which no code can fix. Keep the machine awake while running the suite. The one real bug was a test teardown that leaked daemons, now fixed. `npm test` passed 10 runs in a row. The CLI changes from item 1 are being built on `p5-review` next.
+Built on `p5-review`:
+
+- `pitwall allow <path>`, `pitwall disallow <path>` and `pitwall roots`. Paths are canonicalized. Protected folders and their descendants are refused, including a custom `$PITWALL_HOME`. The guard also applies to `run --dir` under broader roots.
+- Each root change records the action, path, agent and resulting roots as an event. Events use the reserved job id `daemon`, kind `message`, and a JSON line. A pending event travels with the atomic config update and is recovered idempotently after a crash. Dashboard delivery still awaits the P7/P8 wiring below.
+- `run --wait --timeout <seconds>` and `reply --wait --timeout <seconds>`. Expiry exits 1 with `wait_timeout` and the current job in `error.job`. The job keeps running. Timeout without `--wait` is refused. Fractions are accepted.
+- `--worker auto` still prefers Codex on ties.
+- A malformed config does not prevent `status` or `stop`, including after a daemon restart.
+
+Checks on macOS with Node 24.4.1:
+
+- `npm run typecheck` passed.
+- `npm test` passed all 231 tests: 22 protocol, 197 daemon and 12 dashboard. Coverage includes protected paths, audit recovery, timeouts and daemon socket checks. Local sockets need execution outside the agent sandbox. Keep the machine awake with `caffeinate -i`.
+- The expanded CLI live check passed 45/45 with installed Claude and Codex. Both workers kept running after a timeout, committed their results, stopped on request, and resumed after a daemon restart. Folder management passed too.
+- Linux remains owed below. No live-check container currently exists. Nothing was pushed or deployed.
+
+The earlier flaky teardown was fixed at `10799d1`. Most earlier failures were the Mac sleeping with the lid closed. The fixed suite passed ten consecutive runs before these CLI additions.
 
 Branches:
 
-- `p5-cli` at 4e684ff is P5 as built, based on 16586eb. Worktree: `.claude/worktrees/agent-a7c6d887ccf86bdb3`.
-- `p5-review` is main plus P5 (1b13bea), where the flake fix goes. Worktree: `/private/var/folders/d1/9r8sfj9j7v1_npf5hhbrfbq80000gn/T/p5-review`. It may hold uncommitted work if a session stopped mid-fix. Check `git -C <worktree> status` first.
+- `p5-cli` at 4e684ff is P5 as originally built, based on 16586eb. Worktree: `.claude/worktrees/agent-a7c6d887ccf86bdb3`.
+- `p5-review` contains main, P5, the teardown fix and the CLI additions. Main's later documentation commits were merged into it so it can eventually land by fast-forward. Worktree: `/private/var/folders/d1/9r8sfj9j7v1_npf5hhbrfbq80000gn/T/p5-review`. Check its status before continuing.
 
-To land P5: finish the flake fix on `p5-review`, get the owner's yes on CLI.md, then fast-forward `main` to `p5-review`.
+To land P5: finish the owner's CLI review and the owed Linux check, then fast-forward `main` to `p5-review`. Do not start P6 before P5's checks pass.
 
 ## Next, in order
 

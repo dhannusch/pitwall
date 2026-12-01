@@ -1,5 +1,5 @@
 import { execFile, spawn, spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -79,6 +79,24 @@ async function listening(output: () => string) {
 }
 
 describe("the daemon", () => {
+  it("manages roots over the socket without losing access when config is invalid", { timeout: 20_000 }, async () => {
+    const folder = mkdtempSync(join(tmpdir(), "pw-allowed-"));
+    try {
+      expect(await pitwall("allow", folder, "--agent", "grok")).toMatchObject({ roots: [expect.stringContaining("pw-allowed-")] });
+      expect(await pitwall("roots")).toMatchObject({ roots: [expect.stringContaining("pw-allowed-")] });
+      expect(await pitwall("disallow", folder)).toEqual({ roots: [] });
+      writeFileSync(join(home, "config.json"), "invalid");
+      expect(await pitwall("status")).toEqual({ jobs: [] });
+      const pid = readPid()!;
+      process.kill(pid, "SIGTERM");
+      while (alive(pid)) await sleep(20);
+      expect(await pitwall("status")).toEqual({ jobs: [] });
+      await expect(pitwall("roots")).rejects.toMatchObject({ stderr: expect.stringContaining('"code": "bad_config"') });
+    } finally {
+      rmSync(folder, { recursive: true, force: true });
+    }
+  });
+
   it("lets only one daemon run per home: a second one exits with code 0", { timeout: 20_000 }, async () => {
     const first = daemon();
     await listening(first.output);

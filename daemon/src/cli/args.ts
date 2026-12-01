@@ -36,6 +36,16 @@ function jobArg(positionals: readonly string[], command: string): string {
 
 const agent = (values: Values, ctx: ArgsContext) => string(values, "agent") || ctx.env.PITWALL_AGENT || "agent";
 
+function timeout(values: Values): { timeout?: number } {
+  const raw = string(values, "timeout");
+  if (raw === undefined) return {};
+  const seconds = Number(raw);
+  if (!values.wait || !raw.trim() || !Number.isFinite(seconds) || seconds <= 0 || seconds > 2147483) {
+    throw bad("--timeout needs --wait and a number of seconds greater than 0 and at most 2147483");
+  }
+  return { timeout: seconds };
+}
+
 const specs: Record<string, Spec> = {
   run: {
     options: {
@@ -43,6 +53,7 @@ const specs: Record<string, Spec> = {
       dir: { type: "string" },
       detach: { type: "boolean" },
       wait: { type: "boolean" },
+      timeout: { type: "string" },
       agent: { type: "string" },
     },
     build: (values, positionals, ctx) => {
@@ -57,6 +68,7 @@ const specs: Record<string, Spec> = {
         dir: dir === undefined ? undefined : resolve(ctx.cwd, expandHome(dir)),
         agent: agent(values, ctx),
         wait: values.wait === true,
+        ...timeout(values),
       });
     },
   },
@@ -68,10 +80,10 @@ const specs: Record<string, Spec> = {
     },
   },
   reply: {
-    options: { wait: { type: "boolean" }, agent: { type: "string" } },
+    options: { wait: { type: "boolean" }, timeout: { type: "string" }, agent: { type: "string" } },
     build: (values, [job, ...rest], ctx) => {
       if (job === undefined) throw bad("reply needs a job id and a message");
-      return call({ op: "reply", job, text: text(rest, "message", ctx), agent: agent(values, ctx), wait: values.wait === true });
+      return call({ op: "reply", job, text: text(rest, "message", ctx), agent: agent(values, ctx), wait: values.wait === true, ...timeout(values) });
     },
   },
   stop: { options: {}, build: (_, positionals) => call({ op: "stop", job: jobArg(positionals, "stop") }) },
@@ -82,6 +94,20 @@ const specs: Record<string, Spec> = {
       return call({ op: "usage" });
     },
   },
+  roots: {
+    options: {},
+    build: (_, positionals) => {
+      if (positionals.length) throw bad("roots takes no arguments");
+      return call({ op: "roots" });
+    },
+  },
+  ...Object.fromEntries((["allow", "disallow"] as const).map((op) => [op, {
+    options: { agent: { type: "string" as const } },
+    build: (values: Values, positionals: string[], ctx: ArgsContext) => {
+      if (positionals.length !== 1 || !positionals[0]?.trim()) throw bad(`${op} takes exactly one path`);
+      return call({ op, path: resolve(ctx.cwd, expandHome(positionals[0])), agent: agent(values, ctx) });
+    },
+  }])),
   daemon: {
     options: {},
     build: (_, positionals) => {
@@ -97,7 +123,7 @@ export function parseCommand(argv: readonly string[], ctx: ArgsContext): Command
   if (name === undefined || name === "--help" || name === "-h") return { kind: "help", text: helpFor() };
   if (name === "help") return { kind: "help", text: helpFor(rest[0]) };
   const spec = specs[name];
-  if (!spec) throw bad(`unknown command ${name}. Commands: run, status, reply, stop, usage. Run pitwall --help.`);
+  if (!spec) throw bad(`unknown command ${name}. Commands: run, status, reply, stop, usage, allow, disallow, roots. Run pitwall --help.`);
   if (rest.includes("--help") || rest.includes("-h")) return { kind: "help", text: helpFor(name) };
   let parsed: { values: Values; positionals: string[] };
   try {

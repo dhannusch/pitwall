@@ -5,6 +5,7 @@
 ## Conventions
 
 - Each command prints one JSON value on stdout and exits 0.
+- A wait timeout prints the error on stderr with the current job in `error.job`. The job keeps running.
 - A failed command prints `{"error": {"code": "...", "message": "..."}}` on stderr. It exits 2 for `bad_args` and 1 for every other code. The `code` values in [Error codes](#error-codes) are stable. The `message` is for people and can change.
 - `--help` after any command prints plain text, not JSON.
 - The first command starts the background daemon if it is not running. The CLI and the daemon talk over the Unix socket `$PITWALL_HOME/pitwall.sock`.
@@ -24,9 +25,10 @@ Starts a job: one task for one worker.
 | `--dir <path>` | none | A folder inside a git repo. See [Job folders](#job-folders). Without it, the job runs in an empty scratch folder. |
 | `--detach` | on | Print the job at once, in state `submitted`. |
 | `--wait` | off | Print the job when its state is `completed`, `failed`, `canceled` or `input-required`. |
+| `--timeout <seconds>` | none | With `--wait` only. Stop waiting after this many seconds. Accepts positive numbers up to 2147483, including fractions. |
 | `--agent <id>` | `$PITWALL_AGENT` | Who is asking. |
 
-`--detach` and `--wait` together fail with `bad_args`.
+`--detach` and `--wait` together fail with `bad_args`. `--timeout` without `--wait` also fails with `bad_args`.
 
 ```sh
 pitwall run "Add a test for parseDate" --worker codex --dir ~/code/app
@@ -76,6 +78,7 @@ Sends the worker a message. What happens depends on the job's state.
 | Flag | Default | Meaning |
 | --- | --- | --- |
 | `--wait` | off | Print the job when the worker's turn ends, instead of at once. |
+| `--timeout <seconds>` | none | With `--wait` only. Stop waiting after this many seconds. Accepts positive numbers up to 2147483, including fractions. |
 | `--agent <id>` | `$PITWALL_AGENT` | Who is replying. |
 
 Prints the job.
@@ -118,6 +121,38 @@ Prints each worker's latest usage readings, and the worker that `--worker auto` 
 ```
 
 Readings come from the jobs each worker ran, so a worker that has not run yet has no limits. Claude reports one window at a time, whichever it chooses, with a reset time but no used percent. `auto` is `null` when no worker has a working login.
+
+### `pitwall allow <path>`, `pitwall disallow <path>`, `pitwall roots`
+
+`allow` adds an existing folder to the allowed roots. `disallow` removes an exact root, including one whose folder was deleted. `roots` lists them. All three print `{"roots": ["/absolute/path", "..."]}`, sorted with symlinks resolved. Adding or removing the same root twice is safe.
+
+`allow` and `disallow` accept `--agent <id>`. Each change records the action, path, agent and resulting roots as a durable daemon event. These use the reserved event job id `daemon` and kind `message`. A pending event in `config.json` is replayed once after a crash. Dashboard delivery comes with the daemon link wiring described in [HANDOFF.md](../docs/HANDOFF.md).
+
+`allow` refuses `/`, the home folder itself, and these folders and their contents: `~/.ssh`, `~/.claude`, `~/.codex`, `~/.pitwall`, `~/.config`, `~/.aws`, `~/.gnupg`, and `$PITWALL_HOME`. The same guard applies to `run --dir`, even with a broader root set by hand. Symlinks cannot bypass it.
+
+Removing a root prevents new jobs from using it. Jobs already running keep running. A broader root still allows its subfolders.
+
+```sh
+pitwall allow ~/code
+pitwall roots
+pitwall disallow ~/code
+```
+
+### Wait timeouts
+
+Both `run --wait` and `reply --wait` accept `--timeout <seconds>`. The clock starts after the job is submitted or the reply is delivered. No timeout is set by default. On expiry the CLI exits 1 and prints this on stderr:
+
+```json
+{
+  "error": {
+    "code": "wait_timeout",
+    "message": "wait exceeded 30 seconds; the job keeps running",
+    "job": { "job_id": "job-3f9a01bc", "state": "working", "worker": "codex", "task": "...", "dir": "...", "requested_by": "grok" }
+  }
+}
+```
+
+`error.job` has the same shape as `status <job>`. Poll it with `status`. A timeout never stops the job.
 
 ### `pitwall daemon`
 
@@ -195,7 +230,7 @@ Each job gets its own folder under `$PITWALL_HOME/jobs/<job>/work`.
 { "roots": ["~/code", "/srv/repos"] }
 ```
 
-The daemon reads the file on each `run`, so edits take effect without a restart.
+Use `pitwall allow <path>` to add roots and `pitwall disallow <path>` to remove them. The daemon reads the file on each `run`, so changes take effect without a restart.
 
 Codex runs in its `workspace-write` sandbox, which keeps every `.git` folder read-only. A worktree's git data lives in the main repo, so Pitwall also makes the paths a commit on `pitwall/<job>` writes writable for that run: the worktree's own git folder, `objects`, `refs/heads/pitwall` and `logs/refs/heads/pitwall`. Hooks and config stay read-only. Claude runs without a sandbox.
 
@@ -204,10 +239,11 @@ Codex runs in its `workspace-write` sandbox, which keeps every `.git` folder rea
 | Code | Exit | Meaning |
 | --- | --- | --- |
 | `bad_args` | 2 | An unknown command or flag, a missing argument, or flags that conflict. |
+| `wait_timeout` | 1 | Waiting expired. `error.job` holds the current job. The job keeps running. |
 | `bad_config` | 1 | `config.json` is not valid JSON, or its `roots` is not a list of strings. |
 | `daemon_unavailable` | 1 | The daemon did not start or did not answer. The message names the log. |
 | `dir_not_found` | 1 | `--dir` does not exist. |
-| `dir_not_allowed` | 1 | `--dir` is outside every root in `config.json`. |
+| `dir_not_allowed` | 1 | A folder is protected, or `--dir` is outside every root in `config.json`. |
 | `not_a_repo` | 1 | `--dir` is not inside a git repo. Run `git init`, or leave out `--dir`. |
 | `folder_failed` | 1 | Git could not make the job's worktree, for example in a repo with no commits. |
 | `job_not_found` | 1 | No job has that id. |
@@ -219,7 +255,7 @@ Codex runs in its `workspace-write` sandbox, which keeps every `.git` folder rea
 
 | Path | Contents |
 | --- | --- |
-| `config.json` | The `roots` allowlist. Written by the owner. |
+| `config.json` | The `roots` allowlist. Managed by `allow` and `disallow`. |
 | `store.db` | Jobs, workers, messages and events, in SQLite. |
 | `pitwall.sock` | The daemon's socket. |
 | `daemon.pid` | The running daemon's process id. |

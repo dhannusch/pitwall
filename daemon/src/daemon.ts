@@ -10,6 +10,7 @@ import { ClaudeDriver } from "./drivers/claude.ts";
 import { CodexDriver } from "./drivers/codex.ts";
 import type { Driver } from "./drivers/driver.ts";
 import { Jobs, type DriverFactory, type Tool } from "./jobs.ts";
+import { Roots } from "./roots.ts";
 import { Store } from "./store/store.ts";
 
 const driverFor: Record<Tool, (sandbox: { writableRoots: readonly string[] }) => Driver> = {
@@ -22,7 +23,7 @@ const driverFor: Record<Tool, (sandbox: { writableRoots: readonly string[] }) =>
 };
 export const drivers: DriverFactory = (tool, sandbox) => driverFor[tool](sandbox);
 
-type Op<K extends Request["op"]> = (jobs: Jobs, request: RequestOf<K>, signal: AbortSignal) => Promise<unknown>;
+type Op<K extends Request["op"]> = (jobs: Jobs, request: RequestOf<K>, signal: AbortSignal, roots: Roots) => Promise<unknown>;
 
 const full = async (jobs: Jobs, id: string) => {
   const job = jobs.get(id);
@@ -32,7 +33,7 @@ const full = async (jobs: Jobs, id: string) => {
 const ops: { [K in Request["op"]]: Op<K> } = {
   async run(jobs, request, signal) {
     const job = await jobs.run(request);
-    if (request.wait) await jobs.settled(job.id, { signal });
+    if (request.wait) await waitForJob(jobs, job.id, request.timeout, signal);
     return full(jobs, job.id);
   },
   async status(jobs, { job }) {
@@ -42,16 +43,26 @@ const ops: { [K in Request["op"]]: Op<K> } = {
   },
   async reply(jobs, request, signal) {
     const job = await jobs.reply(request);
-    if (request.wait) await jobs.settled(job.id, { signal });
+    if (request.wait) await waitForJob(jobs, job.id, request.timeout, signal);
     return full(jobs, job.id);
   },
   async stop(jobs, { job }) {
     return full(jobs, (await jobs.stop(job)).id);
   },
+  async roots(_jobs, _request, _signal, roots) { return roots.list(); },
+  async allow(_jobs, request, _signal, roots) { return roots.change("allow", request.path, request.agent); },
+  async disallow(_jobs, request, _signal, roots) { return roots.change("disallow", request.path, request.agent); },
   async usage(jobs) {
     return usageView(jobs.workers(), jobs.autoPick());
   },
 };
+
+async function waitForJob(jobs: Jobs, id: string, seconds: number | undefined, signal: AbortSignal): Promise<void> {
+  const job = await jobs.settled(id, { signal, timeoutMs: seconds === undefined ? undefined : seconds * 1000 });
+  if (seconds !== undefined && !signal.aborted && ["submitted", "working"].includes(job.state)) {
+    throw new PitwallError("wait_timeout", `wait exceeded ${seconds} seconds; the job keeps running`, await full(jobs, id));
+  }
+}
 
 function parseJson(line: string): unknown {
   try {
@@ -62,21 +73,21 @@ function parseJson(line: string): unknown {
 }
 
 /** Answers one request line. Every failure becomes a coded error, never a thrown one. */
-export async function answer(jobs: Jobs, line: string, signal: AbortSignal, log: (line: string) => void): Promise<Response> {
+export async function answer(jobs: Jobs, line: string, signal: AbortSignal, log: (line: string) => void, roots: Roots): Promise<Response> {
   try {
     const request = Request.safeParse(parseJson(line));
     if (!request.success) return { ok: false, error: { code: "bad_args", message: z.prettifyError(request.error) } };
     const op = ops[request.data.op] as Op<Request["op"]>;
-    return { ok: true, result: await op(jobs, request.data, signal) };
+    return { ok: true, result: await op(jobs, request.data, signal, roots) };
   } catch (error) {
-    if (error instanceof PitwallError) return { ok: false, error: { code: error.code, message: error.message } };
+    if (error instanceof PitwallError) return { ok: false, error: { code: error.code, message: error.message, ...(error.job === undefined ? {} : { job: error.job }) } };
     log(`internal error: ${error instanceof Error ? error.stack : String(error)}`);
     return { ok: false, error: { code: "internal", message: error instanceof Error ? error.message : String(error) } };
   }
 }
 
 /** One JSON request line in, one JSON response line out, per connection. A closed connection cancels a `--wait`. */
-function serve(jobs: Jobs, log: (line: string) => void): Server {
+function serve(jobs: Jobs, roots: Roots, log: (line: string) => void): Server {
   return createServer((socket) => {
     const abort = new AbortController();
     socket.on("close", () => abort.abort());
@@ -86,7 +97,7 @@ function serve(jobs: Jobs, log: (line: string) => void): Server {
       lines.close();
       // Keep reading, and dropping, so the client's hang-up still reaches "close".
       socket.resume();
-      const response = await answer(jobs, line, abort.signal, log);
+      const response = await answer(jobs, line, abort.signal, log, roots);
       if (!socket.destroyed) socket.end(`${JSON.stringify(response)}\n`);
     });
   });
@@ -123,9 +134,17 @@ export async function runDaemon(paths: Paths, log = (line: string) => console.lo
   // Only the lock holder binds the socket and writes the pid file, so any found now are stale.
   rmSync(paths.socket, { force: true });
   const store = Store.open(paths.store);
-  const jobs = new Jobs({ store, jobsDir: paths.jobs, config: () => loadConfig(paths.config), drivers, log });
+  const jobs = new Jobs({ store, jobsDir: paths.jobs, dataHome: paths.home, config: () => loadConfig(paths.config), drivers, log });
   jobs.reconcile();
-  const server = serve(jobs, log);
+  const roots = new Roots(paths, store);
+  try {
+    roots.recover();
+  } catch (error) {
+    if (!(error instanceof PitwallError) || error.code !== "bad_config") throw error;
+    // A broken config must not prevent status or stop from reaching existing jobs.
+    log(error.message);
+  }
+  const server = serve(jobs, roots, log);
   await new Promise<void>((resolve, reject) => server.once("error", reject).listen(paths.socket, resolve));
   writeFileSync(`${paths.pid}.tmp`, `${process.pid}\n`);
   renameSync(`${paths.pid}.tmp`, paths.pid);

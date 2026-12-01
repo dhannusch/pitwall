@@ -3,11 +3,14 @@
 const overview = `pitwall hires the Claude Code and Codex CLIs on this computer as workers.
 
 Usage:
-  pitwall run <task> [--worker auto|claude|codex] [--dir <path>] [--detach | --wait] [--agent <id>]
+  pitwall run <task> [--worker auto|claude|codex] [--dir <path>] [--detach | --wait] [--timeout <seconds>] [--agent <id>]
   pitwall status [<job>]
-  pitwall reply <job> <message> [--wait] [--agent <id>]
+  pitwall reply <job> <message> [--wait] [--timeout <seconds>] [--agent <id>]
   pitwall stop <job>
   pitwall usage
+  pitwall allow <path> [--agent <id>]
+  pitwall disallow <path> [--agent <id>]
+  pitwall roots
 
 Output:
   Each command prints one JSON value on stdout and exits 0.
@@ -56,6 +59,9 @@ Flags:
       Print the job at once, in state "submitted". This is the default.
   --wait
       Print the job when it is completed, failed, canceled or input-required.
+  --timeout <seconds>
+      With --wait only. On expiry, exits 1 with wait_timeout and error.job.
+      The job keeps running. Accepts seconds greater than 0, up to 2147483.
   --agent <id>
       Who is asking. Defaults to $PITWALL_AGENT, then "agent".
 
@@ -79,6 +85,9 @@ Sends the worker a message. Quote the message. Pass "-" to read it from stdin.
 Flags:
   --wait
       Print the job when the worker's turn ends, instead of at once.
+  --timeout <seconds>
+      With --wait only. On expiry, exits 1 with wait_timeout and error.job.
+      The job keeps running. Accepts seconds greater than 0, up to 2147483.
   --agent <id>
       Who is replying. Defaults to $PITWALL_AGENT, then "agent".
 
@@ -113,6 +122,18 @@ Auto skips workers without a working login, then ranks the rest:
   3. 80% or more, or a weekly window at 100%.
 A reading whose reset time has passed counts as 0%. Ties go to codex.`,
 
+  allow: `pitwall allow <path> [--agent <id>]
+
+Adds an existing folder to the allowed roots. Resolves symlinks.
+Refuses /, the home folder, login folders and Pitwall data.
+Prints {"roots": [...]}. Changes are recorded as daemon events. Repeats are safe.`,
+  disallow: `pitwall disallow <path> [--agent <id>]
+
+Removes an exact root. Running jobs keep running. Repeats are safe.
+Prints {"roots": [...]}. Changes are recorded as daemon events.`,
+  roots: `pitwall roots
+
+Prints {"roots": [...]} with the allowed folders, sorted and with symlinks resolved.`,
   daemon: `pitwall daemon
 
 Runs the daemon in the foreground. Other commands start it in the background

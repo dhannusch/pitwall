@@ -74,3 +74,23 @@ describe("bad arguments", () => {
     expect(() => parse(...argv)).toThrow(expect.objectContaining({ code: "bad_args" }));
   });
 });
+
+
+describe("folder commands and timeout arguments", () => {
+  it("resolves allow and disallow and attributes changes to the agent", () => {
+    expect(request("allow", "repo", "--agent", "grok")).toEqual({ op: "allow", path: "/work/repo", agent: "grok" });
+    expect(request("disallow", "~/code")).toEqual({ op: "disallow", path: join(homedir(), "code"), agent: "agent" });
+    expect(request("roots")).toEqual({ op: "roots" });
+  });
+  it("accepts fractional seconds for run and reply waits", () => {
+    expect(request("run", "x", "--wait", "--timeout", "0.5")).toMatchObject({ timeout: 0.5 });
+    expect(request("reply", "job-1", "x", "--wait", "--timeout", "30")).toMatchObject({ timeout: 30 });
+  });
+  it.each([
+    ["allow"], ["disallow", "a", "b"], ["roots", "a"],
+    ...["0", "-1", "NaN", "Infinity", "2147484", ""].map((s) => ["run", "x", "--wait", "--timeout", s]),
+    ["run", "x", "--timeout", "1"], ["reply", "job-1", "x", "--timeout", "1"],
+  ])("rejects invalid arguments %j", (...argv) => {
+    expect(() => request(...argv)).toThrow(expect.objectContaining({ code: "bad_args" }));
+  });
+});
