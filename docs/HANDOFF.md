@@ -25,7 +25,7 @@ Updated 2026-12-01. Whoever picks this up next, Claude Code or Codex, starts her
    - Add `--timeout <seconds>` to `run --wait` and `reply --wait`. On timeout, print the job as it stands with a stable error code. The job keeps running.
    - `--worker auto` stays as built, preferring Codex on ties.
    After these are built and CLI.md is updated, the owner gets one last look.
-2. **Flaky daemon tests.** Three back-to-back runs: 173/173 passed, then 4 failed in 4 files (daemon, jobs, Codex driver, tailer) in a run that took over 10 minutes, then 1 failed. A fix is in progress on branch `p5-review`. The suspected shared cause is timing, shared state between parallel test files, or leaked daemon processes. The bar is 10 green runs of `npm test` in a row with no test processes left running.
+2. **Flaky daemon tests: fixed** on `p5-review` (10799d1). Most failures were the Mac sleeping mid-run with the lid closed, which no code can fix. Keep the machine awake while running the suite. The one real bug was a test teardown that leaked daemons, now fixed. `npm test` passed 10 runs in a row. The CLI changes from item 1 are being built on `p5-review` next.
 
 Branches:
 
