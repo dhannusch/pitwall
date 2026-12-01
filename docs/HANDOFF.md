@@ -20,9 +20,11 @@ Updated 2026-12-01. Whoever picks this up next, Claude Code or Codex, starts her
 
 **P5, the CLI and local daemon.** Built and passing its live check (37 of 37 on macOS). Two things block it from landing.
 
-1. **Owner review of `daemon/CLI.md`.** Still waiting. Open decisions the owner was asked about:
-   - No allowed folders by default, so every `--dir` is refused until `~/.pitwall/config.json` lists a root. Proposal: `pitwall init` asks (P15).
-   - `--wait` has no timeout. Proposal: add `--timeout` before agents rely on `--wait`.
+1. **Owner review of `daemon/CLI.md`.** Decided 2026-12-01, to build before P5 lands:
+   - The agent manages the allowed folders itself: `pitwall allow <path>`, `pitwall disallow <path>`, and `pitwall roots` to list them. Refuse `/`, the home folder itself, and the folders that hold logins and Pitwall's own data (`~/.ssh`, `~/.claude`, `~/.codex`, `~/.pitwall`, `~/.config`, `~/.aws`, `~/.gnupg`). Record every change as an event so the owner sees it on the dashboard.
+   - Add `--timeout <seconds>` to `run --wait` and `reply --wait`. On timeout, print the job as it stands with a stable error code. The job keeps running.
+   - `--worker auto` stays as built, preferring Codex on ties.
+   After these are built and CLI.md is updated, the owner gets one last look.
 2. **Flaky daemon tests.** Three back-to-back runs: 173/173 passed, then 4 failed in 4 files (daemon, jobs, Codex driver, tailer) in a run that took over 10 minutes, then 1 failed. A fix is in progress on branch `p5-review`. The suspected shared cause is timing, shared state between parallel test files, or leaked daemon processes. The bar is 10 green runs of `npm test` in a row with no test processes left running.
 
 Branches:
