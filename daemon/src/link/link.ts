@@ -1,0 +1,146 @@
+import { readFileSync } from "node:fs";
+import { z } from "zod";
+import { parseDashboardMessage, type DashboardMessage } from "@pitwall/protocol";
+import type { Store } from "../store/store.ts";
+import { openLinkDb, readCredentials } from "./db.ts";
+import { Outbox, type Outgoing } from "./outbox.ts";
+
+export type LinkOptions = { store: Store; home: string; dashboardUrl: string };
+
+export interface Link {
+  /** Masks and stores `message`, sends it once the link is up, and returns its seq. */
+  enqueue(message: Outgoing): number;
+  /** Resolves once the dashboard has stored every message up to `seq`. */
+  acked(seq: number): Promise<void>;
+  close(): void;
+}
+
+export class NotPaired extends Error {
+  constructor(dashboardUrl: string) {
+    super(`this computer is not paired with ${dashboardUrl}`);
+  }
+}
+
+const CONNECT_TIMEOUT_MS = 10_000;
+const PING_AFTER_MS = 10_000;
+const DEAD_AFTER_MS = 25_000;
+const IN_FLIGHT = 256;
+
+/** Full jitter: a random wait up to a cap that doubles with each failed attempt, to at most 10 s. */
+export function backoffMs(attempt: number, random: () => number = Math.random): number {
+  return random() * Math.min(10_000, 500 * 2 ** attempt);
+}
+
+const { version } = z
+  .object({ version: z.string() })
+  .parse(JSON.parse(readFileSync(new URL("../../package.json", import.meta.url), "utf8")));
+
+function parseFrame(data: unknown): DashboardMessage | undefined {
+  if (typeof data !== "string") return undefined;
+  try {
+    const parsed = parseDashboardMessage(JSON.parse(data));
+    return parsed.ok ? parsed.message : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Keeps one WebSocket open to the dashboard. Every enqueued message waits in the outbox until the
+ * dashboard acks it. After each reconnect the dashboard's first ack says what it already has, and
+ * the link replays the outbox from there.
+ */
+export function startLink({ store, home, dashboardUrl }: LinkOptions): Link {
+  const origin = new URL(dashboardUrl).origin;
+  const db = openLinkDb(home);
+  const credentials = readCredentials(db);
+  if (credentials?.dashboardUrl !== origin) {
+    db.close();
+    throw new NotPaired(origin);
+  }
+  const outbox = new Outbox(db);
+  const url = `${origin.replace(/^http/, "ws")}/link`;
+  const headers = { authorization: `Bearer ${credentials.key}` };
+
+  let closed = false;
+  let attempt = 0;
+  let retry: ReturnType<typeof setTimeout> | undefined;
+  let socket: { flush(): void; drop(): void } | undefined;
+  let ackedUpTo = 0;
+  let waiters: { seq: number; resolve: () => void }[] = [];
+
+  function onAck(upTo: number) {
+    ackedUpTo = Math.max(ackedUpTo, upTo);
+    outbox.ack(ackedUpTo);
+    const done = waiters.filter((w) => w.seq <= ackedUpTo);
+    waiters = waiters.filter((w) => w.seq > ackedUpTo);
+    for (const w of done) w.resolve();
+  }
+
+  function connect() {
+    const ws = new WebSocket(url, { headers });
+    let heardAt = Date.now();
+    let sentUpTo: number | undefined;
+
+    const flush = () => {
+      if (sentUpTo === undefined) return;
+      const room = IN_FLIGHT - (sentUpTo - ackedUpTo);
+      if (room <= 0) return;
+      for (const { seq, wire } of outbox.after(sentUpTo, room)) {
+        ws.send(wire);
+        sentUpTo = seq;
+      }
+    };
+
+    const watchdog = setInterval(() => {
+      const silence = Date.now() - heardAt;
+      if (silence > (sentUpTo === undefined ? CONNECT_TIMEOUT_MS : DEAD_AFTER_MS)) drop();
+      else if (silence > PING_AFTER_MS && ws.readyState === WebSocket.OPEN) ws.send("ping");
+    }, 1000);
+
+    const drop = () => {
+      if (socket !== self) return;
+      socket = undefined;
+      clearInterval(watchdog);
+      ws.close();
+      if (!closed) retry = setTimeout(connect, backoffMs(attempt++));
+    };
+
+    const self = { flush, drop };
+    socket = self;
+
+    ws.onmessage = ({ data }) => {
+      if (socket !== self) return;
+      heardAt = Date.now();
+      const message = parseFrame(data);
+      if (message?.type !== "ack") return;
+      onAck(message.upTo);
+      if (sentUpTo === undefined) attempt = 0;
+      sentUpTo = Math.max(sentUpTo ?? 0, ackedUpTo);
+      flush();
+    };
+    ws.onclose = drop;
+    ws.onerror = drop;
+  }
+
+  outbox.enqueue({ type: "hello", daemonId: credentials.daemonId, version, workers: store.listWorkers() });
+  connect();
+
+  return {
+    enqueue(message) {
+      const seq = outbox.enqueue(message);
+      socket?.flush();
+      return seq;
+    },
+    acked(seq) {
+      if (seq <= ackedUpTo) return Promise.resolve();
+      return new Promise((resolve) => waiters.push({ seq, resolve }));
+    },
+    close() {
+      closed = true;
+      clearTimeout(retry);
+      socket?.drop();
+      db.close();
+    },
+  };
+}

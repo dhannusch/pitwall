@@ -1,0 +1,13 @@
+{
+  "$schema": "../node_modules/wrangler/config-schema.json",
+  // The dashboard: sign-in, pairing and the daemon link, backed by one Durable Object for the owner.
+  "name": "pitwall",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-11-01",
+  "observability": { "enabled": true },
+  "durable_objects": {
+    "bindings": [{ "name": "OWNER", "class_name": "Owner" }]
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Owner"] }]
+  // Secrets (set with `wrangler secret put`): PITWALL_ADMIN_KEY, at least 24 characters.
+}

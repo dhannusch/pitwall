@@ -1,0 +1,104 @@
+import { request as httpRequest } from "node:http";
+import { fileURLToPath } from "node:url";
+import { createTestHarness, type TestHarness } from "wrangler";
+
+export const ADMIN_KEY = "test-admin-key-0123456789abcdef";
+
+export type Dashboard = { server: TestHarness; origin: string };
+
+/** The real Worker and Durable Object in workerd, on a local port. */
+export async function startDashboard(): Promise<Dashboard> {
+  const server = createTestHarness({
+    root: fileURLToPath(new URL("..", import.meta.url)),
+    workers: [{ configPath: "./wrangler.jsonc", secrets: { PITWALL_ADMIN_KEY: ADMIN_KEY } }],
+  });
+  const { url } = await server.listen();
+  return { server, origin: url.origin };
+}
+
+export const ownerStorage = (dashboard: Dashboard) =>
+  dashboard.server.getWorker().getDurableObjectStorage("OWNER", { name: "owner" });
+
+/** Signs in the way a browser does and returns the session cookie. */
+export async function signIn(origin: string): Promise<string> {
+  const made = await fetch(`${origin}/api/sign-in-link`, { method: "POST", headers: { authorization: `Bearer ${ADMIN_KEY}` } });
+  const { url } = (await made.json()) as { url: string };
+  const res = await fetch(url, { method: "POST", headers: { origin }, redirect: "manual" });
+  const cookie = res.headers.getSetCookie()[0]?.split(";")[0];
+  if (res.status !== 303 || cookie === undefined) throw new Error(`sign-in failed with ${res.status}`);
+  return cookie;
+}
+
+export const postJson = (url: string, body: unknown) =>
+  fetch(url, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+
+export async function startPairing(origin: string): Promise<{ code: string; claim: string }> {
+  const res = await postJson(`${origin}/pair/start`, { name: "build-box" });
+  if (res.status !== 201) throw new Error(`pair/start answered ${res.status}`);
+  return (await res.json()) as { code: string; claim: string };
+}
+
+/** The owner types `code` on the pairing page. */
+export const approve = (origin: string, cookie: string, code: string) =>
+  fetch(`${origin}/pair`, { method: "POST", headers: { origin, cookie }, body: new URLSearchParams({ code }) });
+
+export const claim = (origin: string, secret: string) => postJson(`${origin}/pair/claim`, { claim: secret });
+
+export async function pairDaemon(origin: string, cookie: string): Promise<{ daemonId: string; key: string }> {
+  const pairing = await startPairing(origin);
+  await approve(origin, cookie, pairing.code);
+  return (await (await claim(origin, pairing.claim)).json()) as { daemonId: string; key: string };
+}
+
+/** The HTTP status of a WebSocket upgrade to /link: 101 when the dashboard accepts it. */
+export function upgradeStatus(origin: string, headers: Record<string, string>): Promise<number> {
+  return new Promise((resolve, reject) => {
+    const req = httpRequest(`${origin}/link`, {
+      headers: {
+        connection: "Upgrade",
+        upgrade: "websocket",
+        "sec-websocket-version": "13",
+        "sec-websocket-key": "dGhlIHNhbXBsZSBub25jZQ==",
+        ...headers,
+      },
+    });
+    req.on("upgrade", (res, socket) => {
+      socket.destroy();
+      resolve(res.statusCode ?? 0);
+    });
+    req.on("response", (res) => {
+      res.resume();
+      resolve(res.statusCode ?? 0);
+    });
+    req.on("error", reject);
+    req.end();
+  });
+}
+
+export type LinkSocket = { send(message: unknown): void; next(): Promise<unknown>; close(): Promise<void> };
+
+/** A raw daemon WebSocket that hands out the frames it receives in order. */
+export async function openLink(origin: string, key: string): Promise<LinkSocket> {
+  const ws = new WebSocket(`${origin.replace(/^http/, "ws")}/link`, { headers: { authorization: `Bearer ${key}` } });
+  const frames: unknown[] = [];
+  const waiting: ((frame: unknown) => void)[] = [];
+  ws.onmessage = ({ data }) => {
+    const frame: unknown = JSON.parse(String(data));
+    const take = waiting.shift();
+    if (take) take(frame);
+    else frames.push(frame);
+  };
+  await new Promise<void>((resolve, reject) => {
+    ws.onopen = () => resolve();
+    ws.onerror = () => reject(new Error("the link WebSocket did not open"));
+  });
+  return {
+    send: (message) => ws.send(JSON.stringify(message)),
+    next: () => (frames.length > 0 ? Promise.resolve(frames.shift()) : new Promise((resolve) => waiting.push(resolve))),
+    close: () =>
+      new Promise((resolve) => {
+        ws.onclose = () => resolve();
+        ws.close();
+      }),
+  };
+}

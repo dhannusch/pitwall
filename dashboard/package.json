@@ -2,5 +2,20 @@
   "name": "@pitwall/dashboard",
   "version": "0.0.0",
   "private": true,
-  "type": "module"
+  "type": "module",
+  "scripts": {
+    "dev": "wrangler dev",
+    "typecheck": "tsc -p . && tsc -p test",
+    "test": "vitest run",
+    "live": "node scripts/live.ts",
+    "bench": "node scripts/bench.ts"
+  },
+  "dependencies": {
+    "@pitwall/protocol": "*",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "5.20261127.1",
+    "wrangler": "4.169.0"
+  }
 }

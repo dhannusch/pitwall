@@ -1,0 +1,375 @@
+import { DurableObject } from "cloudflare:workers";
+import { parseDaemonMessage, type DashboardMessage, type Worker } from "@pitwall/protocol";
+import { bearer, json, normalizeCode, randomCode, randomToken, sha256Hex } from "./util.ts";
+
+export interface Env {
+  OWNER: DurableObjectNamespace<Owner>;
+  PITWALL_ADMIN_KEY?: string;
+}
+
+const SIGN_IN_TTL_MS = 30 * 60_000;
+const SESSION_TTL_MS = 90 * 24 * 3600_000;
+const PAIRING_TTL_MS = 10 * 60_000;
+const OPEN_PAIRINGS = 10;
+const DAY_MS = 24 * 3600_000;
+
+const SCHEMA = `
+CREATE TABLE IF NOT EXISTS sign_in_links (token_hash TEXT PRIMARY KEY, expires_at INTEGER NOT NULL, used_at INTEGER) STRICT;
+CREATE TABLE IF NOT EXISTS sessions (id_hash TEXT PRIMARY KEY, expires_at INTEGER NOT NULL) STRICT;
+CREATE TABLE IF NOT EXISTS pairings (
+  code_hash TEXT PRIMARY KEY,
+  claim_hash TEXT NOT NULL UNIQUE,
+  name TEXT NOT NULL,
+  expires_at INTEGER NOT NULL,
+  approved_at INTEGER,
+  claimed_at INTEGER
+) STRICT;
+CREATE TABLE IF NOT EXISTS daemons (
+  id TEXT PRIMARY KEY,
+  key_hash TEXT NOT NULL UNIQUE,
+  name TEXT NOT NULL,
+  paired_at INTEGER NOT NULL,
+  last_seen_at INTEGER,
+  acked_seq INTEGER NOT NULL DEFAULT 0,
+  version TEXT
+) STRICT;
+CREATE TABLE IF NOT EXISTS workers (daemon TEXT NOT NULL, id TEXT NOT NULL, data TEXT NOT NULL, PRIMARY KEY (daemon, id)) STRICT;
+CREATE TABLE IF NOT EXISTS jobs (daemon TEXT NOT NULL, id TEXT NOT NULL, data TEXT NOT NULL, PRIMARY KEY (daemon, id)) STRICT;
+CREATE TABLE IF NOT EXISTS messages (
+  daemon TEXT NOT NULL, id TEXT NOT NULL, job TEXT NOT NULL, data TEXT NOT NULL, PRIMARY KEY (daemon, id)
+) STRICT;
+CREATE INDEX IF NOT EXISTS messages_by_job ON messages (daemon, job);
+CREATE TABLE IF NOT EXISTS events (
+  daemon TEXT NOT NULL, id TEXT NOT NULL, job TEXT NOT NULL, data TEXT NOT NULL, received_at INTEGER NOT NULL,
+  PRIMARY KEY (daemon, id)
+) STRICT;
+CREATE INDEX IF NOT EXISTS events_by_job ON events (daemon, job);
+`;
+
+type PairingRow = { name: string; expires_at: number; approved_at: number | null; claimed_at: number | null };
+type PairingState = "waiting" | "approved" | "claimed" | "expired";
+
+const pairingState = (p: PairingRow, now: number): PairingState =>
+  p.claimed_at !== null ? "claimed" : p.expires_at <= now ? "expired" : p.approved_at !== null ? "approved" : "waiting";
+
+export type Pairing = { code: string; claim: string; expiresAt: number };
+export type Approval = { ok: true; name: string } | { ok: false; reason: "unknown" | "expired" | "used" };
+export type Claim = { status: "waiting" } | { status: "paired"; daemonId: string; key: string } | { status: "gone" };
+
+export type DaemonView = {
+  id: string;
+  name: string;
+  version: string | null;
+  pairedAt: number;
+  lastSeenAt: number | null;
+  ackedSeq: number;
+  connected: boolean;
+};
+
+type Row = Record<string, unknown>;
+
+const ack = (upTo: number) => JSON.stringify({ type: "ack", upTo } satisfies DashboardMessage);
+
+const seqOf = (raw: unknown): number | undefined => {
+  const seq = typeof raw === "object" && raw !== null && "seq" in raw ? raw.seq : undefined;
+  return typeof seq === "number" && Number.isSafeInteger(seq) && seq > 0 ? seq : undefined;
+};
+
+function parseJson(data: string | ArrayBuffer): unknown {
+  if (typeof data !== "string") return undefined;
+  try {
+    return JSON.parse(data);
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * The owner's one Durable Object: sign-in, pairing, and the state each daemon syncs over its
+ * WebSocket. Daemon tables hold what the daemon sent, keyed by daemon and id. Transcripts are
+ * never stored.
+ */
+export class Owner extends DurableObject<Env> {
+  readonly #sql: SqlStorage;
+
+  constructor(ctx: DurableObjectState, env: Env) {
+    super(ctx, env);
+    this.#sql = ctx.storage.sql;
+    this.#sql.exec(SCHEMA);
+    ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair("ping", "pong"));
+  }
+
+  #one<T>(query: string, ...args: unknown[]): T | null {
+    return (this.#sql.exec(query, ...args).toArray()[0] as T | undefined) ?? null;
+  }
+
+  #all<T>(query: string, ...args: unknown[]): T[] {
+    return this.#sql.exec(query, ...args).toArray() as T[];
+  }
+
+  // ---- sign-in ----------------------------------------------------------------
+
+  async createSignInLink(): Promise<string> {
+    const token = randomToken(24);
+    this.#sql.exec(
+      "INSERT INTO sign_in_links (token_hash, expires_at) VALUES (?, ?)",
+      await sha256Hex(token),
+      Date.now() + SIGN_IN_TTL_MS,
+    );
+    return token;
+  }
+
+  #signInLinkLive(hash: string): boolean {
+    const link = this.#one<{ expires_at: number; used_at: number | null }>(
+      "SELECT expires_at, used_at FROM sign_in_links WHERE token_hash = ?",
+      hash,
+    );
+    return link !== null && link.used_at === null && link.expires_at > Date.now();
+  }
+
+  /** Whether a link would still sign in, without spending it. */
+  async signInLinkLive(token: string): Promise<boolean> {
+    return this.#signInLinkLive(await sha256Hex(token));
+  }
+
+  /** Spends a one-time link and returns a new session token, or null. */
+  async redeemSignInLink(token: string): Promise<string | null> {
+    const hash = await sha256Hex(token);
+    const session = randomToken(32);
+    const sessionHash = await sha256Hex(session);
+    if (!this.#signInLinkLive(hash)) return null;
+    const now = Date.now();
+    this.#sql.exec("UPDATE sign_in_links SET used_at = ? WHERE token_hash = ?", now, hash);
+    this.#sql.exec("INSERT INTO sessions (id_hash, expires_at) VALUES (?, ?)", sessionHash, now + SESSION_TTL_MS);
+    this.#sql.exec("DELETE FROM sign_in_links WHERE expires_at < ?", now - DAY_MS);
+    this.#sql.exec("DELETE FROM sessions WHERE expires_at < ?", now);
+    return session;
+  }
+
+  async sessionValid(session: string): Promise<boolean> {
+    const row = this.#one<{ expires_at: number }>("SELECT expires_at FROM sessions WHERE id_hash = ?", await sha256Hex(session));
+    return row !== null && row.expires_at > Date.now();
+  }
+
+  async endSession(session: string): Promise<void> {
+    this.#sql.exec("DELETE FROM sessions WHERE id_hash = ?", await sha256Hex(session));
+  }
+
+  // ---- pairing ----------------------------------------------------------------
+
+  /** A new pairing for a daemon, or null when too many are already waiting. */
+  async startPairing(name: string): Promise<Pairing | null> {
+    const code = randomCode();
+    const claim = randomToken(24);
+    const [codeHash, claimHash] = await Promise.all([sha256Hex(normalizeCode(code)), sha256Hex(claim)]);
+    const now = Date.now();
+    this.#sql.exec("DELETE FROM pairings WHERE expires_at < ?", now - DAY_MS);
+    const open = this.#one<{ n: number }>(
+      "SELECT count(*) AS n FROM pairings WHERE expires_at > ? AND claimed_at IS NULL",
+      now,
+    );
+    if ((open?.n ?? 0) >= OPEN_PAIRINGS) return null;
+    const expiresAt = now + PAIRING_TTL_MS;
+    this.#sql.exec(
+      "INSERT INTO pairings (code_hash, claim_hash, name, expires_at) VALUES (?, ?, ?, ?)",
+      codeHash,
+      claimHash,
+      name,
+      expiresAt,
+    );
+    return { code, claim, expiresAt };
+  }
+
+  /** The owner typed `code` on the dashboard. */
+  async approvePairing(code: string): Promise<Approval> {
+    const hash = await sha256Hex(normalizeCode(code));
+    const pairing = this.#one<PairingRow>(
+      "SELECT name, expires_at, approved_at, claimed_at FROM pairings WHERE code_hash = ?",
+      hash,
+    );
+    if (pairing === null) return { ok: false, reason: "unknown" };
+    switch (pairingState(pairing, Date.now())) {
+      case "waiting":
+        this.#sql.exec("UPDATE pairings SET approved_at = ? WHERE code_hash = ?", Date.now(), hash);
+        return { ok: true, name: pairing.name };
+      case "expired":
+        return { ok: false, reason: "expired" };
+      case "approved":
+      case "claimed":
+        return { ok: false, reason: "used" };
+    }
+  }
+
+  /** The daemon polls with its claim secret. Once the owner approved, the first claim gets the key. */
+  async claimPairing(claim: string): Promise<Claim> {
+    const key = randomToken(32);
+    const [claimHash, keyHash] = await Promise.all([sha256Hex(claim), sha256Hex(key)]);
+    const pairing = this.#one<PairingRow>(
+      "SELECT name, expires_at, approved_at, claimed_at FROM pairings WHERE claim_hash = ?",
+      claimHash,
+    );
+    if (pairing === null) return { status: "gone" };
+    const now = Date.now();
+    switch (pairingState(pairing, now)) {
+      case "waiting":
+        return { status: "waiting" };
+      case "approved": {
+        const daemonId = crypto.randomUUID();
+        this.ctx.storage.transactionSync(() => {
+          this.#sql.exec("UPDATE pairings SET claimed_at = ? WHERE claim_hash = ?", now, claimHash);
+          this.#sql.exec(
+            "INSERT INTO daemons (id, key_hash, name, paired_at) VALUES (?, ?, ?, ?)",
+            daemonId,
+            keyHash,
+            pairing.name,
+            now,
+          );
+        });
+        return { status: "paired", daemonId, key };
+      }
+      case "expired":
+      case "claimed":
+        return { status: "gone" };
+    }
+  }
+
+  // ---- the daemon link ----------------------------------------------------------
+
+  /** Accepts a daemon's WebSocket when its key is known. The first frame is an ack of what is already stored. */
+  override async fetch(request: Request): Promise<Response> {
+    const key = bearer(request);
+    const daemon =
+      key === null
+        ? null
+        : this.#one<{ id: string; acked_seq: number }>(
+            "SELECT id, acked_seq FROM daemons WHERE key_hash = ?",
+            await sha256Hex(key),
+          );
+    if (daemon === null) return json({ error: "Unknown daemon key. Pair this computer again." }, 401);
+    for (const old of this.ctx.getWebSockets(daemon.id)) old.close(4000, "Replaced by a newer connection");
+    const [client, server] = Object.values(new WebSocketPair()) as [WebSocket, WebSocket];
+    this.ctx.acceptWebSocket(server, [daemon.id]);
+    server.send(ack(daemon.acked_seq));
+    this.#sql.exec("UPDATE daemons SET last_seen_at = ? WHERE id = ?", Date.now(), daemon.id);
+    return new Response(null, { status: 101, webSocket: client });
+  }
+
+  override webSocketMessage(ws: WebSocket, data: string | ArrayBuffer): void {
+    const [daemon] = this.ctx.getTags(ws);
+    if (daemon !== undefined) ws.send(ack(this.#receive(daemon, data)));
+  }
+
+  override webSocketClose(ws: WebSocket): void {
+    try {
+      ws.close();
+    } catch {
+      // The runtime already answered the close.
+    }
+  }
+
+  /** Applies one frame at most once and returns the highest seq now stored for the daemon. */
+  #receive(daemon: string, data: string | ArrayBuffer): number {
+    const acked = this.#one<{ acked_seq: number }>("SELECT acked_seq FROM daemons WHERE id = ?", daemon)?.acked_seq ?? 0;
+    const raw = parseJson(data);
+    const parsed = parseDaemonMessage(raw);
+    if (!parsed.ok) {
+      // A frame this version can't read still uses up its seq, so it can't block the frames after it.
+      const seq = seqOf(raw);
+      console.warn("pitwall: dropped an unreadable daemon frame", { daemon, seq, issues: parsed.issues });
+      if (seq === undefined || seq <= acked) return acked;
+      this.#sql.exec("UPDATE daemons SET acked_seq = ? WHERE id = ?", seq, daemon);
+      return seq;
+    }
+    const message = parsed.message;
+    if (message.type === "ack" || message.seq <= acked) return acked;
+    const now = Date.now();
+    this.ctx.storage.transactionSync(() => {
+      switch (message.type) {
+        case "hello":
+          this.#sql.exec("UPDATE daemons SET version = ? WHERE id = ?", message.version, daemon);
+          this.#sql.exec("DELETE FROM workers WHERE daemon = ?", daemon);
+          for (const worker of message.workers) this.#upsertWorker(daemon, worker);
+          break;
+        case "worker.update":
+          this.#upsertWorker(daemon, message.worker);
+          break;
+        case "job.upsert":
+          this.#sql.exec(
+            "INSERT INTO jobs (daemon, id, data) VALUES (?, ?, ?) ON CONFLICT DO UPDATE SET data = excluded.data",
+            daemon,
+            message.job.id,
+            JSON.stringify(message.job),
+          );
+          break;
+        case "message.append":
+          this.#sql.exec(
+            "INSERT INTO messages (daemon, id, job, data) VALUES (?, ?, ?, ?) ON CONFLICT DO NOTHING",
+            daemon,
+            message.message.id,
+            message.message.job,
+            JSON.stringify(message.message),
+          );
+          break;
+        case "event.append":
+          this.#sql.exec(
+            "INSERT INTO events (daemon, id, job, data, received_at) VALUES (?, ?, ?, ?, ?) ON CONFLICT DO NOTHING",
+            daemon,
+            message.event.id,
+            message.event.job,
+            JSON.stringify(message.event),
+            now,
+          );
+          break;
+        case "transcript.chunk":
+          break;
+      }
+      this.#sql.exec("UPDATE daemons SET acked_seq = ?, last_seen_at = ? WHERE id = ?", message.seq, now, daemon);
+    });
+    return message.seq;
+  }
+
+  #upsertWorker(daemon: string, worker: Worker): void {
+    this.#sql.exec(
+      "INSERT INTO workers (daemon, id, data) VALUES (?, ?, ?) ON CONFLICT DO UPDATE SET data = excluded.data",
+      daemon,
+      worker.id,
+      JSON.stringify(worker),
+    );
+  }
+
+  // ---- reads for the owner --------------------------------------------------------
+
+  state(): { daemons: DaemonView[]; workers: Row[]; jobs: Row[] } {
+    const daemons = this.#all<{
+      id: string;
+      name: string;
+      version: string | null;
+      paired_at: number;
+      last_seen_at: number | null;
+      acked_seq: number;
+    }>("SELECT id, name, version, paired_at, last_seen_at, acked_seq FROM daemons ORDER BY paired_at").map((d) => ({
+      id: d.id,
+      name: d.name,
+      version: d.version,
+      pairedAt: d.paired_at,
+      lastSeenAt: d.last_seen_at,
+      ackedSeq: d.acked_seq,
+      connected: this.ctx.getWebSockets(d.id).length > 0,
+    }));
+    const rows = (table: "workers" | "jobs") =>
+      this.#all<{ daemon: string; data: string }>(`SELECT daemon, data FROM ${table} ORDER BY rowid`).map((r) => ({
+        daemon: r.daemon,
+        ...(JSON.parse(r.data) as Row),
+      }));
+    return { daemons, workers: rows("workers"), jobs: rows("jobs") };
+  }
+
+  /** A job's events in the order the dashboard received them. */
+  events(daemon: string, job: string): Row[] {
+    return this.#all<{ data: string; received_at: number }>(
+      "SELECT data, received_at FROM events WHERE daemon = ? AND job = ? ORDER BY rowid",
+      daemon,
+      job,
+    ).map((r) => ({ ...(JSON.parse(r.data) as Row), receivedAt: r.received_at }));
+  }
+}
