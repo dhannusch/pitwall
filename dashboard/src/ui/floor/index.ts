@@ -58,7 +58,7 @@ export function floorResponse(raw: unknown, fragment = false): Response {
     <p id="connection" role="status" aria-live="polite"></p><main id="floor">${content}</main><script nonce="${nonce}">${client}</script></body></html>`;
   return new Response(body, { headers: {
     "content-type": "text/html; charset=utf-8", "cache-control": "no-store",
-    "content-security-policy": `default-src 'none'; script-src 'nonce-${nonce}'; style-src 'unsafe-inline'; connect-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'`,
+    "content-security-policy": `default-src 'none'; script-src 'nonce-${nonce}'; style-src 'unsafe-inline'; connect-src 'self'; img-src data:; form-action 'self'; frame-ancestors 'none'; base-uri 'none'`,
     "referrer-policy": "same-origin", "x-content-type-options": "nosniff",
   } });
 }

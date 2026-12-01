@@ -6,7 +6,8 @@ Open [the local implementation](http://127.0.0.1:4174/). The two scratch jobs ha
 
 ## Behavior
 
-- One card per worker. Concurrent jobs on the same worker remain visible.
+- One card per tool on each computer, with an explicit active-job count. Concurrent jobs on the same tool remain visible inside its card. Each tracked job launches a separate installed CLI instance; this grouping does not limit concurrency.
+- Official tool logos from the vendors' published extensions. Source links and unmodified PNGs are in `dashboard/src/ui/floor/assets/`. Pitwall logo design remains deferred.
 - Task, hiring agent, current activity, state and observed elapsed time.
 - Offline computers show last known activity. Failed refreshes retain the page and show a connection notice.
 - Codex shows reported percentages and reset times. Claude shows reported status and reset times. Missing readings stay unknown.

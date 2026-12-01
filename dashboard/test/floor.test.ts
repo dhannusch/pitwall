@@ -26,6 +26,7 @@ describe("live floor", () => {
     expect(html).toContain("3</strong> active");
     expect(html).toContain("1</strong> need input");
     expect(html).toContain("Concurrent task");
+    expect(html).toContain("2 active jobs");
     expect(html).toContain("1m 0s");
     expect(html).toContain("0m 5s");
     expect(html).toContain("Computer offline");
@@ -54,7 +55,7 @@ describe("live floor", () => {
     expect(html).toContain("&lt;img");
     expect(html).toContain("&lt;script&gt;");
     expect(html).not.toContain("<script>");
-    expect(html).not.toContain("<img");
+    expect(html).not.toContain('<img src=x onerror="alert(1)">');
   });
 
   it("does not invent workers or readings before pairing", () => {

@@ -1,5 +1,6 @@
 import { meters, workerName } from "../meters/index.ts";
 import { esc, short } from "./html.ts";
+import { logos } from "./logos.ts";
 import { active, states, type FloorState } from "./model.ts";
 
 type Job = FloorState["jobs"][number];
@@ -34,8 +35,8 @@ function workerCard(state: FloorState, worker: Worker, now: number): string {
   const latest = [...jobs].sort((a, b) => (signal(state, b)?.lastAt.getTime() ?? 0) - (signal(state, a)?.lastAt.getTime() ?? 0))[0];
   const shown = running.length ? running : latest ? [latest] : [];
   return `<article class="worker" aria-label="${workerName(worker)} on ${esc(daemon?.name ?? "Computer")}">
-    <header class="worker-head"><span class="worker-symbol" aria-hidden="true">${worker.tool === "claude" ? "C" : ">_"}</span>
-      <div class="worker-name"><h2>${workerName(worker)}</h2><span>${worker.plan === "unknown" ? "" : `${esc(worker.plan)} · `}${esc(daemon?.name ?? "Computer")}</span></div></header>
+    <header class="worker-head"><img class="worker-symbol" src="${logos[worker.tool]}" width="38" height="38" alt="" aria-hidden="true">
+      <div class="worker-name"><h2>${workerName(worker)}</h2><span>${worker.plan === "unknown" ? "" : `${esc(worker.plan)} · `}${esc(daemon?.name ?? "Computer")}</span><span class="job-count">${running.length} active ${running.length === 1 ? "job" : "jobs"}</span></div></header>
     ${!daemon?.connected ? '<p class="warning">Computer offline. Showing last known activity.</p>' : ""}
     ${worker.login === "ok" ? "" : `<p class="warning">${worker.login === "missing" ? "Sign-in needed" : "Login expired"}. Sign in on the worker’s computer.</p>`}
     ${shown.map(j => jobBody(state, j, now, daemon?.connected ?? false)).join("") || '<div class="idle"><h3>Ready for work</h3><p>No jobs yet.</p></div>'}
