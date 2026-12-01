@@ -1,0 +1,22 @@
+{
+  "name": "pitwall",
+  "private": true,
+  "type": "module",
+  "workspaces": [
+    "protocol",
+    "daemon",
+    "dashboard"
+  ],
+  "engines": {
+    "node": ">=22.13"
+  },
+  "scripts": {
+    "typecheck": "npm run typecheck --workspaces --if-present",
+    "test": "npm test --workspaces --if-present"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.7",
+    "typescript": "~5.9.3",
+    "vitest": "^5.1.2"
+  }
+}

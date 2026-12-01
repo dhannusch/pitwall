@@ -1,0 +1,89 @@
+import { z } from "zod";
+
+const id = <B extends string>() => z.string().min(1).brand<B>();
+
+export const WorkerId = id<"WorkerId">();
+export type WorkerId = z.infer<typeof WorkerId>;
+export const JobId = id<"JobId">();
+export type JobId = z.infer<typeof JobId>;
+export const MessageId = id<"MessageId">();
+export type MessageId = z.infer<typeof MessageId>;
+export const EventId = id<"EventId">();
+export type EventId = z.infer<typeof EventId>;
+export const AgentId = id<"AgentId">();
+export type AgentId = z.infer<typeof AgentId>;
+export const DaemonId = id<"DaemonId">();
+export type DaemonId = z.infer<typeof DaemonId>;
+
+const isoDate = z.iso.datetime().transform((s) => new Date(s));
+
+export const WorkerLimit = z.object({
+  window: z.enum(["5h", "week"]),
+  usedPercent: z.number().min(0).optional(),
+  resetsAt: isoDate,
+});
+export type WorkerLimit = z.infer<typeof WorkerLimit>;
+
+export const Worker = z.object({
+  id: WorkerId,
+  tool: z.enum(["claude", "codex"]),
+  plan: z.string(),
+  login: z.enum(["ok", "expired", "missing"]),
+  limits: z.array(WorkerLimit),
+});
+export type Worker = z.infer<typeof Worker>;
+
+export const JobState = z.enum([
+  "submitted",
+  "working",
+  "input-required",
+  "completed",
+  "canceled",
+  "failed",
+]);
+export type JobState = z.infer<typeof JobState>;
+
+export const JobResult = z.object({
+  summary: z.string(),
+  files: z.array(z.string()),
+  diff: z.string().optional(),
+  branch: z.string().optional(),
+});
+export type JobResult = z.infer<typeof JobResult>;
+
+export const Job = z.object({
+  id: JobId,
+  parent: JobId.optional(),
+  requestedBy: AgentId,
+  worker: WorkerId,
+  task: z.string(),
+  dir: z.string(),
+  sessionId: z.string().optional(),
+  state: JobState,
+  result: JobResult.optional(),
+  untracked: z.boolean().optional(),
+});
+export type Job = z.infer<typeof Job>;
+
+export const Message = z.object({
+  id: MessageId,
+  job: JobId,
+  from: z.union([
+    z.object({ owner: z.literal(true) }),
+    z.object({ agent: AgentId }),
+    z.object({ worker: JobId }),
+  ]),
+  kind: z.enum(["question", "answer", "steer", "note", "result"]),
+  body: z.string(),
+  at: isoDate,
+});
+export type Message = z.infer<typeof Message>;
+
+export const Event = z.object({
+  id: EventId,
+  job: JobId,
+  at: isoDate,
+  kind: z.enum(["message", "tool", "file", "usage"]),
+  line: z.string(),
+});
+export type Event = z.infer<typeof Event>;
