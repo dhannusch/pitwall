@@ -60,7 +60,7 @@ Every PR has the same base checks, so each section lists only what it adds.
 ## P2. Job store and state machine
 
 - [ ] **Waits for:** P1.
-- [ ] **Files:** `daemon/src/store/`.
+- [ ] **Files:** `daemon/src/store/`, `daemon/src/drivers/driver.ts`.
 - [ ] **Change:** an SQLite store (`node:sqlite`) for workers, jobs, messages and events. Job states change only through one transition table, so an illegal move such as `completed` to `working` throws. Every write is keyed by id, so replaying a write changes nothing.
 - [ ] **Result:** jobs survive a daemon restart.
 - [ ] **Unit:** every legal transition passes, and every illegal one throws. Writing the same message twice leaves one row.
@@ -69,8 +69,8 @@ Every PR has the same base checks, so each section lists only what it adds.
 ## P3. Claude driver
 
 - [ ] **Waits for:** P2.
-- [ ] **Files:** `daemon/src/drivers/claude.ts`, `daemon/src/drivers/driver.ts`, `daemon/src/drivers/env.ts`.
-- [ ] **Change:** the driver interface (start, send, interrupt, events) and a Claude driver ported from `spike/drivers.mjs`. It runs `claude -p` with streaming JSON in and out, the per-run MCP config, the environment scrub, and the question tool turned off.
+- [ ] **Files:** `daemon/src/drivers/claude.ts`, `daemon/src/drivers/env.ts`.
+- [ ] **Change:** a Claude driver, built against the interface P2 added in `daemon/src/drivers/driver.ts`, ported from `spike/drivers.mjs`. It runs `claude -p` with streaming JSON in and out, the per-run MCP config, the environment scrub, and the question tool turned off.
 - [ ] **Result:** a Claude job runs, takes a message mid-run, stops and resumes.
 - [ ] **Unit:** recorded raw events from the spike parse into the right normalized events. The environment scrub keeps only `CLAUDE_CODE_OAUTH_TOKEN` from the Claude variables.
 - [ ] **Live:** the five spike scenarios pass in the Linux container, on the default model, not Haiku.

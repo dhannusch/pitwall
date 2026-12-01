@@ -63,7 +63,7 @@ type Worker = {
   tool: "claude" | "codex"
   plan: string
   login: "ok" | "expired" | "missing"
-  limits: { window: "5h" | "week"; usedPercent: number; resetsAt: Date }[]
+  limits: { window: "5h" | "week"; usedPercent?: number; resetsAt: Date }[]
 }
 
 type JobState =
@@ -79,6 +79,7 @@ type Job = {
   dir: string
   sessionId?: string
   state: JobState
+  untracked?: boolean
   result?: { summary: string; files: string[]; diff?: string; branch?: string }
 }
 
@@ -92,6 +93,7 @@ type Message = {
 }
 
 type Event = {
+  id: EventId
   job: JobId
   at: Date
   kind: "message" | "tool" | "file" | "usage"
