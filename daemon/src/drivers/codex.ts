@@ -68,7 +68,7 @@ const itemCompleted: ItemTable = {
   },
 };
 
-function toLimits(snapshot: RateLimitSnapshot): WorkerLimit[] {
+export function toLimits(snapshot: RateLimitSnapshot): WorkerLimit[] {
   return [snapshot.primary, snapshot.secondary].flatMap((w) => {
     const window = w?.windowDurationMins == null ? undefined : windowsByMinutes[w.windowDurationMins];
     if (!w || !window || w.resetsAt == null) return [];
