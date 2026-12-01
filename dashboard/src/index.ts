@@ -2,6 +2,7 @@ import { z } from "zod";
 import { Owner, type Approval, type Env } from "./owner.ts";
 import { expiredLinkPage, messagePage, pairPage, signInPage, signedOutPage } from "./pages.ts";
 import { bearer, json, safeEqual } from "./util.ts";
+import { floorResponse } from "./ui/floor/index.ts";
 
 export { Owner };
 
@@ -95,6 +96,10 @@ async function route(request: Request, env: Env, adminKey: string): Promise<Resp
   if (path === "/api/state" && method === "GET") {
     return signedIn ? json(await owner.state()) : json({ error: "Sign in first." }, 401);
   }
+  if ((path === "/" || path === "/api/floor") && method === "GET") {
+    if (!signedIn) return path === "/" ? signedOutPage() : json({ error: "Sign in first." }, 401);
+    return floorResponse(await owner.floorState(), path === "/api/floor");
+  }
   if (path === "/api/events" && method === "GET") {
     if (!signedIn) return json({ error: "Sign in first." }, 401);
     const daemon = url.searchParams.get("daemon");
@@ -102,7 +107,7 @@ async function route(request: Request, env: Env, adminKey: string): Promise<Resp
     if (!daemon || !job) return json({ error: "Pass daemon and job." }, 400);
     return json(await owner.events(daemon, job));
   }
-  if ((path === "/" || path === "/pair") && method === "GET") return signedIn ? pairPage() : signedOutPage();
+  if (path === "/pair" && method === "GET") return signedIn ? pairPage() : signedOutPage();
   if (path === "/pair" && method === "POST") {
     if (!signedIn) return signedOutPage();
     if (!sameOrigin(request)) return messagePage("This request didn't come from Pitwall", "Type the code again.", 403);

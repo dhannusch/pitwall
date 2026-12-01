@@ -78,6 +78,12 @@ it("pairs, streams a job, and replays what the dashboard missed after its socket
   };
   expect(state.daemons.find((d) => d.id === daemonId)).toMatchObject({ name: "build-box", version: "0.0.0" });
   expect(state.workers).toEqual([expect.objectContaining({ daemon: daemonId, id: "claude-max" })]);
+  const floor = await fetch(`${origin}/api/floor`, { headers: { cookie } });
+  expect(floor.status).toBe(200);
+  const html = await floor.text();
+  expect(html).toContain("ship it");
+  expect(html).toContain("Bash step 41");
+  expect(html).not.toContain(secret);
 });
 
 it("follows committed store writes and resumes its cursor after a link restart", async () => {

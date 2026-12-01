@@ -339,6 +339,23 @@ export class Owner extends DurableObject<Env> {
 
   // ---- reads for the owner --------------------------------------------------------
 
+  /** One short activity line per job. Full transcripts never enter this projection. */
+  floorState() {
+    const activity = this.#all<Row>(`WITH activity AS (
+      SELECT daemon, job, json_extract(data, '$.at') AS at,
+        json_extract(data, '$.line') AS line, json_extract(data, '$.kind') AS kind, rowid AS n
+        FROM events WHERE json_extract(data, '$.kind') != 'usage'
+      UNION ALL
+      SELECT daemon, job, json_extract(data, '$.at'), json_extract(data, '$.body'),
+        json_extract(data, '$.kind'), rowid FROM messages
+    ), ranked AS (
+      SELECT daemon, job, line, kind, min(at) OVER (PARTITION BY daemon, job) AS firstAt,
+        max(at) OVER (PARTITION BY daemon, job) AS lastAt,
+        row_number() OVER (PARTITION BY daemon, job ORDER BY at DESC, n DESC) AS rank FROM activity
+    ) SELECT daemon, job, firstAt, lastAt, substr(line, 1, 500) AS line, kind FROM ranked WHERE rank = 1`);
+    return { ...this.state(), activity };
+  }
+
   state(): { daemons: DaemonView[]; workers: Row[]; jobs: Row[] } {
     const daemons = this.#all<{
       id: string;

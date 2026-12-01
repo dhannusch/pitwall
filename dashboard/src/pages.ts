@@ -29,7 +29,7 @@ function page(title: string, body: string, status = 200): Response {
       "cache-control": "no-store",
       "content-security-policy":
         "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
-      "referrer-policy": "no-referrer",
+      "referrer-policy": "same-origin",
       "x-content-type-options": "nosniff",
     },
   });
@@ -61,6 +61,7 @@ export const pairPage = (notice?: string, status = 200) =>
     "Pair a computer",
     `<h1>Pair a computer</h1>
 <p>Start pairing on the computer that runs your workers. Type the code it shows.</p>
+<p><a href="/">Back to the floor</a></p>
 ${notice === undefined ? "" : `<p class="notice" role="status">${esc(notice)}</p>`}
 <form method="post" action="/pair"><input name="code" placeholder="ABCD-EFGH" autocomplete="off" autocapitalize="characters"
   spellcheck="false" maxlength="12" required aria-label="Pairing code"><button type="submit">Pair</button></form>

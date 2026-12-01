@@ -28,7 +28,7 @@ describe("parseClaudeLine on recorded spike runs", () => {
       activity("file", `${dir}/hello.js`),
       activity("tool", `Write ${dir}/test.js`),
       activity("file", `${dir}/test.js`),
-      { type: "limits", limits: [{ window: "5h", resetsAt: new Date("2026-12-01T00:10:00.000Z") }] },
+      { type: "limits", limits: [{ window: "5h", status: "allowed", resetsAt: new Date("2026-12-01T00:10:00.000Z") }] },
       activity("tool", "Bash node test.js"),
       activity("message", answer),
       activity("usage", "turn success turns=4 in=26 out=592 cost_usd=0.07064250000000001"),
@@ -78,12 +78,21 @@ describe("parseClaudeLine on recorded spike runs", () => {
 });
 
 describe("parseClaudeLine on other lines", () => {
+  it("keeps known rate-limit status and drops unknown status without losing the reset", () => {
+    for (const status of ["allowed_warning", "rejected", "future_status"]) {
+      const events = parseClaudeLine({ type: "rate_limit_event", rate_limit_info: {
+        status, resetsAt: 1796083800, rateLimitType: "five_hour",
+      } }, at);
+      expect(events).toEqual([{ type: "limits", limits: [{ window: "5h",
+        resetsAt: new Date("2026-12-01T00:10:00.000Z"), ...(status === "future_status" ? {} : { status }) }] }]);
+    }
+  });
   const limit = (rateLimitType: string) =>
     parseClaudeLine({ type: "rate_limit_event", rate_limit_info: { status: "allowed", resetsAt: 1796083800, rateLimitType } }, at);
 
   it("maps the weekly window and skips windows a worker limit cannot name", () => {
     expect(limit("seven_day")).toEqual([
-      { type: "limits", limits: [{ window: "week", resetsAt: new Date("2026-12-01T00:10:00.000Z") }] },
+      { type: "limits", limits: [{ window: "week", status: "allowed", resetsAt: new Date("2026-12-01T00:10:00.000Z") }] },
     ]);
     expect(limit("seven_day_opus")).toEqual([]);
     expect(limit("overage")).toEqual([]);

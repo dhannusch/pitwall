@@ -28,6 +28,17 @@ afterAll(() => dashboard?.server.close());
 const get = (path: string, headers: Record<string, string> = {}) => fetch(`${origin}${path}`, { headers });
 
 describe("sign-in", () => {
+  it("serves the floor and its refresh only to the owner", async () => {
+    expect((await get("/api/floor")).status).toBe(401);
+    const page = await get("/", { cookie });
+    expect(page.status).toBe(200);
+    expect(page.headers.get("content-security-policy")).toContain("script-src 'nonce-");
+    expect(page.headers.get("referrer-policy")).toBe("same-origin");
+    expect(await page.text()).toContain("The floor");
+    const fragment = await get("/api/floor", { cookie });
+    expect(fragment.headers.get("cache-control")).toBe("no-store");
+    expect(await fragment.text()).toContain("Pair a computer");
+  });
   it("makes links only for the admin key", async () => {
     const asked = (key: string) => fetch(`${origin}/api/sign-in-link`, { method: "POST", headers: { authorization: `Bearer ${key}` } });
     expect((await asked("not-the-admin-key-at-all-0000")).status).toBe(401);

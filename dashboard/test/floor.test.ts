@@ -1,0 +1,65 @@
+import { describe, expect, it } from "vitest";
+import { FloorState } from "../src/ui/floor/model.ts";
+import { renderFloor } from "../src/ui/floor/render.ts";
+
+const now = Date.parse("2026-12-01T12:01:00.000Z");
+function fixture() {
+  return {
+    daemons: [{ id: "one", name: "Computer one", connected: true, lastSeenAt: now },
+      { id: "two", name: "Computer two", connected: false, lastSeenAt: now - 1000 }],
+    workers: [{ daemon: "one", id: "claude", tool: "claude", plan: "Max", login: "ok", limits: [
+      { window: "5h", status: "allowed", usedPercent: 99, resetsAt: "2026-12-01T13:00:00Z" }] },
+    { daemon: "two", id: "claude", tool: "claude", plan: "Max", login: "expired", limits: [] },
+    { daemon: "one", id: "codex", tool: "codex", plan: "Pro", login: "ok", limits: [
+      { window: "5h", usedPercent: 125, resetsAt: "2026-12-01T11:00:00Z" }] }],
+    jobs: [{ daemon: "one", id: "same", worker: "claude", requestedBy: "grok", task: "First task", dir: "/repo", state: "working" },
+      { daemon: "two", id: "same", worker: "claude", requestedBy: "grok", task: "Other computer", dir: "/repo", state: "working" },
+      { daemon: "one", id: "second", worker: "claude", requestedBy: "grok", task: "Concurrent task", dir: "/repo", state: "input-required" }],
+    activity: [{ daemon: "one", job: "same", firstAt: "2026-12-01T12:00:00Z", lastAt: "2026-12-01T12:00:15Z", line: "Editing first", kind: "tool" },
+      { daemon: "two", job: "same", firstAt: "2026-12-01T12:00:00Z", lastAt: "2026-12-01T12:00:05Z", line: "Editing other", kind: "tool" }],
+  };
+}
+
+describe("live floor", () => {
+  it("keeps concurrent jobs and computer identities distinct, and freezes offline elapsed time", () => {
+    const html = renderFloor(FloorState.parse(fixture()), now);
+    expect(html).toContain("3</strong> active");
+    expect(html).toContain("1</strong> need input");
+    expect(html).toContain("Concurrent task");
+    expect(html).toContain("1m 0s");
+    expect(html).toContain("0m 5s");
+    expect(html).toContain("Computer offline");
+    expect(html).toContain("Login expired");
+  });
+
+  it("shows Claude status without a percent, and retains overdue Codex readings honestly", () => {
+    const html = renderFloor(FloorState.parse(fixture()), now);
+    expect(html).toContain("Available");
+    expect(html).not.toContain("99%");
+    expect(html).toContain("125% used");
+    expect(html).toContain('aria-valuenow="100"');
+    expect(html).toContain("Reset due. Awaiting a new reading.");
+    expect(html).toContain("No reading");
+  });
+
+  it("settles jobs and escapes worker-controlled task, path, activity and result text", () => {
+    const data = fixture();
+    const task = data.jobs[0]!;
+    task.state = "completed";
+    task.task = '<img src=x onerror="alert(1)">';
+    task.dir = '/repo/" onmouseover="alert(1)';
+    data.activity[0]!.line = "<script>alert(1)</script>";
+    const html = renderFloor(FloorState.parse(data), now);
+    expect(html).toContain("Completed");
+    expect(html).toContain("&lt;img");
+    expect(html).toContain("&lt;script&gt;");
+    expect(html).not.toContain("<script>");
+    expect(html).not.toContain("<img");
+  });
+
+  it("does not invent workers or readings before pairing", () => {
+    const html = renderFloor(FloorState.parse({ daemons: [], workers: [], jobs: [], activity: [] }), now);
+    expect(html).toContain("Pair a computer");
+    expect(html).not.toContain('<article class="worker"');
+  });
+});

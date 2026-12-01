@@ -20,6 +20,7 @@ const isoDate = z.iso.datetime().transform((s) => new Date(s));
 export const WorkerLimit = z.object({
   window: z.enum(["5h", "week"]),
   usedPercent: z.number().min(0).optional(),
+  status: z.enum(["allowed", "allowed_warning", "rejected"]).optional(),
   resetsAt: isoDate,
 });
 export type WorkerLimit = z.infer<typeof WorkerLimit>;
