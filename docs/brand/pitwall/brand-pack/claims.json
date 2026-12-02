@@ -1,0 +1,1 @@
+{"version":1,"claims":[{"claim":"Pitwall lets a personal agent hire the owner's installed Claude Code and Codex CLIs and monitor their jobs.","classification":"fact","source":"docs/DESIGN.md","confidence":"high"},{"claim":"The identity should convey clear oversight and precise coordination.","classification":"recommendation","status":"proposed"}]}

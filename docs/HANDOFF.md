@@ -21,25 +21,33 @@ Updated 2026-12-01. Whoever picks this up next, Claude Code or Codex, starts her
 
 ## In flight
 
-P9 remains unmerged on `codex/p9-floor`. The owner requested five independent designs, one author per supplied design reference, using the same model and only neutral project details. Review [options A–E](http://127.0.0.1:4173/independent/) before changing the real floor. Pitwall logo design remains deferred. Official tool icons are retained.
+P9 remains unmerged on `codex/p9-floor`. The owner selected **E**, followed by B, and accepted its layout with branding refinements. The [selected preview](http://127.0.0.1:4173/selected/) preserves E with a charcoal header, Sora semibold wordmark and three selectable logo proposals. [Compare the marks](http://127.0.0.1:4173/selected/identity.html). Mark 1 is recommended, pending owner selection. Official tool icons are retained. The real dashboard has not changed.
 
 Open the local [floor preview](http://127.0.0.1:4173/) or see [the source and review notes](mockups/floor/README.md). The choices are **Control room** (worker cards), **Ledger** (task rows), and **Focus** (worker rail and selected job). Each has light and dark modes, phone and desktop layouts, job/thread inspection, and sample state changes. All data is fictional. Nothing is published.
 
 A local server is running on port 4173. If it is no longer running, use `python3 scripts/preview-floor.py` (the detached server survives chat command sessions). Browser checks covered 1440x960 and 390x844, both themes for every direction, horizontal overflow, worker selection, job/thread dialogs, sample stop, recent-job navigation and demo state changes. Script syntax and whitespace checks passed. Twelve browser JPEGs and desktop/phone comparison images are saved under `docs/mockups/floor/screenshots/`.
 
-Control room was the initial choice and has since been rejected. The placeholder logo was not approved and has been removed from the preview. Branding is deferred; it does not block the floor implementation.
+Control room was the initial choice and has since been rejected. Its placeholder logo was not approved. The selected E preview now carries separate proposed branding.
 
 P5 includes `allow`, `disallow`, `roots`, protected-folder checks, durable root-change audit events, and `--timeout` for `run --wait` and `reply --wait`. A timeout exits 1 with `wait_timeout` and the current job in `error.job`; the job keeps running. See [daemon/CLI.md](../daemon/CLI.md).
 
 Root-change events use the reserved job id `daemon`, kind `message`, and a JSON line containing the action, path, agent and resulting roots. A pending event travels with the atomic config update and is recovered idempotently after a crash. The dashboard link now follows the durable store change feed, including these events.
 
-## Current independent options
+## Selected direction and identity
 
-The latest comparison is [port 4173, /independent/](http://127.0.0.1:4173/independent/), with a [five-option overview](http://127.0.0.1:4173/independent/overview.html). Each proposal is in its own A–E directory. All five were created by separate agents in fresh contexts using the same requested model. They received one shared [neutral project brief](mockups/floor/independent/BRIEF.md) and one assigned design reference each. No prior visual preferences, rejected mockups, past review feedback or other agents' work were supplied. The parent checked function and captured the proposals without restyling them. There is no ranking.
+The owner approved the existing project brief as the identity foundation: clear, precise oversight of parallel AI work, with no mascot. The proposed vector marks and decision record are in `docs/brand/pitwall/brand-pack/`. The selected preview includes licensed, locally bundled Sora and a review-only logo selector. The original E remains untouched.
+
+Browser checks covered desktop and phone in both themes, loaded assets, and no horizontal page overflow. The identity board shows marks at 16, 24, 32, 64 and 128 pixels, with separate 256-pixel previews. Screenshots are under `docs/mockups/floor/selected/screenshots/` and the brand pack previews directory. Script syntax and whitespace checks passed. No live CLI jobs were needed for this prototype-only change.
+
+Next: owner reviews the proposed header and selects a mark. Then apply E to the actual P9 floor, run its required checks, and request landing approval. Do not land P9 yet.
+
+## Archived independent options
+
+The latest comparison is [port 4173, /independent/](http://127.0.0.1:4173/independent/), with a [five-option overview](http://127.0.0.1:4173/independent/overview.html). Each proposal is in its own A–E directory. All five were created by separate agents in fresh contexts using the same requested model. They received one shared [neutral project brief](mockups/floor/independent/BRIEF.md) and one assigned design reference each. No prior visual preferences, rejected mockups, past review feedback or other agents' work were supplied. The parent checked function and captured the proposals without restyling them. The owner subsequently selected E, followed by B.
 
 All five have six active fictional jobs, shared plan readings, recent results, inspection, light/dark presentation and phone layouts. Parent syntax and asset checks passed. Browser checks covered desktop and phone, both themes, queue filtering and job inspection; no horizontal page overflow was found at phone width. Twenty captures and two overview images are in `docs/mockups/floor/independent/screenshots/`. The README records exact check coverage. No installed CLI jobs were run, and the real dashboard is unchanged.
 
-Next: the owner reviews the independent options. Do not pick a winner or land P9 without approval.
+These independent options remain archived. Continue with the selected direction above.
 
 ## Previous third-pass options
 

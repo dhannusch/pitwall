@@ -1,0 +1,42 @@
+{
+  "version": 1,
+  "assets": [
+    {
+      "path": "docs/brand/pitwall/brand-pack/concepts/1.svg",
+      "type": "svg-symbol",
+      "source": "authored-directly",
+      "creator": "project design production pass",
+      "date": "2026-12-01",
+      "status": "proposed",
+      "sha256": "e67c8434a1bfd4d7c638b3886fed842affd0d2e0abcb01306bb02a33109659ff"
+    },
+    {
+      "path": "docs/brand/pitwall/brand-pack/concepts/2.svg",
+      "type": "svg-symbol",
+      "source": "authored-directly",
+      "creator": "project design production pass",
+      "date": "2026-12-01",
+      "status": "proposed",
+      "sha256": "172cc860207e55b284d8ba59a788a647cb2ded874a2b7675642876281881a88a"
+    },
+    {
+      "path": "docs/brand/pitwall/brand-pack/concepts/3.svg",
+      "type": "svg-symbol",
+      "source": "authored-directly",
+      "creator": "project design production pass",
+      "date": "2026-12-01",
+      "status": "proposed",
+      "sha256": "aa6333cfaf5ca5973dd239abedd78a43036881e27118f4c7b6f2f16b1d9b517a"
+    },
+    {
+      "path": "docs/mockups/floor/selected/assets/sora-600.ttf",
+      "type": "font",
+      "family": "Sora",
+      "weight": 600,
+      "license": "SIL Open Font License 1.1",
+      "source": "https://fonts.googleapis.com/css2?family=Sora:wght@600&display=swap",
+      "status": "proposed",
+      "sha256": "4e79171a1720d04b72eb68bd7604f85888c31c05bb6b432147d4524e9439af30"
+    }
+  ]
+}
