@@ -17,6 +17,7 @@ Updated 2026-12-01. Whoever picks this up next, Claude Code or Codex, starts her
 | P7 | 3c990e2 | Log tailer for runs started without Pitwall |
 | P8 | 38bdcd0 | Dashboard base: sign-in, pairing, daemon link, secret masking |
 | P9 | 5238df0 | Job monitor, shared plan meters and approved Pitwall identity |
+| P10 | e155060 | Replay, thread, transient transcript and confirmed stop |
 
 `main` passes typecheck and all tests. Nothing is pushed.
 
@@ -24,11 +25,9 @@ Updated 2026-12-01. Whoever picks this up next, Claude Code or Codex, starts her
 
 P9 landed on main at `0ee477d` after owner approval. Typecheck, the complete 258-test run, the two-worker live check and browser checks passed. Nothing is pushed or deployed.
 
-P10 is implemented on `codex/p10-job`, pending owner review. The [real checked job page](http://127.0.0.1:4174/job?daemon=12e9c5c4-f373-455c-ae94-976f49ed77bf&job=job-f51c9df7) has replay, thread, result files/diff, on-demand live text transcript and confirmed stop. The floor inspector links to the full job. [Review notes](reviews/p10/README.md) describe scope, limits and checks.
+P10 was approved by the owner with one correction: dark mode must use neutral charcoal surfaces instead of blue. The correction is applied to both real pages and the selected preview. Browser checks confirm neutral RGB(25,25,25) page color on desktop and phone, with no overflow. Typecheck and the complete 266-test suite pass again. The prior real phone stop check remains 174 ms. No worker logic changed for the color correction.
 
-The real phone Stop check canceled a Claude job in 174 ms, including browser transport. A UUID found only in streamed tool output had zero occurrences in dashboard job, event or message storage. Transcript frames bypass the durable outbox and receive sequence. Local evidence: `/tmp/pitwall-p10-live.log`; container evidence: `/tmp/pw-job-review-LJZDMl/result.json`.
-
-Typecheck and all 266 tests pass: protocol 25, daemon 216 and dashboard 25. The transcript-specific tests were rerun after supporting the actual Codex custom tool-call/text-block format. A real isolated Codex session streamed all three command results. Browser checks covered desktop and phone in both themes. P10 waits for owner approval before landing. P11 has not started.
+The owner approved continuing to P11 after P10 lands. The owner will test on iPhone with Safari. P11 requires an HTTPS installation added to the iPhone Home Screen and real delivery of four event types. No public deployment has been authorized yet. Prepare and verify the local feature before requesting the final phone step.
 
 Open the local [floor preview](http://127.0.0.1:4173/) or see [the source and review notes](mockups/floor/README.md). The choices are **Control room** (worker cards), **Ledger** (task rows), and **Focus** (worker rail and selected job). Each has light and dark modes, phone and desktop layouts, job/thread inspection, and sample state changes. All data is fictional. Nothing is published.
 
@@ -131,7 +130,7 @@ The normal CLI regression passed Claude's cases before a Codex resume stalled. T
 
 ## Next, in order
 
-1. Get owner review of P10 and land it when approved.
+1. Implement and verify P11. Complete the real iPhone push check and owner review before landing.
 2. P10 to P16 per PLAN.md.
 
 ## Owed checks

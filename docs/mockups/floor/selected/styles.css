@@ -23,25 +23,25 @@
 }
 [data-theme="dark"] {
   color-scheme: dark;
-  --ground: #171b2e;
-  --surface: #22283e;
-  --quiet: #1d2338;
-  --line: #3c455e;
-  --text: #edf0ff;
-  --muted: #b1bbd8;
-  --shell: #11152a;
-  --shell-line: #3c496d;
-  --accent: #a8b9ff;
-  --selected: #313e6a;
-  --hover: #293451;
+  --ground: #191919;
+  --surface: #242424;
+  --quiet: #202020;
+  --line: #3d3d3d;
+  --text: #f2f2ef;
+  --muted: #b9b9b4;
+  --shell: #151515;
+  --shell-line: #4c4c4c;
+  --accent: #bcbce8;
+  --selected: #363636;
+  --hover: #2c2c2c;
   --green: #8cd9ad;
   --green-bg: #223e36;
   --amber: #ffd18c;
   --amber-bg: #453622;
   --red: #ffa9b7;
   --red-bg: #482838;
-  --track: #414c70;
-  --shadow: 0 4px 12px #10132624;
+  --track: #454545;
+  --shadow: 0 4px 12px #00000024;
 }
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
@@ -211,7 +211,7 @@ dialog p { margin: 7px 0 18px; }
 
 /* Selected direction: neutral navigation and a distinctive product wordmark. */
 :root{--shell:#232423;--shell-line:#565953}
-[data-theme="dark"]{--shell:#141614;--shell-line:#4d524b}
+[data-theme="dark"]{--shell:#151515;--shell-line:#4c4c4c}
 .wordmark{font-family:"Pitwall Sora",system-ui,sans-serif;font-weight:600;font-size:23px;letter-spacing:-.055em;line-height:1.2}
 .destination,.sample{color:#d8dcd5}
 .bar .theme{color:#f5f6f2}

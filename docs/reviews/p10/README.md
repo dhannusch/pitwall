@@ -1,6 +1,6 @@
 # P10 review: replay, transcript and stop
 
-P9 landed on main after owner approval. P10 is on `codex/p10-job` and awaits its own owner review.
+P9 landed on main after owner approval. The owner approved P10 on 2026-12-01, with a correction to use neutral charcoal dark-mode surfaces. The correction passed typecheck, all 266 tests, and desktop/phone browser review. P10 is landing locally on main.
 
 Open the [checked job page](http://127.0.0.1:4174/job?daemon=12e9c5c4-f373-455c-ae94-976f49ed77bf&job=job-f51c9df7). It shows the canceled real test job. From the floor, select a job and choose Open full job.
 
@@ -34,4 +34,8 @@ Browser checks covered 1440-pixel desktop and 390-pixel phone layouts, both them
 
 Run `node dashboard/scripts/job-live.ts --keep` in the existing logged-in container with PITWALL_REVIEW_URL and PITWALL_REVIEW_ADMIN set to a local dashboard. The helper prints its job URL and evidence directory, then waits for the browser Stop action. It uses only short scratch work. The transcript-only UUID must be absent from dashboard storage. The current retained worker evidence is `/tmp/pw-job-review-LJZDMl/result.json` inside `pitwall-live`. Its host log is `/tmp/pitwall-p10-live.log`.
 
-P10 has not landed on main. Nothing is pushed, deployed or published. CI is still owed once a remote exists.
+The owner approved P10 landing. Nothing is pushed, deployed or published. CI is still owed once a remote exists.
+
+## Neutral dark mode
+
+The owner requested replacing the blue dark background. Page, surface, borders and selection now use neutral charcoal shades, with the existing semantic status colors. The same shared style covers the floor and job page. See [floor](charcoal-floor.jpg) and [phone](charcoal-phone.jpg). The selected-direction preview was updated too.
