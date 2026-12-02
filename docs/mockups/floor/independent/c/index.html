@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark light">
+<title>Pitwall · Job monitor</title>
+<link rel="stylesheet" href="styles.css">
+<script src="app.js" defer></script>
+</head>
+<body>
+<header class="topbar">
+  <div class="top-inner">
+    <a class="wordmark" href="./">Pitwall</a>
+    <span class="divider"></span>
+    <span class="top-title">Job monitor</span>
+    <div class="top-actions">
+      <label class="machine">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="4.5" width="17" height="12" rx="2"/><path d="M8 20h8m-4-3.5V20"/></svg>
+        <select id="machine" aria-label="Computer scenario">
+          <option value="studio">Studio Mac</option>
+          <option value="travel">Travel Mac · offline</option>
+          <option value="empty">No paired computer</option>
+        </select>
+      </label>
+      <button class="icon-button" id="theme" type="button" aria-label="Switch to light theme"></button>
+    </div>
+  </div>
+</header>
+<main class="page">
+  <section class="overview" aria-labelledby="workspace-heading">
+    <div class="introduction">
+      <div class="connection"><span class="dot"></span><span id="connection">COMPUTER CONNECTED</span></div>
+      <h1 id="workspace-heading">Studio Mac</h1>
+      <p id="overview-copy"></p>
+    </div>
+    <div class="capacity" id="capacity" aria-label="Shared plan capacity"></div>
+  </section>
+  <div class="workspace" id="workspace" hidden>
+    <div class="job-area">
+      <section class="jobs-panel" aria-labelledby="jobs-heading">
+        <div class="panel-heading">
+          <div><h2 id="jobs-heading">Active jobs</h2><p id="active-summary"></p></div>
+          <div class="filters" id="filters" aria-label="Filter active jobs" role="group">
+            <button type="button" data-filter="all">All</button>
+            <button type="button" data-filter="input">Needs input</button>
+          </div>
+        </div>
+        <div class="table-heading" aria-hidden="true"><span>Job / Tool</span><span>State</span><span>Elapsed</span><span></span></div>
+        <ul id="active-list" class="job-list"></ul>
+        <p id="active-empty" class="empty-list" hidden></p>
+      </section>
+      <section class="jobs-panel recent-panel" aria-labelledby="recent-heading">
+        <div class="panel-heading"><div><h2 id="recent-heading">Recently finished</h2></div></div>
+        <ul id="recent-list" class="job-list"></ul>
+      </section>
+    </div>
+    <section class="detail desktop-detail" id="desktop-detail" aria-label="Job details"></section>
+  </div>
+  <section class="empty-workspace" id="empty-workspace" hidden>
+    <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="4.5" width="17" height="12" rx="2"/><path d="M8 20h8m-4-3.5V20"/></svg>
+    <h2>Pair your first computer</h2>
+    <p>Pair a computer from the Pitwall CLI to see its jobs and plan capacity here.</p>
+    <button type="button" class="secondary" id="show-demo">View sample computer</button>
+  </section>
+  <footer><span>Pitwall</span><span>Prototype · Fictional data</span></footer>
+</main>
+<dialog id="detail-dialog" aria-label="Job details"><section class="detail" id="mobile-detail"></section></dialog>
+<dialog id="stop-dialog" aria-labelledby="stop-heading">
+  <div class="confirmation">
+    <h2 id="stop-heading">Stop this job?</h2>
+    <p id="stop-description"></p>
+    <form method="dialog"><button class="secondary" value="keep">Keep working</button><button class="danger" value="stop">Stop job</button></form>
+  </div>
+</dialog>
+<div role="status" class="sr-only" id="announcement"></div>
+</body>
+</html>

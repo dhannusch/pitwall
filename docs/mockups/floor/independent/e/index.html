@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>Pitwall · Job monitor</title>
+  <link rel="stylesheet" href="styles.css">
+  <script src="app.js" defer></script>
+</head>
+<body>
+  <header class="bar">
+    <div class="frame bar-inner">
+      <div class="wordmark">Pitwall</div>
+      <div class="bar-divider"></div>
+      <span class="destination">Job monitor</span>
+      <div class="bar-controls">
+        <span class="sample">Sample data</span>
+        <button type="button" class="theme" id="theme" aria-label="Switch to dark theme"></button>
+      </div>
+    </div>
+  </header>
+  <main class="frame">
+    <section class="overview" aria-labelledby="page-title">
+      <div>
+        <h1 id="page-title">Job monitor</h1>
+        <p class="connection" id="connection"></p>
+      </div>
+      <label class="computer">
+        <span>Computer</span>
+        <select id="computer">
+          <option value="online">Studio Mac</option>
+          <option value="offline">Travel laptop · Offline</option>
+          <option value="empty">No paired computers</option>
+        </select>
+      </label>
+    </section>
+    <div id="notice" class="notice" hidden></div>
+    <section aria-labelledby="capacity-title" class="capacity">
+      <div class="capacity-label">
+        <h2 id="capacity-title">Plan capacity</h2>
+        <p>Shared across jobs</p>
+      </div>
+      <div class="capacity-tool">
+        <h3><img src="assets/claude-code.png" alt="">Claude Code</h3>
+        <div class="windows" id="claude-windows"></div>
+      </div>
+      <div class="capacity-tool">
+        <h3><img src="assets/codex.png" alt="">Codex</h3>
+        <div class="windows" id="codex-windows"></div>
+      </div>
+    </section>
+    <div class="workspace" id="workspace">
+      <div class="queue">
+        <section aria-labelledby="active-title">
+          <div class="section-heading">
+            <h2 id="active-title">Active jobs <span id="active-count"></span></h2>
+            <button type="button" class="attention-filter" id="attention" aria-pressed="false"></button>
+          </div>
+          <div class="job-list">
+            <div class="filters" id="filters" role="group" aria-label="Filter jobs by tool">
+              <button type="button" data-filter="all" aria-pressed="true">All tools</button>
+              <button type="button" data-filter="claude" aria-pressed="false">Claude Code</button>
+              <button type="button" data-filter="codex" aria-pressed="false">Codex</button>
+            </div>
+            <div id="active"></div>
+          </div>
+        </section>
+        <section class="recent" aria-labelledby="recent-title">
+          <div class="section-heading"><h2 id="recent-title">Recent results</h2></div>
+          <div class="job-list" id="recent"></div>
+        </section>
+      </div>
+      <aside class="inspector" id="inspector" tabindex="-1" aria-label="Job details"></aside>
+    </div>
+  </main>
+  <dialog id="stop-dialog" aria-labelledby="stop-title">
+    <form method="dialog">
+      <h2 id="stop-title">Stop this job?</h2>
+      <p id="stop-message"></p>
+      <div class="dialog-actions">
+        <button type="submit" value="keep" autofocus>Keep job running</button>
+        <button type="submit" value="stop" class="danger">Stop job</button>
+      </div>
+    </form>
+  </dialog>
+  <div class="sr-only" role="status" id="announcement"></div>
+</body>
+</html>

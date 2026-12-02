@@ -21,7 +21,7 @@ Updated 2026-12-01. Whoever picks this up next, Claude Code or Codex, starts her
 
 ## In flight
 
-P9 remains unmerged on `codex/p9-floor`. The owner rejected both earlier design passes and requested a stronger new direction using five specific design skills. Review [Studio and Tempo](http://127.0.0.1:4173/v3/) before replacing the real floor. Pitwall logo design remains deferred. Official vendor tool icons are retained.
+P9 remains unmerged on `codex/p9-floor`. The owner requested five independent designs, one author per supplied design reference, using the same model and only neutral project details. Review [options A–E](http://127.0.0.1:4173/independent/) before changing the real floor. Pitwall logo design remains deferred. Official tool icons are retained.
 
 Open the local [floor preview](http://127.0.0.1:4173/) or see [the source and review notes](mockups/floor/README.md). The choices are **Control room** (worker cards), **Ledger** (task rows), and **Focus** (worker rail and selected job). Each has light and dark modes, phone and desktop layouts, job/thread inspection, and sample state changes. All data is fictional. Nothing is published.
 
@@ -33,7 +33,15 @@ P5 includes `allow`, `disallow`, `roots`, protected-folder checks, durable root-
 
 Root-change events use the reserved job id `daemon`, kind `message`, and a JSON line containing the action, path, agent and resulting roots. A pending event travels with the atomic config update and is recovered idempotently after a crash. The dashboard link now follows the durable store change feed, including these events.
 
-## Current floor options
+## Current independent options
+
+The latest comparison is [port 4173, /independent/](http://127.0.0.1:4173/independent/), with a [five-option overview](http://127.0.0.1:4173/independent/overview.html). Each proposal is in its own A–E directory. All five were created by separate agents in fresh contexts using the same requested model. They received one shared [neutral project brief](mockups/floor/independent/BRIEF.md) and one assigned design reference each. No prior visual preferences, rejected mockups, past review feedback or other agents' work were supplied. The parent checked function and captured the proposals without restyling them. There is no ranking.
+
+All five have six active fictional jobs, shared plan readings, recent results, inspection, light/dark presentation and phone layouts. Parent syntax and asset checks passed. Browser checks covered desktop and phone, both themes, queue filtering and job inspection; no horizontal page overflow was found at phone width. Twenty captures and two overview images are in `docs/mockups/floor/independent/screenshots/`. The README records exact check coverage. No installed CLI jobs were run, and the real dashboard is unchanged.
+
+Next: the owner reviews the independent options. Do not pick a winner or land P9 without approval.
+
+## Previous third-pass options
 
 The latest review is [port 4173, /v3/](http://127.0.0.1:4173/v3/). Source: `docs/mockups/floor/v3/`. Studio has a warm canvas, saturated navigation and six individual job cards. Tempo has a cobalt application bar and six labeled activity lanes sharing a Now line. Plan usage stays separate from jobs. The lane shows elapsed activity rather than percentage complete.
 

@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="en" data-type="software" data-theme="light">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="page-type" content="software">
+  <meta name="site-kind" content="software">
+  <meta name="description" content="Monitor jobs and shared plan usage on paired computers.">
+  <title>Pitwall · Jobs</title>
+  <link rel="stylesheet" href="style.css">
+  <script defer src="app.js"></script>
+</head>
+<body>
+  <a class="skip" href="#main">Skip to jobs</a>
+  <header class="topbar">
+    <div class="wrap topbar-inner">
+      <div class="wordmark">Pitwall</div>
+      <div class="header-actions">
+        <label class="machine">
+          <svg aria-hidden="true" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="13" rx="2"/><path d="M8 21h8m-4-4v4"/></svg>
+          <select id="computer" aria-label="Computer">
+            <option value="online">Studio Mac</option>
+            <option value="offline">Lab Mac · Offline</option>
+            <option value="empty">No paired computers</option>
+          </select>
+        </label>
+        <button id="theme" type="button" class="icon-button" aria-label="Switch to dark theme"></button>
+      </div>
+    </div>
+  </header>
+  <main id="main" class="wrap">
+    <header class="overview" data-enter>
+      <div class="overview-title">
+        <p class="connection" id="connection"></p>
+        <h1>Jobs</h1>
+      </div>
+      <div id="summary" class="summary" aria-label="Job state filters"></div>
+    </header>
+    <div class="desk" id="desk">
+      <div class="job-ledger">
+        <section aria-labelledby="queue-title" class="queue">
+          <header class="section-head">
+            <h2 id="queue-title">Job queue</h2>
+            <label class="tool-select"><select id="tool" aria-label="Filter by tool">
+              <option value="all">All tools</option>
+              <option value="claude">Claude Code</option>
+              <option value="codex">Codex</option>
+            </select></label>
+          </header>
+          <div class="column-headings" aria-hidden="true"><span>Task and latest activity</span><span>Tool / Hired by</span><span>Status</span><span>Elapsed</span></div>
+          <div id="queue"></div>
+          <p id="filter-status" class="visually-hidden" role="status"></p>
+        </section>
+        <section class="history" aria-labelledby="history-title">
+          <header class="section-head"><h2 id="history-title">Recently finished</h2></header>
+          <div id="history"></div>
+        </section>
+      </div>
+      <aside class="usage" aria-labelledby="usage-title">
+        <header class="section-head"><h2 id="usage-title">Plan usage</h2></header>
+        <p class="usage-note">Each tool shares its plan across jobs.</p>
+        <div id="usage"></div>
+      </aside>
+    </div>
+    <section id="unavailable" class="unavailable" hidden aria-labelledby="unavailable-title">
+      <h2 id="unavailable-title"></h2>
+      <p id="unavailable-body"></p>
+      <button id="return" class="control" type="button">View Studio Mac</button>
+    </section>
+    <footer class="footer"><p>Fictional data · Local prototype</p></footer>
+  </main>
+  <dialog id="inspection" aria-labelledby="inspection-title">
+    <div class="dialog-head"><p>Job details</p><button id="close" class="icon-button" type="button" aria-label="Close job details"></button></div>
+    <div id="inspection-body"></div>
+  </dialog>
+</body>
+</html>

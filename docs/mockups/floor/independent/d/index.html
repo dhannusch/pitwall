@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="en" data-theme="light">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#f8f6f0">
+  <title>Work Monitor · Pitwall</title>
+  <link rel="stylesheet" href="style.css">
+  <script defer src="app.js"></script>
+</head>
+<body>
+  <a class="skip" href="#main">Skip to Jobs</a>
+  <header class="top">
+    <div class="frame top-inner">
+      <span class="wordmark" translate="no">Pitwall</span>
+      <div class="top-actions">
+        <label class="machine-control">
+          <span class="dot" id="connection-dot" aria-hidden="true"></span>
+          <span class="sr-only">Computer connection scenario</span>
+          <select id="machine" name="computer" autocomplete="off">
+            <option value="online">Studio Mac</option>
+            <option value="offline">Studio Mac · Offline</option>
+            <option value="unpaired">No Paired Computer</option>
+          </select>
+        </label>
+        <button class="theme" id="theme" type="button" aria-label="Switch to dark theme"></button>
+      </div>
+    </div>
+  </header>
+  <main id="main" class="frame" tabindex="-1">
+    <div class="hero">
+      <div>
+        <h1>Work Monitor</h1>
+        <p id="machine-summary"></p>
+      </div>
+      <div class="hero-stats" id="stats" aria-label="Current job counts"></div>
+    </div>
+    <div id="machine-notice" hidden></div>
+    <div class="workspace" id="workspace">
+      <div class="ledger">
+        <section aria-labelledby="current-title">
+          <div class="section-head">
+            <h2 id="current-title">Current Jobs</h2>
+            <div class="filter" id="filter" role="group" aria-label="Filter jobs by status">
+              <button type="button" data-filter="all">All</button>
+              <button type="button" data-filter="working">Working</button>
+              <button type="button" data-filter="input">Needs Input</button>
+            </div>
+          </div>
+          <div class="job-list" id="jobs"></div>
+        </section>
+        <section class="recent" aria-labelledby="recent-title">
+          <div class="section-head"><h2 id="recent-title">Recent Results</h2></div>
+          <div class="job-list" id="results"></div>
+        </section>
+      </div>
+      <aside aria-labelledby="usage-title" class="usage">
+        <h2 id="usage-title">Plan Usage</h2>
+        <p class="usage-caption">Shared across jobs on each tool.</p>
+        <div id="usage-panels"></div>
+      </aside>
+    </div>
+    <p class="sr-only" id="announcement" role="status" aria-live="polite"></p>
+  </main>
+  <dialog class="job-dialog" id="detail" aria-labelledby="detail-title">
+    <div class="dialog-inner" id="detail-inner"></div>
+  </dialog>
+  <dialog class="confirm-dialog" id="confirm" aria-labelledby="confirm-title">
+    <div class="dialog-inner">
+      <h2 id="confirm-title">Stop This Job?</h2>
+      <p>The worker will stop and the job will move to Recent Results.</p>
+      <form method="dialog" class="dialog-actions">
+        <button value="keep" class="secondary" autofocus>Keep Working</button>
+        <button value="stop" class="destructive">Stop Job</button>
+      </form>
+    </div>
+  </dialog>
+</body>
+</html>

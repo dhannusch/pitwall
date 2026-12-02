@@ -1,0 +1,99 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>Pitwall · Job monitor</title>
+  <link rel="stylesheet" href="style.css">
+  <script src="app.js" defer></script>
+</head>
+<body>
+  <svg class="symbols" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+    <symbol id="computer" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="13" rx="2"/><path d="M8 21h8m-4-4v4"/></symbol>
+    <symbol id="sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.4 1.4m11.2 11.2L19 19m0-14-1.4 1.4M6.4 17.6 5 19"/></symbol>
+    <symbol id="moon" viewBox="0 0 24 24"><path d="M21 13a9 9 0 1 1-10-10 7 7 0 0 0 10 10Z"/></symbol>
+    <symbol id="chevron" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></symbol>
+    <symbol id="down" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+    <symbol id="close" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></symbol>
+    <symbol id="stop" viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="2"/></symbol>
+    <symbol id="question" viewBox="0 0 24 24"><path d="M21 11.5a8.5 8.5 0 0 1-8.5 8.5H4l1.8-3.7A8.5 8.5 0 1 1 21 11.5Z"/><path d="M10.2 9a2.35 2.35 0 1 1 4.1 1.6c-.9.8-1.8 1.2-1.8 2.4m0 2.9h.01"/></symbol>
+    <symbol id="check" viewBox="0 0 24 24"><path d="m5 12 4 4L19 6"/></symbol>
+  </svg>
+  <header class="masthead">
+    <div class="shell masthead-inner">
+      <a class="brand" href="./" aria-label="Pitwall home">Pitwall</a>
+      <span class="masthead-label">Job monitor</span>
+      <div class="masthead-controls">
+        <label class="machine-control">
+          <svg class="icon" aria-hidden="true"><use href="#computer"/></svg>
+          <select id="machine" aria-label="Choose a computer">
+            <option value="online">Studio Mac</option>
+            <option value="offline">Travel MacBook</option>
+            <option value="empty">No paired computers</option>
+          </select>
+          <svg class="icon down" aria-hidden="true"><use href="#down"/></svg>
+        </label>
+        <button id="theme" class="icon-button" type="button"></button>
+      </div>
+    </div>
+  </header>
+
+  <main class="shell">
+    <section class="overview" aria-labelledby="machine-title">
+      <div class="overview-name">
+        <span class="connection" id="connection"></span>
+        <h1 id="machine-title"></h1>
+      </div>
+      <div class="overview-stats" id="stats"></div>
+    </section>
+
+    <div class="workspace">
+      <div class="queue">
+        <section aria-labelledby="jobs-title">
+          <div class="section-head">
+            <h2 id="jobs-title">Active jobs</h2>
+            <div class="tools" id="filters" aria-label="Filter by tool" role="group">
+              <button type="button" data-filter="all" aria-pressed="true">All tools</button>
+              <button type="button" data-filter="claude-code" aria-pressed="false"><img src="assets/claude-code.png" alt="">Claude Code</button>
+              <button type="button" data-filter="codex" aria-pressed="false"><img src="assets/codex.png" alt="">Codex</button>
+            </div>
+          </div>
+          <div class="jobs" id="jobs"></div>
+        </section>
+
+        <section id="history-section" class="history-section" aria-labelledby="history-title">
+          <div class="section-head"><h2 id="history-title">Recently finished</h2></div>
+          <div class="jobs" id="history"></div>
+        </section>
+      </div>
+
+      <div class="side">
+        <section class="inspector" id="inspector" aria-label="Selected job"></section>
+        <section class="capacity" aria-labelledby="capacity-title">
+          <div class="section-head">
+            <h2 id="capacity-title">Plan capacity</h2>
+            <span class="quiet">Shared across jobs</span>
+          </div>
+          <div class="capacity-body" id="capacity"></div>
+        </section>
+      </div>
+    </div>
+  </main>
+
+  <dialog id="mobile-detail" class="detail-dialog" aria-label="Selected job">
+    <div id="mobile-inspector"></div>
+  </dialog>
+  <dialog id="confirm" class="confirm" aria-labelledby="confirm-title">
+    <form method="dialog">
+      <h2 id="confirm-title">Stop this job?</h2>
+      <p id="confirm-copy"></p>
+      <div class="confirm-actions">
+        <button class="button" value="keep" autofocus>Keep job</button>
+        <button class="button danger-fill" value="stop">Stop job</button>
+      </div>
+    </form>
+  </dialog>
+  <div class="sr-only" id="announcement" role="status"></div>
+</body>
+</html>
