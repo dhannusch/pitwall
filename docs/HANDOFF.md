@@ -17,7 +17,7 @@ Updated 2026-12-01. Whoever picks this up next, Claude Code or Codex, starts her
 | P7 | 3c990e2 | Log tailer for runs started without Pitwall |
 | P8 | 38bdcd0 | Dashboard base: sign-in, pairing, daemon link, secret masking |
 | P9 | 5238df0 | Job monitor, shared plan meters and approved Pitwall identity |
-| P10 | e155060 | Replay, thread, transient transcript and confirmed stop |
+| P10 | e155060, 9e910a0 | Replay, thread, transient transcript, stop and neutral dark mode |
 
 `main` passes typecheck and all tests. Nothing is pushed.
 
@@ -25,9 +25,15 @@ Updated 2026-12-01. Whoever picks this up next, Claude Code or Codex, starts her
 
 P9 landed on main at `0ee477d` after owner approval. Typecheck, the complete 258-test run, the two-worker live check and browser checks passed. Nothing is pushed or deployed.
 
-P10 was approved by the owner with one correction: dark mode must use neutral charcoal surfaces instead of blue. The correction is applied to both real pages and the selected preview. Browser checks confirm neutral RGB(25,25,25) page color on desktop and phone, with no overflow. Typecheck and the complete 266-test suite pass again. The prior real phone stop check remains 174 ms. No worker logic changed for the color correction.
+P10 landed on main at `9e910a0` after owner approval and the neutral-charcoal dark-mode correction. Typecheck and the complete 266-test suite passed again. The real phone stop check was 174 ms. The original blue dark surfaces are replaced in both real pages and the selected preview.
 
-The owner approved continuing to P11 after P10 lands. The owner will test on iPhone with Safari. P11 requires an HTTPS installation added to the iPhone Home Screen and real delivery of four event types. No public deployment has been authorized yet. Prepare and verify the local feature before requesting the final phone step.
+P11 is implemented locally on `codex/p11-push`. Open [notification settings](http://127.0.0.1:4174/notifications) or use the bell in the floor/job header. It has per-device opt-in, four preference switches, encrypted Web Push, durable delivery retries, a manifest and Home Screen icons. [Review notes](reviews/p11/README.md) record exact behavior and checks.
+
+Typecheck and all 273 tests pass: protocol 25, daemon 216 and dashboard 32. The published encryption vector matches exactly. Browser review covered desktop/phone and both themes, with no horizontal overflow. The deployment dry run passed without publishing.
+
+The owner chose iPhone with Safari. The required P11 phone check is still pending: install from a real HTTPS address, enable notifications and confirm all four events. Cloudflare sign-in is expired, and public deployment has not been authorized. A separate review Worker `pitwall-review-5c5d05` is prepared in `/tmp/pitwall-p11-review-config.json`; bundle: `/tmp/pitwall-p11-bundle`. Ask for approval before refreshing sign-in and publishing this isolated installation. Do not overwrite another Worker or import the local review data. `dashboard/scripts/push-live.ts` triggers the four synthetic review events after the device opts in.
+
+P11 remains unmerged. Do not start P12 until the phone check and owner review pass.
 
 Open the local [floor preview](http://127.0.0.1:4173/) or see [the source and review notes](mockups/floor/README.md). The choices are **Control room** (worker cards), **Ledger** (task rows), and **Focus** (worker rail and selected job). Each has light and dark modes, phone and desktop layouts, job/thread inspection, and sample state changes. All data is fictional. Nothing is published.
 
@@ -130,7 +136,7 @@ The normal CLI regression passed Claude's cases before a Codex resume stalled. T
 
 ## Next, in order
 
-1. Implement and verify P11. Complete the real iPhone push check and owner review before landing.
+1. Obtain publication approval, refresh Cloudflare sign-in, and deploy the isolated P11 review installation. Complete the real iPhone push check and owner review before landing.
 2. P10 to P16 per PLAN.md.
 
 ## Owed checks

@@ -1,3 +1,4 @@
+import { notificationLink, pwaHead } from "../pwa/index.ts";
 import { JobView } from "./model.ts";
 import { renderJob } from "./render.ts";
 import { client } from "./client.ts";
@@ -23,11 +24,11 @@ export function jobResponse(raw: unknown, fragment = false): Response {
   const view = JobView.parse(raw);
   const markup = renderJob(view);
   const nonce = crypto.randomUUID();
-  const body = fragment ? markup : `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light dark"><title>Job details · Pitwall</title><style>${style}${jobStyle}</style></head><body>
-    <header class="bar"><div class="frame bar-inner"><a href="/" class="brand-lockup" aria-label="Pitwall home">${symbol}<span class="wordmark">Pitwall</span></a><a class="back-link" href="/">‹ All jobs</a><div class="bar-controls"><button type="button" class="theme" id="theme" aria-label="Switch to dark theme"></button></div></div></header>
+  const body = fragment ? markup : `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light dark">${pwaHead}<title>Job details · Pitwall</title><style>${style}${jobStyle}</style></head><body>
+    <header class="bar"><div class="frame bar-inner"><a href="/" class="brand-lockup" aria-label="Pitwall home">${symbol}<span class="wordmark">Pitwall</span></a><a class="back-link" href="/">‹ All jobs</a><div class="bar-controls">${notificationLink}<button type="button" class="theme" id="theme" aria-label="Switch to dark theme"></button></div></div></header>
     <main class="frame"><p id="job-notice" role="status"></p><div id="job-panel">${markup}</div><section class="job-card" aria-labelledby="transcript-title"><div class="transcript-heading"><h2 id="transcript-title">Live transcript</h2><div><button type="button" id="open-transcript">Open transcript</button><button type="button" id="close-transcript" hidden>Close stream</button></div></div><p class="muted" id="transcript-status" role="status">Full text stays on your computer. Open it to stream here. Known secret patterns are masked.</p><pre id="transcript-text" tabindex="0" aria-label="Streamed transcript"></pre></section></main>
     <dialog id="stop-dialog" aria-labelledby="stop-title"><form method="dialog"><h2 id="stop-title">Stop this job?</h2><p>The worker will stop its current task. Changes already made stay on the computer.</p><div class="dialog-actions"><button value="keep" autofocus>Keep job running</button><button class="danger" value="stop">Stop job</button></div></form></dialog><script nonce="${nonce}">${client}</script></body></html>`;
   return new Response(body, { headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store",
-    "content-security-policy": `default-src 'none'; script-src 'nonce-${nonce}'; style-src 'unsafe-inline'; font-src data:; img-src data:; connect-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'`,
+    "content-security-policy": `default-src 'none'; script-src 'nonce-${nonce}'; style-src 'unsafe-inline'; font-src data:; img-src 'self' data:; connect-src 'self'; worker-src 'self'; manifest-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'`,
     "referrer-policy": "same-origin", "x-content-type-options": "nosniff" } });
 }

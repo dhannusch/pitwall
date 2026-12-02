@@ -1,4 +1,6 @@
 import { z } from "zod";
+import { PushLookup, PushRegistration } from "@pitwall/protocol";
+import { notificationPage, pwaAsset } from "./ui/pwa/index.ts";
 import { Owner, type Approval, type Env } from "./owner.ts";
 import { expiredLinkPage, messagePage, pairPage, signInPage, signedOutPage } from "./pages.ts";
 import { bearer, json, safeEqual } from "./util.ts";
@@ -36,6 +38,11 @@ async function route(request: Request, env: Env, adminKey: string): Promise<Resp
   const owner = env.OWNER.getByName("owner");
 
   if (path === "/health") return json({ ok: true });
+
+  if (method === "GET") {
+    const asset = pwaAsset(path);
+    if (asset) return asset;
+  }
 
   // The daemon: pairing, then one WebSocket authenticated by its key.
   if (path === "/link") {
@@ -121,6 +128,27 @@ async function route(request: Request, env: Env, adminKey: string): Promise<Resp
       return jobResponse(view, path !== "/job");
     }
     return json({ error: "Method not allowed" }, 405);
+  }
+  if (path === "/notifications" && method === "GET") return signedIn ? notificationPage() : signedOutPage();
+  if (path.startsWith("/api/push/")) {
+    if (!signedIn) return json({ error: "Sign in first." }, 401);
+    if (path === "/api/push/key" && method === "GET") return json(await owner.pushKey(url.origin));
+    if (method !== "POST") return json({ error: "Method not allowed" }, 405);
+    if (!sameOrigin(request)) return json({ error: "Bad origin" }, 403);
+    if (Number(request.headers.get("content-length")) > 8192) return json({ error: "Request too large" }, 413);
+    const raw: unknown = await request.json().catch(() => undefined);
+    if (path === "/api/push/subscribe") {
+      const parsed = PushRegistration.safeParse(raw);
+      if (!parsed.success) return json({ error: "Send a valid browser notification subscription and preferences." }, 400);
+      try { await owner.pushRegister(parsed.data, url.origin); } catch { return json({ error: "Could not save this device. Its subscription may have expired or the device limit was reached." }, 400); }
+      return json({ ok: true });
+    }
+    const parsed = PushLookup.safeParse(raw);
+    if (!parsed.success) return json({ error: "Send a browser notification endpoint." }, 400);
+    if (path === "/api/push/status") return json(await owner.pushStatus(parsed.data.endpoint));
+    if (path === "/api/push/unsubscribe") { await owner.pushRemove(parsed.data.endpoint); return json({ ok: true }); }
+    if (path === "/api/push/test") return await owner.pushTest(parsed.data.endpoint) ? json({ ok: true }, 202) : json({ error: "Enable notifications on this device first." }, 404);
+    return json({ error: "Not found" }, 404);
   }
   if (path === "/api/events" && method === "GET") {
     if (!signedIn) return json({ error: "Sign in first." }, 401);

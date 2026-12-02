@@ -1,0 +1,30 @@
+import { style } from "../floor/style.ts";
+import { symbol } from "../floor/identity.ts";
+import { client } from "./client.ts";
+import { serviceWorker } from "./service-worker.ts";
+import { icons } from "./icons.ts";
+
+export const pwaHead = '<link rel="manifest" href="/manifest.webmanifest"><link rel="apple-touch-icon" href="/icons/180.png"><meta name="theme-color" content="#151515">';
+export const notificationLink = '<a class="theme" href="/notifications" aria-label="Notifications" title="Notifications"><svg class="icon" aria-hidden="true" viewBox="0 0 20 20"><path d="M15 7a5 5 0 0 0-10 0c0 6-2 6-2 7h14c0-1-2-1-2-7ZM8 17h4"/></svg></a>';
+
+export function pwaAsset(path: string): Response | undefined {
+  if (path === "/manifest.webmanifest") return new Response(JSON.stringify({ id: "/", name: "Pitwall", short_name: "Pitwall", start_url: "/", scope: "/", display: "standalone", background_color: "#191919", theme_color: "#151515", icons: [192, 512].map(size => ({ src: `/icons/${size}.png`, sizes: `${size}x${size}`, type: "image/png", purpose: "any maskable" })) }), { headers: { "content-type": "application/manifest+json", "cache-control": "public, max-age=3600" } });
+  if (path === "/sw.js") return new Response(serviceWorker, { headers: { "content-type": "text/javascript; charset=utf-8", "cache-control": "no-store", "service-worker-allowed": "/", "x-content-type-options": "nosniff" } });
+  const size = /^\/icons\/(180|192|512)\.png$/.exec(path)?.[1];
+  if (size && icons[size]) return new Response(Uint8Array.from(atob(icons[size]), c => c.charCodeAt(0)), { headers: { "content-type": "image/png", "cache-control": "public, max-age=86400" } });
+}
+
+export function notificationPage(): Response {
+  const nonce = crypto.randomUUID();
+  return new Response(`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light dark"><title>Notifications · Pitwall</title>${pwaHead}<style>${style}
+    .settings{max-width:720px}.settings h1{margin-bottom:10px}.settings .intro-text{color:var(--muted);margin-bottom:22px;max-width:58ch}
+    .settings section{background:var(--surface);border:1px solid var(--line);border-radius:9px;padding:20px;margin-bottom:20px}.settings h2{font-size:17px;margin-bottom:8px}.settings p{overflow-wrap:anywhere}.settings .status{font-size:13px;margin-bottom:14px}
+    .settings .buttons{display:flex;flex-wrap:wrap;gap:8px;margin-top:15px}.settings button{padding:8px 12px;min-height:40px}.settings button:disabled{opacity:.5;cursor:default}.primary{background:var(--text);color:var(--surface)}
+    .settings fieldset{padding:0;margin:0;border:0}.settings legend{font-weight:700;font-size:17px;margin-bottom:10px}.option{display:flex;align-items:flex-start;gap:11px;padding:13px 0;border-top:1px solid var(--line)}.option input{margin-top:4px;accent-color:var(--accent);width:17px;height:17px;flex:none}.option strong{display:block;font-size:14px}.option small{color:var(--muted);display:block;margin-top:3px;font-size:12px}
+    .settings .help{font-size:13px;color:var(--muted)}.settings ol{padding-left:20px}.settings li{margin:7px 0}#message:empty{display:none}#message{border:1px solid var(--line);border-radius:6px;padding:12px;background:var(--quiet);margin-bottom:16px}
+    </style></head><body><header class="bar"><div class="frame bar-inner"><a class="brand-lockup" href="/" aria-label="Pitwall home">${symbol}<span class="wordmark">Pitwall</span></a><a href="/">‹ All jobs</a><div class="bar-controls"><button type="button" class="theme" id="theme" aria-label="Switch to dark theme"></button></div></div></header>
+    <main class="frame settings"><h1>Notifications</h1><p class="intro-text">Know when work finishes or needs attention. Choose what reaches this device.</p><p id="message" role="status"></p>
+    <section><h2>This device</h2><p class="status" id="status" role="status">Checking notification support…</p><p class="help">Lock-screen alerts use short summaries. Task text and transcripts stay out of notifications.</p><div class="buttons"><button type="button" id="enable" class="primary">Enable notifications</button><button type="button" id="disable" hidden>Turn off</button><button type="button" id="test-push" hidden>Send test notification</button></div></section>
+    <section><form id="preferences"><fieldset><legend>Notify me when</legend><label class="option"><input type="checkbox" name="completed" checked><span><strong>A job completes</strong><small>Open its result from the notification.</small></span></label><label class="option"><input type="checkbox" name="failed" checked><span><strong>A job fails</strong><small>Find work that needs attention.</small></span></label><label class="option"><input type="checkbox" name="login" checked><span><strong>A worker sign-in expires</strong><small>Sign in again on its computer.</small></span></label><label class="option"><input type="checkbox" name="usage" checked><span><strong>Reported usage passes 80%</strong><small>For each measured 5-hour or weekly window. Unknown usage stays unknown.</small></span></label></fieldset><div class="buttons"><button type="submit" id="save" disabled>Save preferences</button></div></form></section>
+    <section class="help"><h2>Set up on iPhone</h2><ol><li>Open your HTTPS Pitwall address in Safari.</li><li>Choose Share, then Add to Home Screen.</li><li>Open Pitwall from its Home Screen icon.</li><li>Return here and tap Enable notifications.</li></ol><p>Requires a supported iOS version. Notifications can be changed later in device settings.</p></section></main><script nonce="${nonce}">${client}</script></body></html>`, { headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "content-security-policy": `default-src 'none'; script-src 'nonce-${nonce}'; style-src 'unsafe-inline'; font-src data:; img-src 'self' data:; connect-src 'self'; worker-src 'self'; manifest-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'`, "referrer-policy": "same-origin", "x-content-type-options": "nosniff" } });
+}

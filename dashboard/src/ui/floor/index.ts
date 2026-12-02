@@ -1,3 +1,4 @@
+import { notificationLink, pwaHead } from "../pwa/index.ts";
 import { FloorState } from "./model.ts";
 import { renderFloor } from "./render.ts";
 import { style } from "./style.ts";
@@ -120,14 +121,14 @@ export function floorResponse(raw: unknown, fragment = false): Response {
   const content = renderFloor(state);
   const nonce = crypto.randomUUID();
   const body = fragment ? content : `<!doctype html><html lang="en" data-theme="light"><head><meta charset="utf-8">
-    <meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light dark"><title>Job monitor · Pitwall</title>
+    <meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light dark">${pwaHead}<title>Job monitor · Pitwall</title>
     <style>${style}</style></head><body><header class="bar"><div class="frame bar-inner"><a href="/" class="brand-lockup" aria-label="Pitwall home">${symbol}<span class="wordmark">Pitwall</span></a>
-    <div class="bar-divider"></div><span class="destination">Job monitor</span><div class="bar-controls"><a href="/pair">Pair computer</a><button class="theme" id="theme" type="button" aria-label="Switch to dark theme"></button>
-    <form class="sign-out" method="post" action="/auth/sign-out"><button type="submit">Sign out</button></form></div></div></header>
+    <div class="bar-divider"></div><span class="destination">Job monitor</span><div class="bar-controls">${notificationLink}<a href="/pair" aria-label="Pair computer" title="Pair computer"><span class="nav-label">Pair computer</span><svg class="icon nav-mobile" aria-hidden="true" viewBox="0 0 20 20"><path d="M2 3h16v11H2ZM7 17h6M10 14v3M7 8h6M10 5v6"/></svg></a><button class="theme" id="theme" type="button" aria-label="Switch to dark theme"></button>
+    <form class="sign-out" method="post" action="/auth/sign-out"><button type="submit" aria-label="Sign out" title="Sign out"><span class="nav-label">Sign out</span><svg class="icon nav-mobile" aria-hidden="true" viewBox="0 0 20 20"><path d="M8 3H3v14h5M7 10h11m-4-4 4 4-4 4"/></svg></button></form></div></div></header>
     <p id="connection" role="status" aria-live="polite"></p><main class="frame" id="floor">${content}</main><script nonce="${nonce}">${client}</script></body></html>`;
   return new Response(body, { headers: {
     "content-type": "text/html; charset=utf-8", "cache-control": "no-store",
-    "content-security-policy": `default-src 'none'; script-src 'nonce-${nonce}'; style-src 'unsafe-inline'; font-src data:; connect-src 'self'; img-src data:; form-action 'self'; frame-ancestors 'none'; base-uri 'none'`,
+    "content-security-policy": `default-src 'none'; script-src 'nonce-${nonce}'; style-src 'unsafe-inline'; font-src data:; connect-src 'self'; img-src 'self' data:; worker-src 'self'; manifest-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'`,
     "referrer-policy": "same-origin", "x-content-type-options": "nosniff",
   } });
 }

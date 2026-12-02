@@ -1,3 +1,4 @@
+import { PushStore } from "./push/store.ts";
 import { z } from "zod";
 import { DurableObject } from "cloudflare:workers";
 import { parseDaemonMessage, parseTranscriptFrame, type DashboardMessage, type Worker } from "@pitwall/protocol";
@@ -95,11 +96,13 @@ function parseJson(data: string | ArrayBuffer): unknown {
  */
 export class Owner extends DurableObject<Env> {
   readonly #sql: SqlStorage;
+  readonly #push: PushStore;
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
     this.#sql = ctx.storage.sql;
     this.#sql.exec(SCHEMA);
+    this.#push = new PushStore(this.#sql);
     ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair("ping", "pong"));
   }
 
@@ -310,6 +313,7 @@ export class Owner extends DurableObject<Env> {
     // Transient frames are never put through the durable receive or acknowledgment path.
     if (typeof raw === "object" && raw !== null && "type" in raw && raw.type === "transcript.data") return;
     ws.send(ack(this.#receive(daemon, data)));
+    this.ctx.waitUntil(this.#schedulePush());
   }
 
   override webSocketClose(ws: WebSocket): void {
@@ -376,15 +380,20 @@ export class Owner extends DurableObject<Env> {
     const now = Date.now();
     this.ctx.storage.transactionSync(() => {
       switch (message.type) {
-        case "hello":
+        case "hello": {
+          const previous = new Map(this.#all<{ id: string; data: string }>("SELECT id, data FROM workers WHERE daemon = ?", daemon).map(row => [row.id, JSON.parse(row.data) as Worker]));
           this.#sql.exec("UPDATE daemons SET version = ? WHERE id = ?", message.version, daemon);
           this.#sql.exec("DELETE FROM workers WHERE daemon = ?", daemon);
-          for (const worker of message.workers) this.#upsertWorker(daemon, worker);
+          for (const worker of message.workers) this.#upsertWorker(daemon, worker, message.seq, previous.get(worker.id));
           break;
+        }
         case "worker.update":
-          this.#upsertWorker(daemon, message.worker);
+          this.#upsertWorker(daemon, message.worker, message.seq);
           break;
-        case "job.upsert":
+        case "job.upsert": {
+          const old = this.#one<{ data: string }>("SELECT data FROM jobs WHERE daemon = ? AND id = ?", daemon, message.job.id);
+          const computer = this.#one<{ name: string }>("SELECT name FROM daemons WHERE id = ?", daemon)?.name ?? "your computer";
+          this.#push.job(daemon, message.job, message.seq, computer, old ? (JSON.parse(old.data) as { state: string }).state : undefined);
           this.#sql.exec(
             "INSERT INTO jobs (daemon, id, data) VALUES (?, ?, ?) ON CONFLICT DO UPDATE SET data = excluded.data",
             daemon,
@@ -392,6 +401,7 @@ export class Owner extends DurableObject<Env> {
             JSON.stringify(message.job),
           );
           break;
+        }
         case "message.append":
           this.#sql.exec(
             "INSERT INTO messages (daemon, id, job, data) VALUES (?, ?, ?, ?) ON CONFLICT DO NOTHING",
@@ -419,13 +429,38 @@ export class Owner extends DurableObject<Env> {
     return message.seq;
   }
 
-  #upsertWorker(daemon: string, worker: Worker): void {
+  #upsertWorker(daemon: string, worker: Worker, sequence: number, previous?: Worker): void {
+    const row = this.#one<{ data: string }>("SELECT data FROM workers WHERE daemon = ? AND id = ?", daemon, worker.id);
+    const computer = this.#one<{ name: string }>("SELECT name FROM daemons WHERE id = ?", daemon)?.name ?? "your computer";
+    this.#push.worker(daemon, worker, sequence, computer, Date.now(), previous ?? (row ? JSON.parse(row.data) as Worker : undefined));
     this.#sql.exec(
       "INSERT INTO workers (daemon, id, data) VALUES (?, ?, ?) ON CONFLICT DO UPDATE SET data = excluded.data",
       daemon,
       worker.id,
       JSON.stringify(worker),
     );
+  }
+
+  async pushKey(origin: string) { return { publicKey: (await this.#push.key(origin)).publicKey }; }
+  async pushRegister(raw: unknown, origin: string) { await this.#push.register(raw, origin); }
+  async pushStatus(endpoint: string) { return this.#push.status(endpoint); }
+  async pushRemove(endpoint: string) { await this.#push.remove(endpoint); }
+  async pushTest(endpoint: string) {
+    const queued = await this.#push.test(endpoint);
+    await this.#schedulePush();
+    return queued;
+  }
+
+  async #schedulePush(): Promise<void> {
+    const next = this.#push.next();
+    if (next === undefined) return;
+    const current = await this.ctx.storage.getAlarm();
+    if (current === null || current > next) await this.ctx.storage.setAlarm(Math.max(Date.now() + 10, next));
+  }
+
+  override async alarm(): Promise<void> {
+    await this.#push.deliver();
+    await this.#schedulePush();
   }
 
   // ---- reads for the owner --------------------------------------------------------
