@@ -41,7 +41,9 @@ Browser checks covered desktop and phone in both themes, loaded assets, and no h
 
 The owner approved the header, wordmark and mark 1. The working dashboard now implements E with computer switching, tool and attention filters, a latest-activity inspector, recent results and a phone detail view. View state and focus survive polling. Full replay and stop remain P10.
 
-Typecheck and all 256 tests pass. The redesigned floor passed the two-worker live check, 5/5, again. Browser review covered 1440-pixel desktop and 390-pixel phone widths in both themes, no horizontal overflow, loaded images, computer switching, tool filters, empty states, recent-job details and return navigation. Evidence and screenshots are in `docs/reviews/p9/README.md`. The current two-worker check log is `/tmp/pitwall-p9-selected-live.log`.
+Typecheck and all 258 tests pass. The redesigned floor passed the two-worker live check, 5/5, again. Browser review covered 1440-pixel desktop and 390-pixel phone widths in both themes, no horizontal overflow, loaded images, computer switching, tool filters, empty states, recent-job details and return navigation. Evidence and screenshots are in `docs/reviews/p9/README.md`. The current two-worker check log is `/tmp/pitwall-p9-selected-live.log`.
+
+Inline backtick spans now render as escaped code in job rows, details, activity and results. Truncation preserves complete code tags. Typecheck and all 20 dashboard tests pass; unchanged protocol and daemon suites previously passed 24 and 214 tests. Desktop light and phone dark browser checks found no overflow. Evidence: `docs/reviews/p9/inline-code-desktop.jpg` and `inline-code-phone.jpg`.
 
 Next: owner reviews the working P9 dashboard and approves landing. Do not land P9 yet.
 

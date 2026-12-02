@@ -49,3 +49,9 @@ These show the completed real jobs. Active work was also observed during the liv
 | [Light](desktop-light.jpg) | [Light](phone-light.jpg) |
 
 P9 remains on `codex/p9-floor`, awaiting the owner review required by PLAN.md. There is no remote, so CI is still owed. Nothing is pushed or deployed.
+
+## Inline command formatting
+
+Paired backticks render as monospace code with a subtle background in task rows, job details, latest activity and results. Code and surrounding prose remain escaped. Truncating a row closes its code markup before the ellipsis. No raw HTML or general Markdown renderer was introduced.
+
+Typecheck and all 20 dashboard tests pass, including escaped code, truncation and integration coverage. The unchanged protocol and daemon suites previously passed 24 and 214 tests. Browser checks covered desktop light and phone dark, with no horizontal overflow at actual CSS widths 1309 and 354 pixels. See [desktop](inline-code-desktop.jpg) and [phone](inline-code-phone.jpg). No worker rerun was needed for this text-formatting change.

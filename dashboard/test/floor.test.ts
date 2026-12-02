@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { FloorState } from "../src/ui/floor/model.ts";
+import { inlineCode } from "../src/ui/floor/html.ts";
 import { renderFloor } from "../src/ui/floor/render.ts";
 
 const now = Date.parse("2026-12-01T12:01:00.000Z");
@@ -68,5 +69,28 @@ describe("live floor", () => {
     const html = renderFloor(FloorState.parse({ daemons: [], workers: [], jobs: [], activity: [] }), now);
     expect(html).toContain("Pair a computer");
     expect(html).not.toContain('<article class="worker"');
+  });
+});
+
+
+describe("inline job code", () => {
+  it("formats commands while escaping markup in code and surrounding prose", () => {
+    expect(inlineCode('Run `<script>alert(1)</script>` & check <img src=x>.'))
+      .toBe('Run <code>&lt;script&gt;alert(1)&lt;/script&gt;</code> &amp; check &lt;img src=x&gt;.');
+    expect(inlineCode('Run `printf hello` next.', 10)).toBe('Run <code>printf</code>…');
+    expect(inlineCode('A lone ` stays literal.')).toBe('A lone ` stays literal.');
+  });
+
+  it("uses code formatting in the queue, details, activity and completed result", () => {
+    const state = FloorState.parse(fixture());
+    state.jobs[0]!.task = 'Run `printf hello`';
+    state.activity[0]!.line = 'Checked `config.ts`';
+    state.jobs[1]!.state = 'completed';
+    state.jobs[1]!.result = { summary: 'Updated `README.md`', files: [] };
+    const html = renderFloor(state, now);
+    expect(html).toContain('Run <code>printf hello</code>');
+    expect(html).toContain('Checked <code>config.ts</code>');
+    expect(html).toContain('Updated <code>README.md</code>');
+    expect(html).not.toContain('`printf hello`');
   });
 });

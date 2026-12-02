@@ -219,6 +219,8 @@ dialog p { margin: 7px 0 18px; }
 .bar .theme{color:#f5f6f2}
 
 
+code{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:.88em;font-weight:500;background:var(--quiet);border:1px solid var(--line);border-radius:4px;padding:.08em .25em;box-decoration-break:clone;-webkit-box-decoration-break:clone;overflow-wrap:anywhere}
+.job[aria-pressed="true"] code{background:var(--surface)}
 .brand-lockup{display:flex;align-items:center;gap:10px;flex-shrink:0;color:inherit;text-decoration:none}
 .brand-lockup svg{width:29px;height:29px;flex:none}
 .bar a{color:#d8dcd5;font-size:12px;text-decoration:none}

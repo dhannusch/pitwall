@@ -1,5 +1,5 @@
 import { meters, workerName } from "../meters/index.ts";
-import { esc, short } from "./html.ts";
+import { esc, inlineCode, short } from "./html.ts";
 import { logos } from "./logos.ts";
 import { active, states, type FloorState } from "./model.ts";
 
@@ -27,7 +27,7 @@ function row(state: FloorState, job: Job, now: number): string {
   const clock = timing(state, job, now);
   return `<button type="button" class="job" data-job="${esc(job.id)}" data-state="${job.state}" data-key="${key(job)}" data-tool="${worker?.tool ?? "unknown"}" aria-pressed="false">
     ${worker ? `<img class="job-icon" src="${logos[worker.tool]}" alt="${workerName(worker)}" width="28" height="28">` : '<span class="job-icon" aria-hidden="true">?</span>'}
-    <span class="job-text"><span class="job-title">${esc(short(job.task, 180))}</span><span class="meta">${esc(job.requestedBy)} · ${job.untracked ? "Outside Pitwall · " : ""}${esc(short(line, 160))}</span></span>
+    <span class="job-text"><span class="job-title">${inlineCode(job.task, 180)}</span><span class="meta">${esc(job.requestedBy)} · ${job.untracked ? "Outside Pitwall · " : ""}${inlineCode(line, 160)}</span></span>
     <span class="job-state">${badge(job)}<span class="time" title="${clock.label}">${clock.value}</span></span><span class="chevron">${chevron}</span></button>`;
 }
 
@@ -36,10 +36,10 @@ function detail(state: FloorState, job: Job, now: number): string {
   const activity = signal(state, job);
   const clock = timing(state, job, now);
   return `<div data-detail="${key(job)}" hidden><div class="inspector-head"><button type="button" class="back" data-back>‹ All jobs</button><h2>Job details</h2><span class="job-id">${esc(short(job.id, 24))}</span></div>
-    <div class="detail-body">${badge(job)}<h3>${esc(job.task)}</h3><p class="detail-meta"><span>${worker ? workerName(worker) : esc(job.worker)}</span><span>Hired by ${esc(job.requestedBy)}</span><span>${clock.value} · ${clock.label.toLowerCase()}</span></p>
+    <div class="detail-body">${badge(job)}<h3>${inlineCode(job.task)}</h3><p class="detail-meta"><span>${worker ? workerName(worker) : esc(job.worker)}</span><span>Hired by ${esc(job.requestedBy)}</span><span>${clock.value} · ${clock.label.toLowerCase()}</span></p>
     <p class="detail-path">${esc(job.dir)}${job.untracked ? " · Outside Pitwall" : ""}</p>
     ${job.state === "input-required" ? '<div class="question"><strong>Waiting for the hiring agent</strong><p>The worker needs an answer before continuing.</p></div>' : ""}
-    <h4>${active(job) ? "Latest activity" : "Result"}</h4><p class="latest">${esc(!active(job) ? job.result?.summary || states[job.state].line : activity?.line || states[job.state].line)}</p>
+    <h4>${active(job) ? "Latest activity" : "Result"}</h4><p class="latest">${inlineCode(!active(job) ? job.result?.summary || states[job.state].line : activity?.line || states[job.state].line)}</p>
     ${activity ? `<p class="detail-meta">Last activity <time datetime="${activity.lastAt.toISOString()}">${esc(activity.lastAt.toUTCString())}</time></p>` : ""}</div>
     <div class="detail-footer">Full transcripts stay on your computer.</div></div>`;
 }
