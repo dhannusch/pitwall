@@ -16,12 +16,15 @@ Updated 2026-12-01. Whoever picks this up next, Claude Code or Codex, starts her
 | | 99fa3c1, 16586eb | Shared env scrub, spike removed |
 | P7 | 3c990e2 | Log tailer for runs started without Pitwall |
 | P8 | 38bdcd0 | Dashboard base: sign-in, pairing, daemon link, secret masking |
+| P9 | 5238df0 | Job monitor, shared plan meters and approved Pitwall identity |
 
 `main` passes typecheck and all tests. Nothing is pushed.
 
 ## In flight
 
-P9 remains unmerged on `codex/p9-floor`. The owner selected **E**, followed by B, and accepted its layout with branding refinements. The [selected preview](http://127.0.0.1:4173/selected/) preserves E with a charcoal header, Sora semibold wordmark and three selectable logo proposals. [Compare the marks](http://127.0.0.1:4173/selected/identity.html). The owner approved mark 1, the charcoal header and Sora wordmark. Official tool icons are retained. The real dashboard now implements E at [port 4174](http://127.0.0.1:4174/), with one row per job and a shared plan-capacity strip.
+P9 was approved by the owner and is landing on main. Typecheck, the complete 258-test run, the two-worker live check and browser checks pass. Nothing is pushed or deployed.
+
+Next is P10 on `codex/p10-job`: the replay, thread, a transient transcript stream and owner stop. Keep the approved E visual design. P10 must pass its own tests and real phone stop check before owner review.
 
 Open the local [floor preview](http://127.0.0.1:4173/) or see [the source and review notes](mockups/floor/README.md). The choices are **Control room** (worker cards), **Ledger** (task rows), and **Focus** (worker rail and selected job). Each has light and dark modes, phone and desktop layouts, job/thread inspection, and sample state changes. All data is fictional. Nothing is published.
 
@@ -45,7 +48,7 @@ Typecheck and all 258 tests pass. The redesigned floor passed the two-worker liv
 
 Inline backtick spans now render as escaped code in job rows, details, activity and results. Truncation preserves complete code tags. Typecheck and all 20 dashboard tests pass; unchanged protocol and daemon suites previously passed 24 and 214 tests. Desktop light and phone dark browser checks found no overflow. Evidence: `docs/reviews/p9/inline-code-desktop.jpg` and `inline-code-phone.jpg`.
 
-Next: owner reviews the working P9 dashboard and approves landing. Do not land P9 yet.
+The owner approved landing P9. Continue with P10.
 
 ## Archived independent options
 
@@ -124,7 +127,7 @@ The normal CLI regression passed Claude's cases before a Codex resume stalled. T
 
 ## Next, in order
 
-1. Owner reviews the implemented E floor at port 4174 and approves landing P9. Checks pass.
+1. Build and verify P10, then get owner review before landing.
 2. P10 to P16 per PLAN.md.
 
 ## Owed checks
