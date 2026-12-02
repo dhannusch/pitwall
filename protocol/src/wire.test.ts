@@ -15,6 +15,7 @@ import {
   type Worker,
   parseDaemonMessage,
   parseDashboardMessage,
+  parseTranscriptFrame,
 } from "./index.ts";
 
 type ByType<U extends { type: string }> = { [T in U["type"]]: Extract<U, { type: T }> };
@@ -138,4 +139,13 @@ describe("parseDashboardMessage", () => {
   it("rejects input that is not an object", () => {
     expect(parseDashboardMessage("job.stop").ok).toBe(false);
   });
+});
+
+
+it("bounds transient transcript frames separately from stored messages", () => {
+  const frame = { type: "transcript.data", stream: "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee", job: "one", text: "hello", done: false };
+  expect(parseTranscriptFrame(frame).ok).toBe(true);
+  expect(parseDaemonMessage(frame).ok).toBe(false);
+  expect(parseTranscriptFrame({ ...frame, text: "a".repeat(32769) }).ok).toBe(false);
+  expect(parseTranscriptFrame({ ...frame, stream: "bad" }).ok).toBe(false);
 });

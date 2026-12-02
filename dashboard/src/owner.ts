@@ -1,5 +1,6 @@
+import { z } from "zod";
 import { DurableObject } from "cloudflare:workers";
-import { parseDaemonMessage, type DashboardMessage, type Worker } from "@pitwall/protocol";
+import { parseDaemonMessage, parseTranscriptFrame, type DashboardMessage, type Worker } from "@pitwall/protocol";
 import { bearer, json, normalizeCode, randomCode, randomToken, sha256Hex } from "./util.ts";
 
 export interface Env {
@@ -14,6 +15,7 @@ const OPEN_PAIRINGS = 10;
 const DAY_MS = 24 * 3600_000;
 
 const SCHEMA = `
+CREATE TABLE IF NOT EXISTS job_commands (seq INTEGER PRIMARY KEY AUTOINCREMENT, daemon TEXT NOT NULL, job TEXT NOT NULL, UNIQUE(daemon, job)) STRICT;
 CREATE TABLE IF NOT EXISTS sign_in_links (token_hash TEXT PRIMARY KEY, expires_at INTEGER NOT NULL, used_at INTEGER) STRICT;
 CREATE TABLE IF NOT EXISTS sessions (id_hash TEXT PRIMARY KEY, expires_at INTEGER NOT NULL) STRICT;
 CREATE TABLE IF NOT EXISTS pairings (
@@ -67,6 +69,8 @@ export type DaemonView = {
 };
 
 type Row = Record<string, unknown>;
+const Viewer = z.object({ daemon: z.string(), job: z.string(), stream: z.string().uuid(), sessionHash: z.string() });
+type Viewer = z.infer<typeof Viewer>;
 
 const ack = (upTo: number) => JSON.stringify({ type: "ack", upTo } satisfies DashboardMessage);
 
@@ -237,6 +241,17 @@ export class Owner extends DurableObject<Env> {
 
   /** Accepts a daemon's WebSocket when its key is known. The first frame is an ack of what is already stored. */
   override async fetch(request: Request): Promise<Response> {
+    const url = new URL(request.url);
+    if (url.pathname === "/api/job/transcript") {
+      const cookieName = url.protocol === "https:" ? "__Host-pitwall" : "pitwall_session";
+      const session = (request.headers.get("cookie") ?? "").split(";").map(p => p.trim().split("=")).find(p => p[0] === cookieName)?.[1];
+      if (!session || !await this.sessionValid(session)) return json({ error: "Sign in first." }, 401);
+      if (request.headers.get("origin") !== url.origin) return json({ error: "Bad origin" }, 403);
+      const daemon = url.searchParams.get("daemon"), job = url.searchParams.get("job");
+      if (!daemon || !job) return json({ error: "Pass daemon and job." }, 400);
+      return this.#transcript(request, daemon, job, session);
+    }
+
     const key = bearer(request);
     const daemon =
       key === null
@@ -250,21 +265,93 @@ export class Owner extends DurableObject<Env> {
     const [client, server] = Object.values(new WebSocketPair()) as [WebSocket, WebSocket];
     this.ctx.acceptWebSocket(server, [daemon.id]);
     server.send(ack(daemon.acked_seq));
+    for (const pending of this.#all<{ seq: number; job: string }>("SELECT seq, job FROM job_commands WHERE daemon = ? ORDER BY seq", daemon.id)) {
+      server.send(JSON.stringify({ type: "job.stop", seq: pending.seq, job: pending.job }));
+    }
+    // A reconnect gets new readers only when the browser explicitly reopens the stream.
+    for (const viewer of this.ctx.getWebSockets(`viewer:${daemon.id}`)) viewer.close(1012, "Computer reconnected");
     this.#sql.exec("UPDATE daemons SET last_seen_at = ? WHERE id = ?", Date.now(), daemon.id);
     return new Response(null, { status: 101, webSocket: client });
   }
 
+  #viewer(ws: WebSocket): Viewer | undefined {
+    try { return Viewer.safeParse(ws.deserializeAttachment()).data; } catch { return undefined; }
+  }
+
+  #viewerLive(view: Viewer): boolean {
+    return (this.#one<{ expires_at: number }>("SELECT expires_at FROM sessions WHERE id_hash = ?", view.sessionHash)?.expires_at ?? 0) > Date.now();
+  }
+
+  #closeReader(view: Viewer): void {
+    for (const daemon of this.ctx.getWebSockets(view.daemon)) {
+      try { daemon.send(JSON.stringify({ type: "transcript.close", seq: 1, job: view.job, stream: view.stream })); } catch {}
+    }
+  }
+
   override webSocketMessage(ws: WebSocket, data: string | ArrayBuffer): void {
+    if (this.#viewer(ws)) return;
     const [daemon] = this.ctx.getTags(ws);
-    if (daemon !== undefined) ws.send(ack(this.#receive(daemon, data)));
+    if (!daemon) return;
+    const raw = parseJson(data);
+    const transient = parseTranscriptFrame(raw);
+    if (transient.ok) {
+      const frame = transient.message;
+      for (const viewer of this.ctx.getWebSockets(`viewer:${daemon}`)) {
+        const view = this.#viewer(viewer);
+        if (!view || view.stream !== frame.stream || view.job !== frame.job) continue;
+        if (!this.#viewerLive(view) || viewer.bufferedAmount > 256 * 1024) {
+          this.#closeReader(view); viewer.close(1008, "Viewer expired or too slow"); continue;
+        }
+        viewer.send(JSON.stringify(frame));
+        if (frame.done) { this.#closeReader(view); viewer.close(1000, "Stream ended"); }
+      }
+      return;
+    }
+    // Transient frames are never put through the durable receive or acknowledgment path.
+    if (typeof raw === "object" && raw !== null && "type" in raw && raw.type === "transcript.data") return;
+    ws.send(ack(this.#receive(daemon, data)));
   }
 
   override webSocketClose(ws: WebSocket): void {
-    try {
-      ws.close();
-    } catch {
-      // The runtime already answered the close.
+    const view = this.#viewer(ws);
+    if (view) this.#closeReader(view);
+    else {
+      const [daemon] = this.ctx.getTags(ws);
+      if (daemon) for (const viewer of this.ctx.getWebSockets(`viewer:${daemon}`)) viewer.close(1012, "Computer disconnected");
     }
+    try { ws.close(); } catch {}
+  }
+
+  override webSocketError(ws: WebSocket): void { this.webSocketClose(ws); }
+
+  /** Authenticated browser subscription. The attachment contains routing only, never transcript text. */
+  async #transcript(request: Request, daemon: string, job: string, session: string): Promise<Response> {
+    if (!this.#one("SELECT id FROM jobs WHERE daemon = ? AND id = ?", daemon, job)) return json({ error: "Job not found." }, 404);
+    const link = this.ctx.getWebSockets(daemon)[0];
+    if (!link) return json({ error: "Computer offline." }, 503);
+    if (this.ctx.getWebSockets("viewer").length >= 16) return json({ error: "Too many open transcripts." }, 429);
+    if (request.headers.get("upgrade") !== "websocket") return json({ error: "Expected a WebSocket upgrade." }, 426);
+    const view: Viewer = { daemon, job, stream: crypto.randomUUID(), sessionHash: await sha256Hex(session) };
+    const [client, server] = Object.values(new WebSocketPair()) as [WebSocket, WebSocket];
+    this.ctx.acceptWebSocket(server, ["viewer", `viewer:${daemon}`]);
+    server.serializeAttachment(view);
+    link.send(JSON.stringify({ type: "transcript.open", seq: 1, job, stream: view.stream }));
+    return new Response(null, { status: 101, webSocket: client });
+  }
+
+  /** A repeated stop targets the same durable command until it is acknowledged. */
+  stopJob(daemon: string, job: string): { status: number; error?: string } {
+    const row = this.#one<{ data: string }>("SELECT data FROM jobs WHERE daemon = ? AND id = ?", daemon, job);
+    if (!row) return { status: 404, error: "Job not found." };
+    const state = JSON.parse(row.data) as { state: string; untracked?: boolean };
+    if (state.untracked) return { status: 409, error: "This job was started outside Pitwall and cannot be stopped here." };
+    if (!["submitted", "working", "input-required"].includes(state.state)) return { status: 200 };
+    const link = this.ctx.getWebSockets(daemon)[0];
+    if (!link) return { status: 503, error: "Computer offline. Reconnect before stopping this job." };
+    this.#sql.exec("INSERT INTO job_commands (daemon, job) VALUES (?, ?) ON CONFLICT DO NOTHING", daemon, job);
+    const pending = this.#one<{ seq: number }>("SELECT seq FROM job_commands WHERE daemon = ? AND job = ?", daemon, job)!;
+    link.send(JSON.stringify({ type: "job.stop", seq: pending.seq, job }));
+    return { status: 202 };
   }
 
   /** Applies one frame at most once and returns the highest seq now stored for the daemon. */
@@ -281,7 +368,11 @@ export class Owner extends DurableObject<Env> {
       return seq;
     }
     const message = parsed.message;
-    if (message.type === "ack" || message.seq <= acked) return acked;
+    if (message.type === "ack") {
+      this.#sql.exec("DELETE FROM job_commands WHERE daemon = ? AND seq = ?", daemon, message.upTo);
+      return acked;
+    }
+    if (message.seq <= acked) return acked;
     const now = Date.now();
     this.ctx.storage.transactionSync(() => {
       switch (message.type) {
@@ -379,6 +470,17 @@ export class Owner extends DurableObject<Env> {
         ...(JSON.parse(r.data) as Row),
       }));
     return { daemons, workers: rows("workers"), jobs: rows("jobs") };
+  }
+
+  jobView(daemon: string, id: string) {
+    const row = this.#one<{ data: string }>("SELECT data FROM jobs WHERE daemon = ? AND id = ?", daemon, id);
+    if (!row) return null;
+    const job = JSON.parse(row.data) as { worker: string };
+    const worker = this.#one<{ data: string }>("SELECT data FROM workers WHERE daemon = ? AND id = ?", daemon, job.worker);
+    return { daemon: this.state().daemons.find(d => d.id === daemon), job,
+      worker: worker ? JSON.parse(worker.data) : null,
+      events: this.events(daemon, id),
+      messages: this.#all<{ data: string }>("SELECT data FROM messages WHERE daemon = ? AND job = ? ORDER BY rowid", daemon, id).map(r => JSON.parse(r.data)) };
   }
 
   /** A job's events in the order the dashboard received them. */

@@ -1,0 +1,16 @@
+{
+  "daemon": "12e9c5c4-f373-455c-ae94-976f49ed77bf",
+  "job": "job-f51c9df7",
+  "state": "canceled",
+  "browserStopMs": 174,
+  "localStopMs": 119,
+  "sawMarker": true,
+  "storageCheck": {
+    "counts": {
+      "jobs": 0,
+      "events": 0,
+      "messages": 0
+    },
+    "transcriptTable": false
+  }
+}

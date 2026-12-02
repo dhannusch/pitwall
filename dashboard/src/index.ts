@@ -2,6 +2,7 @@ import { z } from "zod";
 import { Owner, type Approval, type Env } from "./owner.ts";
 import { expiredLinkPage, messagePage, pairPage, signInPage, signedOutPage } from "./pages.ts";
 import { bearer, json, safeEqual } from "./util.ts";
+import { jobResponse } from "./ui/job/index.ts";
 import { floorResponse } from "./ui/floor/index.ts";
 
 export { Owner };
@@ -99,6 +100,27 @@ async function route(request: Request, env: Env, adminKey: string): Promise<Resp
   if ((path === "/" || path === "/api/floor") && method === "GET") {
     if (!signedIn) return path === "/" ? signedOutPage() : json({ error: "Sign in first." }, 401);
     return floorResponse(await owner.floorState(), path === "/api/floor");
+  }
+  if (["/job", "/api/job/view", "/api/job/stop", "/api/job/transcript"].includes(path)) {
+    if (!signedIn || session === null) return path === "/job" ? signedOutPage() : json({ error: "Sign in first." }, 401);
+    const daemon = url.searchParams.get("daemon");
+    const job = url.searchParams.get("job");
+    if (!daemon || !job) return json({ error: "Pass daemon and job." }, 400);
+    if (path === "/api/job/stop" && method === "POST") {
+      if (!sameOrigin(request)) return json({ error: "Bad origin" }, 403);
+      const result = await owner.stopJob(daemon, job);
+      return json(result.error ? { error: result.error } : { ok: true }, result.status);
+    }
+    if (path === "/api/job/transcript" && method === "GET") {
+      if (!sameOrigin(request)) return json({ error: "Bad origin" }, 403);
+      return owner.fetch(request);
+    }
+    if ((path === "/job" || path === "/api/job/view") && method === "GET") {
+      const view = await owner.jobView(daemon, job);
+      if (!view) return messagePage("Job not found", "This computer has no job with that id.", 404);
+      return jobResponse(view, path !== "/job");
+    }
+    return json({ error: "Method not allowed" }, 405);
   }
   if (path === "/api/events" && method === "GET") {
     if (!signedIn) return json({ error: "Sign in first." }, 401);

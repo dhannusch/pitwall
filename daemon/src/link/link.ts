@@ -1,11 +1,12 @@
 import { readFileSync } from "node:fs";
 import { z } from "zod";
 import { parseDashboardMessage, type DashboardMessage } from "@pitwall/protocol";
+import type { CommandHandler } from "../stream.ts";
 import type { Store } from "../store/store.ts";
 import { openLinkDb, readCredentials } from "./db.ts";
 import { Outbox, type Outgoing } from "./outbox.ts";
 
-export type LinkOptions = { store: Store; home: string; dashboardUrl: string; followStore?: boolean; onError?: (error: unknown) => void };
+export type LinkOptions = { store: Store; home: string; dashboardUrl: string; followStore?: boolean; onError?: (error: unknown) => void; onCommand?: CommandHandler };
 
 export interface Link {
   /** Masks and stores `message`, sends it once the link is up, and returns its seq. */
@@ -50,7 +51,7 @@ function parseFrame(data: unknown): DashboardMessage | undefined {
  * dashboard acks it. After each reconnect the dashboard's first ack says what it already has, and
  * the link replays the outbox from there.
  */
-export function startLink({ store, home, dashboardUrl, followStore = false, onError = console.error }: LinkOptions): Link {
+export function startLink({ store, home, dashboardUrl, followStore = false, onError = console.error, onCommand }: LinkOptions): Link {
   const origin = new URL(dashboardUrl).origin;
   const db = openLinkDb(home);
   const credentials = readCredentials(db);
@@ -79,6 +80,7 @@ export function startLink({ store, home, dashboardUrl, followStore = false, onEr
 
   function connect() {
     const ws = new WebSocket(url, { headers });
+    const commands = new AbortController();
     let heardAt = Date.now();
     let sentUpTo: number | undefined;
 
@@ -101,6 +103,7 @@ export function startLink({ store, home, dashboardUrl, followStore = false, onEr
     const drop = () => {
       if (socket !== self) return;
       socket = undefined;
+      commands.abort();
       clearInterval(watchdog);
       ws.close();
       if (!closed) retry = setTimeout(connect, backoffMs(attempt++));
@@ -113,6 +116,15 @@ export function startLink({ store, home, dashboardUrl, followStore = false, onEr
       if (socket !== self) return;
       heardAt = Date.now();
       const message = parseFrame(data);
+      if (message && message.type !== "ack") {
+        const send = (frame: Parameters<Parameters<CommandHandler>[1]>[0]) => {
+          if (commands.signal.aborted || ws.readyState !== WebSocket.OPEN) return false;
+          if (ws.bufferedAmount > 256 * 1024) { drop(); return false; }
+          ws.send(JSON.stringify(frame)); return true;
+        };
+        void Promise.resolve(onCommand?.(message, send, commands.signal)).catch(() => onError(new Error("remote job command failed")));
+        return;
+      }
       if (message?.type !== "ack") return;
       onAck(message.upTo);
       if (sentUpTo === undefined) attempt = 0;

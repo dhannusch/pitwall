@@ -1,3 +1,4 @@
+import { remoteJobs } from "./stream.ts";
 import { existsSync, mkdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:net";
 import { join } from "node:path";
@@ -130,7 +131,7 @@ function holdLock(path: string): DatabaseSync | undefined {
 }
 
 /** Connects the already-built tailer and paired dashboard to the daemon's durable store. */
-export function startServices(paths: Paths, store: Store, log: (line: string) => void): () => Promise<void> {
+export function startServices(paths: Paths, store: Store, log: (line: string) => void, jobs?: Jobs): () => Promise<void> {
   const report = (error: unknown) => log(`background service: ${error instanceof Error ? error.message : String(error)}`);
   const stopTailer = startTailer({
     store, dbPath: paths.store, roots: defaultRoots(),
@@ -148,7 +149,7 @@ export function startServices(paths: Paths, store: Store, log: (line: string) =>
       link = undefined;
       origin = undefined;
       if (paired) {
-        link = startLink({ store, home: paths.home, dashboardUrl: paired.url, followStore: true, onError: report });
+        link = startLink({ store, home: paths.home, dashboardUrl: paired.url, followStore: true, onError: report, ...(jobs ? { onCommand: remoteJobs({ store, jobs }) } : {}) });
         origin = identity;
       }
     } catch (error) { report(error); }
@@ -194,7 +195,7 @@ export async function runDaemon(paths: Paths, log = (line: string) => console.lo
   writeFileSync(`${paths.pid}.tmp`, `${process.pid}\n`);
   renameSync(`${paths.pid}.tmp`, paths.pid);
   log(`daemon ${process.pid} listening on ${paths.socket}`);
-  const stopServices = startServices(paths, store, log);
+  const stopServices = startServices(paths, store, log, jobs);
   let stopping = false;
   const shutdown = async (signal: NodeJS.Signals) => {
     if (stopping) return;

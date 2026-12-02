@@ -22,9 +22,13 @@ Updated 2026-12-01. Whoever picks this up next, Claude Code or Codex, starts her
 
 ## In flight
 
-P9 was approved by the owner and is landing on main. Typecheck, the complete 258-test run, the two-worker live check and browser checks pass. Nothing is pushed or deployed.
+P9 landed on main at `0ee477d` after owner approval. Typecheck, the complete 258-test run, the two-worker live check and browser checks passed. Nothing is pushed or deployed.
 
-Next is P10 on `codex/p10-job`: the replay, thread, a transient transcript stream and owner stop. Keep the approved E visual design. P10 must pass its own tests and real phone stop check before owner review.
+P10 is implemented on `codex/p10-job`, pending owner review. The [real checked job page](http://127.0.0.1:4174/job?daemon=12e9c5c4-f373-455c-ae94-976f49ed77bf&job=job-f51c9df7) has replay, thread, result files/diff, on-demand live text transcript and confirmed stop. The floor inspector links to the full job. [Review notes](reviews/p10/README.md) describe scope, limits and checks.
+
+The real phone Stop check canceled a Claude job in 174 ms, including browser transport. A UUID found only in streamed tool output had zero occurrences in dashboard job, event or message storage. Transcript frames bypass the durable outbox and receive sequence. Local evidence: `/tmp/pitwall-p10-live.log`; container evidence: `/tmp/pw-job-review-LJZDMl/result.json`.
+
+Typecheck and all 266 tests pass: protocol 25, daemon 216 and dashboard 25. The transcript-specific tests were rerun after supporting the actual Codex custom tool-call/text-block format. A real isolated Codex session streamed all three command results. Browser checks covered desktop and phone in both themes. P10 waits for owner approval before landing. P11 has not started.
 
 Open the local [floor preview](http://127.0.0.1:4173/) or see [the source and review notes](mockups/floor/README.md). The choices are **Control room** (worker cards), **Ledger** (task rows), and **Focus** (worker rail and selected job). Each has light and dark modes, phone and desktop layouts, job/thread inspection, and sample state changes. All data is fictional. Nothing is published.
 
@@ -127,7 +131,7 @@ The normal CLI regression passed Claude's cases before a Codex resume stalled. T
 
 ## Next, in order
 
-1. Build and verify P10, then get owner review before landing.
+1. Get owner review of P10 and land it when approved.
 2. P10 to P16 per PLAN.md.
 
 ## Owed checks

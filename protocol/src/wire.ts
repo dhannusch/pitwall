@@ -27,8 +27,8 @@ export type DaemonMessage = z.infer<typeof DaemonMessage>;
 
 export const DashboardMessage = z.discriminatedUnion("type", [
   z.object({ type: z.literal("job.stop"), seq, job: JobId }),
-  z.object({ type: z.literal("transcript.open"), seq, job: JobId }),
-  z.object({ type: z.literal("transcript.close"), seq, job: JobId }),
+  z.object({ type: z.literal("transcript.open"), seq, job: JobId, stream: z.string().uuid().optional() }),
+  z.object({ type: z.literal("transcript.close"), seq, job: JobId, stream: z.string().uuid().optional() }),
   z.object({ type: z.literal("loadout.apply"), seq, loadout: Loadout }),
   Ack,
 ]);
@@ -55,3 +55,13 @@ const parser =
 
 export const parseDaemonMessage = parser(DaemonMessage);
 export const parseDashboardMessage = parser(DashboardMessage);
+
+
+/** Transient frames bypass the durable event/outbox sequence entirely. */
+export const TranscriptFrame = z.object({
+  type: z.literal("transcript.data"), stream: z.string().uuid(), job: JobId,
+  text: z.string().max(32768), done: z.boolean(),
+  error: z.enum(["unavailable", "too-large", "disconnected"]).optional(),
+});
+export type TranscriptFrame = z.infer<typeof TranscriptFrame>;
+export const parseTranscriptFrame = parser(TranscriptFrame);
