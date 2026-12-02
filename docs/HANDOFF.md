@@ -21,13 +21,13 @@ Updated 2026-12-01. Whoever picks this up next, Claude Code or Codex, starts her
 
 ## In flight
 
-P9 remains unmerged on `codex/p9-floor`. The owner selected **E**, followed by B, and accepted its layout with branding refinements. The [selected preview](http://127.0.0.1:4173/selected/) preserves E with a charcoal header, Sora semibold wordmark and three selectable logo proposals. [Compare the marks](http://127.0.0.1:4173/selected/identity.html). Mark 1 is recommended, pending owner selection. Official tool icons are retained. The real dashboard has not changed.
+P9 remains unmerged on `codex/p9-floor`. The owner selected **E**, followed by B, and accepted its layout with branding refinements. The [selected preview](http://127.0.0.1:4173/selected/) preserves E with a charcoal header, Sora semibold wordmark and three selectable logo proposals. [Compare the marks](http://127.0.0.1:4173/selected/identity.html). The owner approved mark 1, the charcoal header and Sora wordmark. Official tool icons are retained. The real dashboard now implements E at [port 4174](http://127.0.0.1:4174/), with one row per job and a shared plan-capacity strip.
 
 Open the local [floor preview](http://127.0.0.1:4173/) or see [the source and review notes](mockups/floor/README.md). The choices are **Control room** (worker cards), **Ledger** (task rows), and **Focus** (worker rail and selected job). Each has light and dark modes, phone and desktop layouts, job/thread inspection, and sample state changes. All data is fictional. Nothing is published.
 
 A local server is running on port 4173. If it is no longer running, use `python3 scripts/preview-floor.py` (the detached server survives chat command sessions). Browser checks covered 1440x960 and 390x844, both themes for every direction, horizontal overflow, worker selection, job/thread dialogs, sample stop, recent-job navigation and demo state changes. Script syntax and whitespace checks passed. Twelve browser JPEGs and desktop/phone comparison images are saved under `docs/mockups/floor/screenshots/`.
 
-Control room was the initial choice and has since been rejected. Its placeholder logo was not approved. The selected E preview now carries separate proposed branding.
+Control room was the initial choice and has since been rejected. Its placeholder logo was not approved. The selected E preview now carries the approved branding.
 
 P5 includes `allow`, `disallow`, `roots`, protected-folder checks, durable root-change audit events, and `--timeout` for `run --wait` and `reply --wait`. A timeout exits 1 with `wait_timeout` and the current job in `error.job`; the job keeps running. See [daemon/CLI.md](../daemon/CLI.md).
 
@@ -39,7 +39,11 @@ The owner approved the existing project brief as the identity foundation: clear,
 
 Browser checks covered desktop and phone in both themes, loaded assets, and no horizontal page overflow. The identity board shows marks at 16, 24, 32, 64 and 128 pixels, with separate 256-pixel previews. Screenshots are under `docs/mockups/floor/selected/screenshots/` and the brand pack previews directory. Script syntax and whitespace checks passed. No live CLI jobs were needed for this prototype-only change.
 
-Next: owner reviews the proposed header and selects a mark. Then apply E to the actual P9 floor, run its required checks, and request landing approval. Do not land P9 yet.
+The owner approved the header, wordmark and mark 1. The working dashboard now implements E with computer switching, tool and attention filters, a latest-activity inspector, recent results and a phone detail view. View state and focus survive polling. Full replay and stop remain P10.
+
+Typecheck and all 256 tests pass. The redesigned floor passed the two-worker live check, 5/5, again. Browser review covered 1440-pixel desktop and 390-pixel phone widths in both themes, no horizontal overflow, loaded images, computer switching, tool filters, empty states, recent-job details and return navigation. Evidence and screenshots are in `docs/reviews/p9/README.md`. The current two-worker check log is `/tmp/pitwall-p9-selected-live.log`.
+
+Next: owner reviews the working P9 dashboard and approves landing. Do not land P9 yet.
 
 ## Archived independent options
 
@@ -118,7 +122,7 @@ The normal CLI regression passed Claude's cases before a Codex resume stalled. T
 
 ## Next, in order
 
-1. Owner picks or revises a new floor direction. Update P9, repeat its checks and get approval before landing.
+1. Owner reviews the implemented E floor at port 4174 and approves landing P9. Checks pass.
 2. P10 to P16 per PLAN.md.
 
 ## Owed checks

@@ -34,7 +34,7 @@ describe("sign-in", () => {
     expect(page.status).toBe(200);
     expect(page.headers.get("content-security-policy")).toContain("script-src 'nonce-");
     expect(page.headers.get("referrer-policy")).toBe("same-origin");
-    expect(await page.text()).toContain("The floor");
+    expect(await page.text()).toContain("Job monitor");
     const fragment = await get("/api/floor", { cookie });
     expect(fragment.headers.get("cache-control")).toBe("no-store");
     expect(await fragment.text()).toContain("Pair a computer");

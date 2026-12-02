@@ -23,10 +23,12 @@ function fixture() {
 describe("live floor", () => {
   it("keeps concurrent jobs and computer identities distinct, and freezes offline elapsed time", () => {
     const html = renderFloor(FloorState.parse(fixture()), now);
-    expect(html).toContain("3</strong> active");
-    expect(html).toContain("1</strong> need input");
+    expect(html).toContain('Active jobs <span class="section-count">2</span>');
+    expect(html).toContain("1 needs input");
     expect(html).toContain("Concurrent task");
-    expect(html).toContain("2 active jobs");
+    expect(html).toContain('data-computer="two"');
+    expect(html).toContain('data-key="[&quot;one&quot;,&quot;same&quot;]"');
+    expect(html).toContain('data-key="[&quot;two&quot;,&quot;same&quot;]"');
     expect(html).toContain("1m 0s");
     expect(html).toContain("0m 5s");
     expect(html).toContain("Computer offline");
@@ -49,11 +51,15 @@ describe("live floor", () => {
     task.state = "completed";
     task.task = '<img src=x onerror="alert(1)">';
     task.dir = '/repo/" onmouseover="alert(1)';
+    data.activity[0]!.job = "second";
     data.activity[0]!.line = "<script>alert(1)</script>";
-    const html = renderFloor(FloorState.parse(data), now);
+    const parsed = FloorState.parse(data);
+    parsed.jobs[0]!.result = { summary: "<svg onload=alert(1)>", files: [] };
+    const html = renderFloor(parsed, now);
     expect(html).toContain("Completed");
     expect(html).toContain("&lt;img");
     expect(html).toContain("&lt;script&gt;");
+    expect(html).toContain("&lt;svg onload=alert(1)&gt;");
     expect(html).not.toContain("<script>");
     expect(html).not.toContain('<img src=x onerror="alert(1)">');
   });

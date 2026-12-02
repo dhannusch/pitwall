@@ -20,3 +20,7 @@ for tool, name in [('claude', 'claude-code'), ('codex', 'codex')]:
 lines.append('} as const;')
 (root / 'logos.ts').write_text('\n'.join(lines) + '\n')
 ```
+
+# Pitwall identity
+
+The owner approved the charcoal header, Sora semibold wordmark and Twin Turn mark on 2026-12-01. `pitwall.svg` is the original editable symbol. `sora-600.ttf` is Sora 600 from Google Fonts, licensed under the adjacent `sora-LICENSE.txt`. `../identity.ts` embeds these local assets so the page needs no font service. The decision record and provenance are in `docs/brand/pitwall/brand-pack/`.

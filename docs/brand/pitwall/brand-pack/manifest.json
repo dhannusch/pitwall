@@ -7,7 +7,7 @@
       "source": "authored-directly",
       "creator": "project design production pass",
       "date": "2026-12-01",
-      "status": "proposed",
+      "status": "approved",
       "sha256": "e67c8434a1bfd4d7c638b3886fed842affd0d2e0abcb01306bb02a33109659ff"
     },
     {
@@ -35,7 +35,7 @@
       "weight": 600,
       "license": "SIL Open Font License 1.1",
       "source": "https://fonts.googleapis.com/css2?family=Sora:wght@600&display=swap",
-      "status": "proposed",
+      "status": "approved",
       "sha256": "4e79171a1720d04b72eb68bd7604f85888c31c05bb6b432147d4524e9439af30"
     }
   ]
