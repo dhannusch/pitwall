@@ -2,10 +2,12 @@
   "date": "2026-12-04",
   "worker": "pitwall-review-5c5d05",
   "url": "https://pitwall-review-5c5d05.dhannusch.workers.dev",
-  "source": "0eab81e",
-  "version": "dbe2c84d-8e1a-4f43-a8b8-d6180e734ed5",
+  "source": "1fc400f",
+  "version": "65d26376-4ea7-4cea-af13-64e8ab9565aa",
   "ownerApprovedDeployment": true,
-  "grokCheck": "pending-final-oauth-consent",
+  "grokCheck": "pending-browser-origin-authorization",
   "pairingOwnerApproved": true,
-  "pairing": "passed"
+  "pairing": "passed",
+  "grokConnection": "connected",
+  "oauthGrantOwnerApproved": true
 }

@@ -36,13 +36,17 @@ Browser review covered connector management and consent at 1280px and 390px, lig
 
 A Wrangler dry run built the review Worker successfully. Prepared deployment configuration is `/tmp/pitwall-p14-review-config.json`. The existing admin secret remains in `/tmp/pitwall-p11-secrets.json`, mode 0600. Never print or commit it. Build log: `/tmp/pitwall-p14-build.log`.
 
-The local review is http://127.0.0.1:64421/connectors. Private one-time sign-in metadata is `/tmp/pitwall-p14-review.json`, mode 0600. The owner approved deployment on 2026-12-04. Source `0eab81e` is deployed to the isolated review Worker, version `dbe2c84d-8e1a-4f43-a8b8-d6180e734ed5`.
+The local review is http://127.0.0.1:64421/connectors. Private one-time sign-in metadata is `/tmp/pitwall-p14-review.json`, mode 0600. The owner approved deployment on 2026-12-04. Source `1fc400f` is deployed to the isolated review Worker, version `65d26376-4ea7-4cea-af13-64e8ab9565aa`.
 
 Public health and OAuth discovery returned 200. Unauthenticated MCP returned 401; the advertised resource and issuer match the review origin, with PKCE S256.
 
 The owner specifically approved pairing `pitwall-p13-check` and its signed-in Codex worker to the public review dashboard for tiny Grok test jobs. Pairing succeeded and Codex reported ready. Grok's real custom connector registered an OAuth client and opened the correct Pitwall consent screen, with callback origin `https://grok.com` and read/job permissions. No folder-management permission was requested.
 
-The final browser access-grant confirmation is pending. The owner was asked whether to click Connect on that exact consent. The current Chrome tabs are preserved for handoff, and the screen is recorded in `grok-consent-public.jpg`. After confirmation, finish the OAuth callback, have Grok start one tiny Codex job, and verify it appears on the floor. Private review metadata is `/tmp/pitwall-p14-public.json`, mode 0600. Never print or commit its one-time sign-in link. Do not land P14 or start P15 before that check passes.
+The owner approved the final Grok read/job grant. The first browser submission exposed a CSP issue: Chrome applied the consent page's same-origin form policy to the redirect back to Grok. The fix permits only the registered callback origin on that consent page; other forms retain their same-origin policy. Typecheck, all 436 tests and the callback regression passed. The fix was deployed to the approved review Worker. The incomplete grant was revoked, then a fresh OAuth flow completed. Grok now shows **Pitwall review** as **Connected**. Evidence is `grok-connected.jpg`.
+
+The final Grok chat/job check is still pending. Automatic approval review blocked further browser control of `https://grok.com` because the signed-in origin itself needs explicit authorization. The owner has been asked to allow a new Grok test chat and one tiny Pitwall/Codex job, or to run that chat step themselves. Do not bypass the browser-origin block through another surface or API. P14 remains unmerged, and P15 has not started.
+
+Current public source is `1fc400f`, version `65d26376-4ea7-4cea-af13-64e8ab9565aa`. Callback test logs: `/tmp/pitwall-p14-callback-typecheck.log`, `/tmp/pitwall-p14-callback-tests.log`, `/tmp/pitwall-p14-callback-full-tests.log`. Deployment log: `/tmp/pitwall-p14-callback-deploy.log`.
 
 Sources used for interoperability:
 
