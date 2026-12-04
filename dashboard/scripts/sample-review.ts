@@ -1,10 +1,12 @@
 // Runs the real dashboard locally with sample data for browser review. No CLI runs and nothing is deployed.
-// One paired computer streams sample jobs, a thread and a transcript. A second paired computer stays offline.
+// One paired computer streams sample jobs, a thread and a transcript, and answers Loadout saves.
+// A second paired computer stays offline.
 // Usage: node dashboard/scripts/sample-review.ts. It prints a one-time sign-in link, then runs until Ctrl-C.
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
+import type { ItemState, Loadout, LoadoutSkill } from "@pitwall/protocol";
 import { approve, signIn, wranglerDev } from "./dev.ts";
 
 const adminKey = randomBytes(24).toString("hex");
@@ -52,21 +54,123 @@ const messages = [
 ];
 const transcript = "user: Add retries to webhook delivery in bridge/webhook.ts\n\nassistant: I'll read the sender first.\n\ntool: npm test -- bridge\n  PASS bridge/webhook.test.ts (12 tests)\n\nassistant: Added exponential backoff with three attempts. A 410 response stops retries for that hook.\n";
 
+// Studio Mac's saved loadout. The fake daemon below reports Codex's AGENTS.md as edited by hand
+// (one added line) and the second skill as missing on Codex, then converges like the real one.
+const instructions = [
+  "Write clear code that a reviewer can follow.",
+  "Read the project's AGENTS.md before changing anything.",
+  "Run the checks the project names before you finish.",
+  "Keep each commit to one change.",
+  "Never push or deploy without the owner's yes.",
+  "Say what changed and how you checked it.",
+].join("\n");
+const handEdited = instructions.replace("finish.\n", "finish.\nKeep replies to the hiring agent under 200 words.\n");
+const hex = (text: string, algorithm = "sha256") => createHash(algorithm).update(text).digest("hex");
+const sampleSkill = (repo: string, path: string, description: string, files: number, bytes: number): LoadoutSkill => ({
+  name: path.split("/").at(-1)!, description, files, bytes, digest: hex(repo + path), source: { repo, path, commit: hex(repo + path, "sha1") },
+});
+const loadout: Omit<Loadout, "revision"> = {
+  instructions,
+  skills: [
+    sampleSkill("anthropics/skills", "skills/pdf", "Reads, fills and merges PDF files.", 6, 18_432),
+    sampleSkill("anthropics/skills", "skills/webapp-testing", "Checks a local web app in a real browser.", 4, 9_216),
+  ],
+  mcpServers: [{ name: "playwright", command: "npx", args: ["@playwright/mcp@0.0.41"] }],
+  defaults: { claude: { model: "opus", permissions: "bypass" }, codex: { permissions: "workspace-write" } },
+};
+const efforts = { claude: ["low", "medium", "high", "max"], codex: ["low", "medium", "high", "xhigh"] };
+const probes = {
+  claude: { version: "2.1.104", model: { value: "Sonnet 4.6", from: "Claude Code default" }, effort: { value: "High", from: "Claude Code default" },
+    models: [{ id: "default", label: "Sonnet 4.6", efforts: efforts.claude }, { id: "opus", label: "Opus 4.6", efforts: efforts.claude }, { id: "haiku", label: "Haiku 4.5", efforts: efforts.claude }] },
+  codex: { version: "0.172.0", model: { value: "gpt-6.1-sol", from: "~/.codex/config.toml" }, effort: { value: "Medium", from: "~/.codex/config.toml" },
+    models: [{ id: "gpt-6.2-sol", label: "gpt-6.2-sol", efforts: efforts.codex }, { id: "gpt-6.1-sol", label: "gpt-6.1-sol", efforts: efforts.codex }] },
+};
+const describedSkills: Record<string, string> = { "release-checks": "Checks a release before handing it over.", docx: "Reads and writes Word documents." };
+
+type OnDisk = { state: ItemState; path: string; version: string; text?: string };
+const tools = ["claude", "codex"] as const;
+const instructionPaths = { claude: "~/.pitwall/loadout/claude/CLAUDE.md", codex: "~/.pitwall/loadout/codex/AGENTS.md" };
+const packagePath = (skill: LoadoutSkill) => `~/.pitwall/loadout/skills/${skill.name}-${skill.source.commit.slice(0, 7)}-${skill.digest.slice(0, 8)}`;
+
+/** Answers loadout.apply and loadout.resolve the way the daemon does, without touching any file. */
+function fakeLoadoutDaemon(send: (frame: Record<string, unknown>) => void) {
+  let revision = 0, applied = 0, progress: { done: number; total: number } | undefined;
+  let disk = new Map<string, OnDisk>();
+  const report = () => send({ type: "loadout.status", status: {
+    revision, applied, progress, checkedAt: new Date().toISOString(), tools: probes,
+    items: [...disk].map(([key, file]) => {
+      const [item, tool] = key.split("|");
+      return { item, tool, state: file.state, path: file.path, ...(file.text === undefined ? {} : { text: file.text }) };
+    }),
+  } });
+  return {
+    apply(next: Loadout, restore: string[]) {
+      if (next.revision <= revision) return report();
+      revision = next.revision;
+      const wanted = new Map<string, Omit<OnDisk, "state">>();
+      for (const tool of tools) {
+        if (next.instructions) wanted.set(`instructions|${tool}`, { path: instructionPaths[tool], version: hex(next.instructions) });
+        for (const skill of next.skills) wanted.set(`skill:${skill.name}|${tool}`, { path: packagePath(skill), version: skill.digest });
+      }
+      if (applied === 0) {
+        disk = new Map([...wanted].map(([key, file]) => [key, { ...file, state: "synced" as ItemState }]));
+        disk.set("instructions|codex", { ...wanted.get("instructions|codex")!, state: "edited", text: handEdited });
+        disk.set(`skill:${next.skills[1]!.name}|codex`, { ...wanted.get(`skill:${next.skills[1]!.name}|codex`)!, state: "missing" });
+        applied = revision;
+        return report();
+      }
+      const work: string[] = [];
+      disk = new Map([...wanted].map(([key, want]) => {
+        const have = disk.get(key);
+        const item = key.split("|")[0]!;
+        const kept = item === "instructions" && have?.text === next.instructions;
+        if (have?.state === "edited" && !restore.includes(item) && !kept) return [key, have];
+        if (have?.state === "synced" && have.version === want.version) return [key, have];
+        work.push(key);
+        return [key, { ...want, state: "applying" as ItemState }];
+      }));
+      if (work.length === 0) { applied = revision; return report(); }
+      const total = work.length;
+      progress = { done: 0, total };
+      report();
+      work.forEach((key, i) => setTimeout(() => {
+        if (next.revision !== revision) return;
+        disk.set(key, { ...disk.get(key)!, state: "synced" });
+        progress = i + 1 === total ? undefined : { done: i + 1, total };
+        if (i + 1 === total) applied = revision;
+        report();
+      }, 700 * (i + 1)));
+    },
+    resolve(request: string, url: string) {
+      const folder = url.match(/^https:\/\/github\.com\/([A-Za-z0-9-]+\/[A-Za-z0-9._-]+)\/tree\/[^/]+\/(.+?)\/?$/);
+      const name = folder?.[2]?.split("/").at(-1)?.toLowerCase().replace(/[^a-z0-9-]/g, "-");
+      const result = url.includes("bad") ? { ok: false, error: "GitHub has no folder at that path on that branch." }
+        : !folder || !name ? { ok: false, error: "Use a public GitHub folder URL, such as https://github.com/owner/repo/tree/main/skills/name." }
+          : { ok: true, skill: { ...sampleSkill(folder[1]!, folder[2]!, describedSkills[name] ?? `Pinned from ${folder[1]}.`, 4, 9_216), name } };
+      setTimeout(() => send({ type: "loadout.resolved", request, result }), 900);
+    },
+  };
+}
+
 const online = await pairComputer("Studio Mac");
 await pairComputer("Build box");
 let seq = 0, stopping = false, link: WebSocket | undefined;
+const sendLink = (frame: Record<string, unknown>) => { if (link?.readyState === WebSocket.OPEN) link.send(JSON.stringify({ ...frame, seq: ++seq })); };
+const daemonLoadout = fakeLoadoutDaemon(sendLink);
 // Reconnects when wrangler reloads the Worker after a source edit. Every frame is idempotent.
 async function connect(): Promise<void> {
   const socket = link = new WebSocket(`${origin.replace(/^http/, "ws")}/link`, { headers: { authorization: `Bearer ${online.key}` } } as never);
   await new Promise((resolve, reject) => { socket.onopen = resolve; socket.onerror = reject; });
-  const send = (frame: Record<string, unknown>) => socket.send(JSON.stringify({ ...frame, seq: ++seq }));
-  for (const worker of workers) send({ type: "worker.update", worker });
-  for (const job of jobs) send({ type: "job.upsert", job });
-  events.forEach(([job, minutes, kind, line], i) => send({ type: "event.append", event: { id: `e${i}`, job, at: at(minutes), kind, line } }));
-  for (const message of messages) send({ type: "message.append", message });
+  for (const worker of workers) sendLink({ type: "worker.update", worker });
+  for (const job of jobs) sendLink({ type: "job.upsert", job });
+  events.forEach(([job, minutes, kind, line], i) => sendLink({ type: "event.append", event: { id: `e${i}`, job, at: at(minutes), kind, line } }));
+  for (const message of messages) sendLink({ type: "message.append", message });
   socket.onmessage = ({ data }) => {
-    const command = JSON.parse(String(data)) as { type: string; seq: number; job?: string; stream?: string };
+    const command = JSON.parse(String(data)) as { type: string; seq: number; job?: string; stream?: string; loadout?: Loadout; restore?: string[]; request?: string; url?: string };
     if (command.type === "ack") return;
+    // The daemon applies loadout messages by revision and request id, so it never acks them.
+    if (command.type === "loadout.apply") return daemonLoadout.apply(command.loadout!, command.restore ?? []);
+    if (command.type === "loadout.resolve") return daemonLoadout.resolve(command.request!, command.url!);
     socket.send(JSON.stringify({ type: "ack", upTo: command.seq }));
     if (command.type === "transcript.open") socket.send(JSON.stringify({ type: "transcript.data", stream: command.stream, job: command.job, text: transcript, done: true }));
   };
@@ -74,9 +178,12 @@ async function connect(): Promise<void> {
 }
 function retry(): void { if (!stopping) setTimeout(() => connect().catch(retry), 500); }
 await connect();
+const saved = await fetch(`${origin}/api/loadout/save`, { method: "POST", headers: { origin, cookie, "content-type": "application/json" },
+  body: JSON.stringify({ daemon: online.daemonId, base: 0, loadout, restore: [] }) });
+if (!saved.ok) throw new Error(`saving the sample loadout failed with ${saved.status}`);
 
 const { url } = await (await fetch(origin + "/api/sign-in-link", { method: "POST", headers: { authorization: `Bearer ${adminKey}` } })).json() as { url: string };
-console.log(JSON.stringify({ origin, signIn: url, job: `${origin}/job?daemon=${encodeURIComponent(online.daemonId)}&job=job-188` }));
+console.log(JSON.stringify({ origin, signIn: url, job: `${origin}/job?daemon=${encodeURIComponent(online.daemonId)}&job=job-188`, loadout: `${origin}/loadout?daemon=${encodeURIComponent(online.daemonId)}` }));
 await new Promise<void>(resolve => { process.once("SIGINT", resolve); process.once("SIGTERM", resolve); });
 stopping = true;
 link?.close();
