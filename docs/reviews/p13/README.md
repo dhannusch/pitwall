@@ -30,6 +30,6 @@ Browser checks: desktop dark at 1280px; phone light and dark at 390px. Phone wid
 - The next real Codex job returned the requested `SIGNIN-OK` marker.
 - The scan found no known token patterns in Pitwall-owned database records or daemon logs. It never read a tool's credential files.
 
-The owner reported an OpenAI session-ended redirect loop on iPhone before confirming a successful sign-in. Which browser completed the successful attempt is awaiting clarification. Device sign-in recovery passed; do not claim the iPhone path passed until that is confirmed. The successful dashboard state is captured in `sign-in-success.jpg`.
+The owner confirmed the successful sign-in happened on their iPhone. The required P13 phone recovery check passed. The owner had reported an OpenAI session-ended redirect loop before the successful attempt; its cause was not established. The successful dashboard state is captured in `sign-in-success.jpg`.
 
 Local helper metadata is `/tmp/pitwall-p13-review.json`, mode 0600. It includes a one-time dashboard link, so do not commit or print it. The helper log is `/tmp/pitwall-p13-live.log`. No public deployment was changed. The owner must review before P13 lands.
