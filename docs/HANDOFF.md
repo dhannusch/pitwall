@@ -25,7 +25,12 @@ Typecheck and all 274 tests pass on `main` (protocol 25, daemon 216, dashboard 3
 
 Branch `codex/p12-loadout`. Only a design exists so far: an interactive preview at `http://127.0.0.1:4173/loadout/` (source `docs/mockups/floor/loadout/`) and a behavior proposal in its README. Nothing that writes files is built.
 
-Status: Claude Code took over from Codex on 2026-12-03 at the owner's request. The owner found the first preview generic. Claude proposed a redesign that shows Loadout as a mirror of the computer: one grid of items by tool, each cell showing in sync, edited here, missing or will install, with drift shown as a real diff. It waits on the owner's pick. The behavior proposal (convergence contract, skill revisions, drift handling) is sound and should carry over.
+Status: Claude Code took over from Codex on 2026-12-03 at the owner's request. The owner found the first preview generic. Claude proposed a redesign that shows Loadout as a mirror of the computer: one grid of items by tool, each cell showing in sync, edited here, missing or will install, with drift shown as a real diff. The owner approved that layout.
+
+**New material, approved 2026-12-03.** The owner found the existing colors and components too basic and picked a new material from Claude's design canvas (https://claude.ai/artifact/Vf9qhYgYusw4fJguLcZiLa, artboards "Loadout · new material" and "Component kit"). Light theme is **Frost**, dark theme is **Night**. It replaces the lavender light theme and the flat charcoal dark theme across the whole app, not only Loadout. Key traits: light from above, raised tiles in recessed wells, a dark icon rail, light 300-weight numerals, pill buttons with inner highlights, status lights with soft halos, small keycap chips, fine diagonal hatching for pending items, Geist and Geist Mono text, the approved Sora wordmark and mark.
+
+- Frost: ground #D5DDE5, frame #E6EBF0, well #DCE3EA, raised #F5F7F9, text #141C2B, muted #5B6778, ink #141B2D, ok #22A565, warn #D8891F, miss #D6454A, pending #3E63F5.
+- Night: ground #0E0F0E, frame #181918, well #121312, raised #212221, text #EDEDE8, muted #9C9C95, ink #EDEDE8, ok #9BD94A, warn #F0B14E, miss #F06B6B, accent #DDF247. The behavior proposal (convergence contract, skill revisions, drift handling) is sound and should carry over.
 
 To finish P12 after the design is agreed: build per PLAN.md, pass the repeated-apply and interrupted-apply tests, and the fresh-container check with two skills and one MCP server used by both tools. Then ask for owner review.
 
