@@ -1,7 +1,7 @@
 import { PushStore } from "./push/store.ts";
 import { z } from "zod";
 import { DurableObject } from "cloudflare:workers";
-import { parseDaemonMessage, parseTranscriptFrame, type DashboardMessage, type Worker } from "@pitwall/protocol";
+import { parseDaemonMessage, parseTranscriptFrame, type DashboardMessage, type ItemKey, type Loadout, type Worker } from "@pitwall/protocol";
 import { bearer, json, normalizeCode, randomCode, randomToken, sha256Hex } from "./util.ts";
 
 export interface Env {
@@ -14,6 +14,8 @@ const SESSION_TTL_MS = 90 * 24 * 3600_000;
 const PAIRING_TTL_MS = 10 * 60_000;
 const OPEN_PAIRINGS = 10;
 const DAY_MS = 24 * 3600_000;
+const RESOLUTION_TTL_MS = 3600_000;
+const RUNNING = "('submitted', 'working', 'input-required')";
 
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS job_commands (seq INTEGER PRIMARY KEY AUTOINCREMENT, daemon TEXT NOT NULL, job TEXT NOT NULL, UNIQUE(daemon, job)) STRICT;
@@ -47,6 +49,11 @@ CREATE TABLE IF NOT EXISTS events (
   PRIMARY KEY (daemon, id)
 ) STRICT;
 CREATE INDEX IF NOT EXISTS events_by_job ON events (daemon, job);
+CREATE TABLE IF NOT EXISTS loadouts (daemon TEXT PRIMARY KEY, data TEXT NOT NULL, restore TEXT NOT NULL, saved_at INTEGER NOT NULL) STRICT;
+CREATE TABLE IF NOT EXISTS loadout_status (daemon TEXT PRIMARY KEY, data TEXT NOT NULL, received_at INTEGER NOT NULL) STRICT;
+CREATE TABLE IF NOT EXISTS loadout_resolutions (
+  request TEXT PRIMARY KEY, daemon TEXT NOT NULL, result TEXT, created_at INTEGER NOT NULL
+) STRICT;
 `;
 
 type PairingRow = { name: string; expires_at: number; approved_at: number | null; claimed_at: number | null };
@@ -58,6 +65,11 @@ const pairingState = (p: PairingRow, now: number): PairingState =>
 export type Pairing = { code: string; claim: string; expiresAt: number };
 export type Approval = { ok: true; name: string } | { ok: false; reason: "unknown" | "expired" | "used" };
 export type Claim = { status: "waiting" } | { status: "paired"; daemonId: string; key: string } | { status: "gone" };
+
+export type SavedLoadout = { loadout: Loadout; restore: ItemKey[]; savedAt: number };
+export type LoadoutSave = { status: 200; revision: number } | { status: 404 | 409 | 503; error: string };
+export type ResolveStart = { status: 202; request: string } | { status: 404 | 503; error: string };
+export type ResolutionState = { state: "pending" } | { state: "done"; result: unknown };
 
 export type DaemonView = {
   id: string;
@@ -74,6 +86,9 @@ const Viewer = z.object({ daemon: z.string(), job: z.string(), stream: z.string(
 type Viewer = z.infer<typeof Viewer>;
 
 const ack = (upTo: number) => JSON.stringify({ type: "ack", upTo } satisfies DashboardMessage);
+// The daemon applies a revision once and treats a repeat as a no-op, so these need no ack.
+const applyFrame = ({ loadout, restore }: SavedLoadout) =>
+  JSON.stringify({ type: "loadout.apply", seq: 1, loadout, restore } satisfies DashboardMessage);
 
 const seqOf = (raw: unknown): number | undefined => {
   const seq = typeof raw === "object" && raw !== null && "seq" in raw ? raw.seq : undefined;
@@ -271,6 +286,9 @@ export class Owner extends DurableObject<Env> {
     for (const pending of this.#all<{ seq: number; job: string }>("SELECT seq, job FROM job_commands WHERE daemon = ? ORDER BY seq", daemon.id)) {
       server.send(JSON.stringify({ type: "job.stop", seq: pending.seq, job: pending.job }));
     }
+    // Delivers a save the daemon missed while offline. A revision it already has changes nothing.
+    const saved = this.#savedLoadout(daemon.id);
+    if (saved !== null) server.send(applyFrame(saved));
     // A reconnect gets new readers only when the browser explicitly reopens the stream.
     for (const viewer of this.ctx.getWebSockets(`viewer:${daemon.id}`)) viewer.close(1012, "Computer reconnected");
     this.#sql.exec("UPDATE daemons SET last_seen_at = ? WHERE id = ?", Date.now(), daemon.id);
@@ -423,6 +441,22 @@ export class Owner extends DurableObject<Env> {
           break;
         case "transcript.chunk":
           break;
+        case "loadout.status":
+          this.#sql.exec(
+            "INSERT INTO loadout_status (daemon, data, received_at) VALUES (?, ?, ?) ON CONFLICT DO UPDATE SET data = excluded.data, received_at = excluded.received_at",
+            daemon,
+            JSON.stringify(message.status),
+            now,
+          );
+          break;
+        case "loadout.resolved":
+          this.#sql.exec(
+            "UPDATE loadout_resolutions SET result = ? WHERE request = ? AND daemon = ?",
+            JSON.stringify(message.result),
+            message.request,
+            daemon,
+          );
+          break;
       }
       this.#sql.exec("UPDATE daemons SET acked_seq = ?, last_seen_at = ? WHERE id = ?", message.seq, now, daemon);
     });
@@ -464,7 +498,83 @@ export class Owner extends DurableObject<Env> {
     await this.#schedulePush();
   }
 
+  // ---- loadout --------------------------------------------------------------------
+
+  #savedLoadout(daemon: string): SavedLoadout | null {
+    const row = this.#one<{ data: string; restore: string; saved_at: number }>(
+      "SELECT data, restore, saved_at FROM loadouts WHERE daemon = ?",
+      daemon,
+    );
+    return row && { loadout: JSON.parse(row.data) as Loadout, restore: JSON.parse(row.restore) as ItemKey[], savedAt: row.saved_at };
+  }
+
+  #link(daemon: string): WebSocket | undefined {
+    return this.ctx.getWebSockets(daemon)[0];
+  }
+
+  /**
+   * Saves the next revision only when the page saw the current one and the computer is online,
+   * so a stale page never overwrites a newer save and a save is never left undelivered.
+   */
+  saveLoadout(daemon: string, base: number, body: Omit<Loadout, "revision">, restore: ItemKey[]): LoadoutSave {
+    if (!this.#one("SELECT id FROM daemons WHERE id = ?", daemon)) return { status: 404, error: "No computer with that id." };
+    const current = this.#savedLoadout(daemon)?.loadout.revision ?? 0;
+    if (base !== current) return { status: 409, error: "This loadout was saved from another page. Showing the latest." };
+    const link = this.#link(daemon);
+    if (!link) return { status: 503, error: "This computer is offline. Save again when it reconnects." };
+    const saved: SavedLoadout = { loadout: { ...body, revision: base + 1 }, restore, savedAt: Date.now() };
+    this.#sql.exec(
+      "INSERT INTO loadouts (daemon, data, restore, saved_at) VALUES (?, ?, ?, ?) ON CONFLICT DO UPDATE SET data = excluded.data, restore = excluded.restore, saved_at = excluded.saved_at",
+      daemon,
+      JSON.stringify(saved.loadout),
+      JSON.stringify(saved.restore),
+      saved.savedAt,
+    );
+    link.send(applyFrame(saved));
+    return { status: 200, revision: saved.loadout.revision };
+  }
+
+  /** Asks the daemon to pin a skill URL. The page polls `resolution` for the answer. */
+  resolveSkill(daemon: string, url: string): ResolveStart {
+    if (!this.#one("SELECT id FROM daemons WHERE id = ?", daemon)) return { status: 404, error: "No computer with that id." };
+    const link = this.#link(daemon);
+    if (!link) return { status: 503, error: "This computer is offline. Add the skill when it reconnects." };
+    const request = crypto.randomUUID();
+    const now = Date.now();
+    this.#sql.exec("DELETE FROM loadout_resolutions WHERE created_at < ?", now - RESOLUTION_TTL_MS);
+    this.#sql.exec("INSERT INTO loadout_resolutions (request, daemon, created_at) VALUES (?, ?, ?)", request, daemon, now);
+    link.send(JSON.stringify({ type: "loadout.resolve", seq: 1, request, url } satisfies DashboardMessage));
+    return { status: 202, request };
+  }
+
+  resolution(daemon: string, request: string): ResolutionState | null {
+    const row = this.#one<{ result: string | null }>(
+      "SELECT result FROM loadout_resolutions WHERE request = ? AND daemon = ?",
+      request,
+      daemon,
+    );
+    if (row === null) return null;
+    return row.result === null ? { state: "pending" } : { state: "done", result: JSON.parse(row.result) };
+  }
+
   // ---- reads for the owner --------------------------------------------------------
+
+  /** One computer's loadout as saved and as its daemon last reported it, or null for an unknown id. */
+  loadoutState(daemon: string | null) {
+    const daemons = this.#all<{ id: string; name: string }>("SELECT id, name FROM daemons ORDER BY paired_at")
+      .map((d) => ({ ...d, connected: this.#link(d.id) !== undefined }));
+    if (daemon !== null && !daemons.some((d) => d.id === daemon)) return null;
+    const selected = daemon ?? (daemons.find((d) => d.connected) ?? daemons[0])?.id ?? null;
+    if (selected === null) return { daemons, daemon: null, saved: null, status: null, running: 0 };
+    const status = this.#one<{ data: string }>("SELECT data FROM loadout_status WHERE daemon = ?", selected);
+    // Jobs started outside Pitwall never got a loadout, so they are not counted as keeping one.
+    const running = this.#one<{ n: number }>(
+      `SELECT count(*) AS n FROM jobs WHERE daemon = ? AND json_extract(data, '$.state') IN ${RUNNING}
+        AND coalesce(json_extract(data, '$.untracked'), 0) = 0`,
+      selected,
+    )?.n ?? 0;
+    return { daemons, daemon: selected, saved: this.#savedLoadout(selected), status: status && (JSON.parse(status.data) as unknown), running };
+  }
 
   /** One short activity line per job. Full transcripts never enter this projection. */
   floorState() {

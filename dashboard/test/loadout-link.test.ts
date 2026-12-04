@@ -1,0 +1,125 @@
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { openLink, pairDaemon, signIn, startDashboard, type Dashboard } from "./harness.ts";
+
+let dashboard: Dashboard, origin: string, cookie: string;
+beforeAll(async () => { dashboard = await startDashboard(); origin = dashboard.origin; cookie = await signIn(origin); });
+afterAll(() => dashboard?.server.close());
+
+const skill = {
+  name: "pdf", description: "Reads PDFs.", digest: "d".repeat(64), files: 3, bytes: 2048,
+  source: { repo: "anthropics/skills", path: "skills/pdf", commit: "a".repeat(40) },
+};
+const body = {
+  instructions: "Run the tests.\nSay what changed.",
+  skills: [skill],
+  mcpServers: [{ name: "playwright", command: "npx", args: ["@playwright/mcp@0.0.41"] }],
+  defaults: { claude: { model: "opus", permissions: "bypass" }, codex: { permissions: "workspace-write" } },
+};
+const status = {
+  revision: 1, applied: 1, checkedAt: "2026-12-03T12:00:00.000Z",
+  tools: {
+    claude: { version: "2.1.104", model: { value: "Sonnet 4.6", from: "Claude Code default" }, effort: null, models: [] },
+    codex: { version: "0.172.0", model: { value: "gpt-6.1-sol", from: "~/.codex/config.toml" }, effort: null, models: [] },
+  },
+  items: [{ item: "instructions", tool: "codex", state: "edited", path: "~/.pitwall/loadout/codex/AGENTS.md", text: "Run the tests.\nBe brief.\nSay what changed." }],
+};
+
+const post = (path: string, payload: unknown, headers: Record<string, string> = { origin }) =>
+  fetch(`${origin}${path}`, { method: "POST", headers: { cookie, "content-type": "application/json", ...headers }, body: JSON.stringify(payload) });
+const save = (daemon: string, base: number, restore: string[] = []) => post("/api/loadout/save", { daemon, base, loadout: body, restore });
+const resolution = (daemon: string, request: string) =>
+  fetch(`${origin}/api/loadout/resolution?${new URLSearchParams({ daemon, request })}`, { headers: { cookie } });
+
+describe("saving a loadout", () => {
+  it("raises the revision and sends it to the connected computer, again on every reconnect", async () => {
+    const { daemonId, key } = await pairDaemon(origin, cookie);
+    const link = await openLink(origin, key);
+    expect(await link.next()).toEqual({ type: "ack", upTo: 0 });
+
+    const first = await save(daemonId, 0);
+    expect(first.status).toBe(200);
+    expect(await first.json()).toEqual({ revision: 1 });
+    expect(await link.next()).toEqual({ type: "loadout.apply", seq: 1, loadout: { ...body, revision: 1 }, restore: [] });
+
+    const second = await save(daemonId, 1, ["instructions"]);
+    expect(await second.json()).toEqual({ revision: 2 });
+    expect(await link.next()).toMatchObject({ type: "loadout.apply", loadout: { revision: 2 }, restore: ["instructions"] });
+    await link.close();
+
+    const again = await openLink(origin, key);
+    expect(await again.next()).toEqual({ type: "ack", upTo: 0 });
+    expect(await again.next()).toMatchObject({ type: "loadout.apply", loadout: { revision: 2 }, restore: ["instructions"] });
+    await again.close();
+  });
+
+  it("refuses a save from a stale page and keeps the newer one", async () => {
+    const { daemonId, key } = await pairDaemon(origin, cookie);
+    const link = await openLink(origin, key);
+    await link.next();
+    expect((await save(daemonId, 0)).status).toBe(200);
+    await link.next();
+
+    const stale = await save(daemonId, 0, ["instructions"]);
+    expect(stale.status).toBe(409);
+    expect(await stale.json()).toEqual({ error: expect.stringContaining("another page") });
+    await link.close();
+
+    const again = await openLink(origin, key);
+    await again.next();
+    expect(await again.next()).toMatchObject({ type: "loadout.apply", loadout: { revision: 1 }, restore: [] });
+    await again.close();
+  });
+
+  it("saves nothing while the computer is offline", async () => {
+    const { daemonId, key } = await pairDaemon(origin, cookie);
+    const offline = await save(daemonId, 0);
+    expect(offline.status).toBe(503);
+    expect(await offline.json()).toEqual({ error: expect.stringContaining("offline") });
+
+    const link = await openLink(origin, key);
+    expect(await link.next()).toEqual({ type: "ack", upTo: 0 });
+    // The next frame is the ack for this status, so no saved loadout was sent on connect.
+    link.send({ type: "loadout.status", seq: 1, status });
+    expect(await link.next()).toEqual({ type: "ack", upTo: 1 });
+    expect(await (await save(daemonId, 0)).json()).toEqual({ revision: 1 });
+    await link.close();
+  });
+
+  it("refuses unknown computers, invalid loadouts, other origins, large bodies and signed-out callers", async () => {
+    const { daemonId } = await pairDaemon(origin, cookie);
+    expect((await save("no-such-computer", 0)).status).toBe(404);
+    const invalid = await post("/api/loadout/save", { daemon: daemonId, base: 0, loadout: { ...body, mcpServers: [{ name: "a b", command: "x", args: [] }] }, restore: [] });
+    expect(invalid.status).toBe(400);
+    expect(await invalid.json()).toEqual({ error: "Use letters, digits, dashes and underscores." });
+    expect((await post("/api/loadout/save", { daemon: daemonId, base: 0, loadout: body, restore: [] }, { origin: "https://elsewhere.test" })).status).toBe(403);
+    expect((await post("/api/loadout/save", { daemon: daemonId, base: 0, loadout: body, restore: [] }, {})).status).toBe(403);
+    const large = await post("/api/loadout/save", { daemon: daemonId, base: 0, loadout: { ...body, instructions: "x".repeat(300_000) }, restore: [] });
+    expect(large.status).toBe(413);
+    const signedOut = await fetch(`${origin}/api/loadout/save`, { method: "POST", headers: { origin }, body: "{}" });
+    expect(signedOut.status).toBe(401);
+  });
+});
+
+describe("resolving a skill", () => {
+  it("asks the computer and hands its answer to the page", async () => {
+    const { daemonId, key } = await pairDaemon(origin, cookie);
+    const url = "https://github.com/anthropics/skills/tree/main/skills/pdf";
+    expect((await post("/api/loadout/resolve", { daemon: daemonId, url })).status).toBe(503);
+
+    const link = await openLink(origin, key);
+    await link.next();
+    const started = await post("/api/loadout/resolve", { daemon: daemonId, url });
+    expect(started.status).toBe(202);
+    const { request } = (await started.json()) as { request: string };
+    expect(await link.next()).toEqual({ type: "loadout.resolve", seq: 1, request, url });
+    expect(await (await resolution(daemonId, request)).json()).toEqual({ state: "pending" });
+
+    link.send({ type: "loadout.resolved", seq: 1, request, result: { ok: true, skill } });
+    expect(await link.next()).toEqual({ type: "ack", upTo: 1 });
+    expect(await (await resolution(daemonId, request)).json()).toEqual({ state: "done", result: { ok: true, skill } });
+
+    const { daemonId: other } = await pairDaemon(origin, cookie);
+    expect((await resolution(other, request)).status).toBe(404);
+    await link.close();
+  });
+});

@@ -8,6 +8,7 @@ import { bearer, json, safeEqual } from "./util.ts";
 import { jobResponse } from "./ui/job/index.ts";
 import { floorResponse } from "./ui/floor/index.ts";
 import { loadoutPage } from "./ui/loadout/index.ts";
+import { ResolveRequest, SaveRequest } from "./ui/loadout/model.ts";
 
 export { Owner };
 
@@ -133,6 +134,7 @@ async function route(request: Request, env: Env, adminKey: string): Promise<Resp
   }
   if (path === "/notifications" && method === "GET") return signedIn ? notificationPage() : signedOutPage();
   if (path === "/loadout" && method === "GET") return signedIn ? loadoutPage() : signedOutPage();
+  if (path.startsWith("/api/loadout/")) return signedIn ? loadoutApi(request, url, owner) : json({ error: "Sign in first." }, 401);
   if (path.startsWith("/api/push/")) {
     if (!signedIn) return json({ error: "Sign in first." }, 401);
     if (path === "/api/push/health" && method === "GET") return json(await owner.pushHealth());
@@ -172,6 +174,53 @@ async function route(request: Request, env: Env, adminKey: string): Promise<Resp
       : pairPage(approvalNotice[approval.reason], 400);
   }
   return messagePage("Not found", "There's nothing here.", 404);
+}
+
+// ---- loadout --------------------------------------------------------------------
+
+const LOADOUT_BODY_LIMIT = 256 * 1024;
+const firstIssue = (error: z.ZodError) => error.issues[0]?.message ?? "That request isn't valid.";
+
+async function loadoutApi(request: Request, url: URL, owner: DurableObjectStub<Owner>): Promise<Response> {
+  const path = url.pathname;
+  if (path === "/api/loadout/resolution" && request.method === "GET") {
+    const daemon = url.searchParams.get("daemon");
+    const id = url.searchParams.get("request");
+    if (!daemon || !id) return json({ error: "Pass daemon and request." }, 400);
+    const state = await owner.resolution(daemon, id);
+    return state ? json(state) : json({ error: "No such request. It may have expired." }, 404);
+  }
+  if (request.method !== "POST") return json({ error: "Method not allowed" }, 405);
+  if (!sameOrigin(request)) return json({ error: "Bad origin" }, 403);
+  const body = await readJson(request, LOADOUT_BODY_LIMIT);
+  if ("refused" in body) return body.refused;
+  if (path === "/api/loadout/save") {
+    const parsed = SaveRequest.safeParse(body.raw);
+    if (!parsed.success) return json({ error: firstIssue(parsed.error) }, 400);
+    const { daemon, base, loadout, restore } = parsed.data;
+    const saved = await owner.saveLoadout(daemon, base, loadout, restore);
+    return saved.status === 200 ? json({ revision: saved.revision }) : json({ error: saved.error }, saved.status);
+  }
+  if (path === "/api/loadout/resolve") {
+    const parsed = ResolveRequest.safeParse(body.raw);
+    if (!parsed.success) return json({ error: firstIssue(parsed.error) }, 400);
+    const started = await owner.resolveSkill(parsed.data.daemon, parsed.data.url);
+    return started.status === 202 ? json({ request: started.request }, 202) : json({ error: started.error }, started.status);
+  }
+  return json({ error: "Not found" }, 404);
+}
+
+/** A JSON body of at most `limit` bytes, or the response that refuses it. */
+async function readJson(request: Request, limit: number): Promise<{ raw: unknown } | { refused: Response }> {
+  const tooLarge = { refused: json({ error: "Request too large" }, 413) };
+  if (Number(request.headers.get("content-length")) > limit) return tooLarge;
+  const bytes = await request.arrayBuffer();
+  if (bytes.byteLength > limit) return tooLarge;
+  try {
+    return { raw: JSON.parse(new TextDecoder().decode(bytes)) as unknown };
+  } catch {
+    return { raw: undefined };
+  }
 }
 
 // ---- owner session --------------------------------------------------------------
