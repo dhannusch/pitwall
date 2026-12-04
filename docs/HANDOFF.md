@@ -22,16 +22,21 @@ Updated 2026-12-04. Whoever picks this up next, Claude Code or Codex, starts her
 | Polish | 716ca4f | Wordmark only on phones, times in the viewer's local time |
 | P12 | 1354d8c | Loadout: shared instructions, pinned skills, MCP servers and defaults, kept in `~/.pitwall/loadout/` and passed to each job. Evidence in `docs/reviews/p12/`. |
 | P13 | 261ea31 | Login health, Codex device sign-in and Claude terminal guidance. Owner approved after successful iPhone recovery and a real Codex job. Evidence in `docs/reviews/p13/`. |
+| P14 | 0eab81e, 1fc400f | OAuth remote MCP, scoped computer access, safe retries and the passed public Grok-to-Codex check. Evidence in `docs/reviews/p14/`. |
 
-Typecheck and all 422 tests pass on the source now on `main` (protocol 53, daemon 309, dashboard 60). Nothing is pushed to GitHub.
+Typecheck and all 436 tests pass on the source now on `main` (protocol 55, daemon 314, dashboard 67). Nothing is pushed to GitHub.
 
 ## In flight
 
-P14 remote MCP is in progress on `codex/p14-remote-mcp`. OAuth consent and revocation, computer-bound commands, retry handling and MCP tool results are implemented locally. Read `docs/reviews/p14/README.md`. Typecheck, all 436 tests, browser checks and the real-worker local check pass. The suite includes the revoked-command redelivery regression. OAuth started a real Codex job; retrying returned the same job, which completed and appeared on the floor. The prepared Worker build passed a dry run. The owner-approved public review deployment is live at source `1fc400f`, version `65d26376-4ea7-4cea-af13-64e8ab9565aa`. Public health and OAuth discovery returned 200. Unauthenticated MCP returned 401, and metadata is bound to the correct public resource with PKCE S256. The owner explicitly approved pairing the signed-in `pitwall-p13-check` container with the public review dashboard for tiny Grok test jobs. Pairing succeeded, and Codex reported ready. Private pairing/review metadata is `/tmp/pitwall-p14-public.json`, mode 0600. Grok's real custom-connector flow registered its OAuth client and reached the Pitwall consent screen for the approved container, callback `https://grok.com`, and read/job scopes only. The owner approved the final read/job grant. A browser-only callback failure was fixed by allowing the exact registered callback origin on the OAuth consent page. Other forms keep their same-origin policy. Typecheck and all 436 tests passed again. The fix is deployed, and Grok now shows Pitwall review as Connected. The owner explicitly approved signed-in Grok browser control for the test. The required public Grok check passed: Grok started `job-28e797c1` through the connector, Codex returned GROK-PITWALL-OK with no changed files, and the public floor showed the same completed job. A read-only database check found exactly one tracked connector job and a cached request result. Evidence is in `docs/reviews/p14/grok-job-success.jpg` and `grok-live.json`. P14 is ready to land; no separate owner review is marked for it in PLAN.md. Local review is http://127.0.0.1:64421/connectors. Its private metadata is `/tmp/pitwall-p14-review.json`; deployment config is `/tmp/pitwall-p14-review-config.json`. P14 is not merged or pushed; only the approved isolated review deployment changed.
+Nothing. P14 landed on main on 2026-12-04 after typecheck, all 436 tests, the local real-worker check and the required public Grok check passed. No Git push was performed.
 
-P13 checks login evidence at startup, periodically and after refused turns. `/logins` supports Codex device sign-in and explains Claude Code's terminal login. The owner confirmed successful iPhone sign-in, the next Codex job returned SIGNIN-OK, and a scan found no known token patterns in Pitwall-owned records or logs. An OpenAI session-ended loop was reported before the successful attempt; its cause was not established. Evidence is in `docs/reviews/p13/`.
+Grok's **Pitwall review** connector is connected to the owner-approved isolated test container `pitwall-p13-check`, with read and job permissions only. It started `job-28e797c1`, which completed with `GROK-PITWALL-OK` and no changed files. The public floor showed the same job. Pitwall's database records exactly one tracked connector job and a cached mutation result. See `docs/reviews/p14/README.md`, `grok-live.json` and `grok-job-success.jpg`.
 
-The local review remains running. Metadata is `/tmp/pitwall-p13-review.json`, mode 0600; never print its sign-in link. Its fresh container is `pitwall-p13-check`, with no mounted login volumes. The check log is `/tmp/pitwall-p13-live.log`. Full-suite evidence is `/tmp/pitwall-p13-tests-verified.log`.
+The isolated public review dashboard runs source `1fc400f`, version `65d26376-4ea7-4cea-af13-64e8ab9565aa`, at https://pitwall-review-5c5d05.dhannusch.workers.dev. The callback fix allows only the registered client origin on its OAuth consent page; other forms keep the same-origin policy. Public discovery and authentication checks pass. The optional card's contract and script syntax are checked, but rendering in a separate MCP Apps host is not verified. Grok's text/link fallback passed.
+
+Private public-review metadata is `/tmp/pitwall-p14-public.json`, mode 0600. Local P14 review is http://127.0.0.1:64421/connectors with metadata `/tmp/pitwall-p14-review.json`. Deployment config is `/tmp/pitwall-p14-review-config.json`. The admin secret remains `/tmp/pitwall-p11-secrets.json`, mode 0600. Never print or commit these sign-in links or the secret. Full-suite evidence is `/tmp/pitwall-p14-callback-full-tests.log`.
+
+P13's iPhone recovery passed. Its local helper remains running, with metadata `/tmp/pitwall-p13-review.json` and log `/tmp/pitwall-p13-live.log`. The test container has no mounted login volumes. Its Codex login was created through the owner's device sign-in; the tools keep their own credentials.
 
 **P12 notes for whoever builds on it.** Pitwall writes only `~/.pitwall/loadout/` and passes it to each job through the drivers (DESIGN.md, "Where the loadout lives"). Claude gets `--append-system-prompt-file`, `--plugin-dir`, `--model`, `--effort` and `--permission-mode`. Codex gets `skills/extraRoots/set` on its own app-server, then `developerInstructions`, `model`, reasoning effort and sandbox on `thread/start` and `thread/resume`. Codex jobs still inherit the owner's own `~/.codex/config.toml`; Claude jobs ignore the owner's settings. Live check: `node dashboard/scripts/loadout-live.ts --container <name>` or `--local`.
 
@@ -45,8 +50,8 @@ Open from P12:
 
 ## Next, in order
 
-1. P14 remote MCP on the dashboard, per PLAN.md.
-2. P15 install and release, then P16 smoke test on the real Grok Bot computer.
+1. P15 install and release. Agree on the onboarding design, then build and verify per PLAN.md. Owner review is required before landing. No remote or publishing destination is configured yet.
+2. P16 smoke test on the real Grok Bot computer.
 
 ## Running things and where they are
 

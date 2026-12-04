@@ -1,6 +1,6 @@
 # P14 remote MCP
 
-In progress on `codex/p14-remote-mcp`. Not merged or pushed. The owner-approved isolated review deployment is live.
+Landed on main on 2026-12-04 after all required checks passed. Nothing is pushed to GitHub. The owner-approved isolated review deployment is live.
 
 ## Connection design
 
