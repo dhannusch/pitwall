@@ -1,8 +1,4 @@
 export const client = `
-const theme=document.querySelector('#theme');let saved;try{saved=localStorage.getItem('pitwall-theme')}catch{}
-function setTheme(value){document.documentElement.dataset.theme=value;theme.textContent=value==='dark'?'☀':'☾';theme.setAttribute('aria-label',value==='dark'?'Switch to light theme':'Switch to dark theme')}
-setTheme(saved==='light'||saved==='dark'?saved:matchMedia('(prefers-color-scheme:dark)').matches?'dark':'light');
-theme.addEventListener('click',()=>{const value=document.documentElement.dataset.theme==='dark'?'light':'dark';setTheme(value);try{localStorage.setItem('pitwall-theme',value)}catch{}});
 const enable=document.querySelector('#enable'),disable=document.querySelector('#disable'),test=document.querySelector('#test-push'),save=document.querySelector('#save');
 const status=document.querySelector('#status'),message=document.querySelector('#message'),form=document.querySelector('#preferences');
 let subscription,registration;

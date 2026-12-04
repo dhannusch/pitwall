@@ -1,28 +1,12 @@
-import { notificationLink, pwaHead } from "../pwa/index.ts";
+import { pwaHead } from "../pwa/index.ts";
+import { page } from "../material/shell.ts";
 import { FloorState } from "./model.ts";
 import { renderFloor } from "./render.ts";
 import { style } from "./style.ts";
-import { symbol } from "./identity.ts";
 
 // The server escapes all model text. Client state is only the owner's current view.
 const client = `
 const floor = document.querySelector('#floor');
-const theme = document.querySelector('#theme');
-const moon = '<svg class="icon" aria-hidden="true" viewBox="0 0 20 20"><path d="M17 12a7 7 0 0 1-9-9 7 7 0 1 0 9 9Z"/></svg>';
-const sun = '<svg class="icon" aria-hidden="true" viewBox="0 0 20 20"><circle cx="10" cy="10" r="3"/><path d="M10 1v2m0 14v2M1 10h2m14 0h2M4 4l1 1m10 10 1 1M4 16l1-1M15 5l1-1"/></svg>';
-function setTheme(value) {
-  document.documentElement.dataset.theme = value;
-  theme.innerHTML = value === 'dark' ? sun : moon;
-  theme.setAttribute('aria-label', value === 'dark' ? 'Switch to light theme' : 'Switch to dark theme');
-}
-let saved;
-try { saved = localStorage.getItem('pitwall-theme'); } catch {}
-setTheme(saved === 'light' || saved === 'dark' ? saved : matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
-theme.addEventListener('click', () => {
-  const value = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';
-  setTheme(value);
-  try { localStorage.setItem('pitwall-theme', value); } catch {}
-});
 let computer, filter = 'all', attention = false, selected, showDetail = false;
 function applyView() {
   const picker = floor.querySelector('#computer');
@@ -38,8 +22,9 @@ function applyView() {
   status.replaceChildren();
   if (!section) return;
   const online = section.dataset.connected === 'true';
-  status.classList.toggle('offline', !online);
-  const dot = document.createElement('span'); dot.className = 'dot';
+  status.classList.toggle('tone-ok', online);
+  status.classList.toggle('tone-warn', !online);
+  const dot = document.createElement('span'); dot.className = 'led';
   const text = document.createElement('strong'); text.textContent = online ? 'Connected' : 'Offline';
   status.append(dot, text, document.createTextNode(' · ' + section.dataset.name));
   for (const button of section.querySelectorAll('[data-filter]')) button.setAttribute('aria-pressed', String(button.dataset.filter === filter));
@@ -119,16 +104,7 @@ poll();
 export function floorResponse(raw: unknown, fragment = false): Response {
   const state = FloorState.parse(raw);
   const content = renderFloor(state);
-  const nonce = crypto.randomUUID();
-  const body = fragment ? content : `<!doctype html><html lang="en" data-theme="light"><head><meta charset="utf-8">
-    <meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light dark">${pwaHead}<title>Job monitor · Pitwall</title>
-    <style>${style}</style></head><body><header class="bar"><div class="frame bar-inner"><a href="/" class="brand-lockup" aria-label="Pitwall home">${symbol}<span class="wordmark">Pitwall</span></a>
-    <div class="bar-divider"></div><span class="destination">Job monitor</span><div class="bar-controls">${notificationLink}<a href="/pair" aria-label="Pair computer" title="Pair computer"><span class="nav-label">Pair computer</span><svg class="icon nav-mobile" aria-hidden="true" viewBox="0 0 20 20"><path d="M2 3h16v11H2ZM7 17h6M10 14v3M7 8h6M10 5v6"/></svg></a><button class="theme" id="theme" type="button" aria-label="Switch to dark theme"></button>
-    <form class="sign-out" method="post" action="/auth/sign-out"><button type="submit" aria-label="Sign out" title="Sign out"><span class="nav-label">Sign out</span><svg class="icon nav-mobile" aria-hidden="true" viewBox="0 0 20 20"><path d="M8 3H3v14h5M7 10h11m-4-4 4 4-4 4"/></svg></button></form></div></div></header>
-    <p id="connection" role="status" aria-live="polite"></p><main class="frame" id="floor">${content}</main><script nonce="${nonce}">${client}</script></body></html>`;
-  return new Response(body, { headers: {
-    "content-type": "text/html; charset=utf-8", "cache-control": "no-store",
-    "content-security-policy": `default-src 'none'; script-src 'nonce-${nonce}'; style-src 'unsafe-inline'; font-src data:; connect-src 'self'; img-src 'self' data:; worker-src 'self'; manifest-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'`,
-    "referrer-policy": "same-origin", "x-content-type-options": "nosniff",
-  } });
+  if (fragment) return new Response(content, { headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "x-content-type-options": "nosniff" } });
+  return page({ title: "Job monitor", current: "floor", head: pwaHead, style, script: client,
+    body: `<p id="connection" role="status" aria-live="polite"></p><div id="floor">${content}</div>` });
 }

@@ -1,0 +1,75 @@
+import { symbol } from "../floor/identity.ts";
+import { esc } from "../floor/html.ts";
+import { fonts } from "./fonts.ts";
+import { material } from "./style.ts";
+
+export type Destination = "floor" | "notifications" | "pair";
+
+const icon = (paths: string) => `<svg viewBox="0 0 24 24" aria-hidden="true">${paths}</svg>`;
+const destinations: readonly { id: Destination; href: string; label: string; icon: string }[] = [
+  { id: "floor", href: "/", label: "Job monitor", icon: icon('<rect x="3.5" y="3.5" width="7" height="7" rx="2"/><rect x="13.5" y="3.5" width="7" height="7" rx="2"/><rect x="3.5" y="13.5" width="7" height="7" rx="2"/><rect x="13.5" y="13.5" width="7" height="7" rx="2"/>') },
+  { id: "notifications", href: "/notifications", label: "Notifications", icon: icon('<path d="M6 16v-5a6 6 0 0 1 12 0v5l1.5 2h-15Z"/><path d="M10 20.5a2 2 0 0 0 4 0"/>') },
+  { id: "pair", href: "/pair", label: "Pair computer", icon: icon('<rect x="3" y="4" width="18" height="12.5" rx="2.5"/><path d="M8.5 20h7M12 16.5V20M9 10.25h6M12 7.25v6"/>') },
+];
+const moon = icon('<path d="M20 14.5A8 8 0 0 1 9.5 4 8 8 0 1 0 20 14.5Z"/>');
+const sun = icon('<circle cx="12" cy="12" r="3.8"/><path d="M12 2.5v2.3M12 19.2v2.3M2.5 12h2.3M19.2 12h2.3M5.3 5.3l1.6 1.6M17.1 17.1l1.6 1.6M5.3 18.7l1.6-1.6M17.1 6.9l1.6-1.6"/>');
+const signOut = icon('<path d="M10 4H5.5A1.5 1.5 0 0 0 4 5.5v13A1.5 1.5 0 0 0 5.5 20H10M9 12h11m-4-4 4 4-4 4"/>');
+
+// Runs in <head> so a saved choice applies before the first paint. With no saved choice the
+// stylesheet follows prefers-color-scheme.
+const themeInit = "try{const t=localStorage.getItem('pitwall-theme');if(t==='light'||t==='dark')document.documentElement.dataset.theme=t}catch{}";
+const themeToggle = `{
+const button=document.querySelector('#theme');
+const current=()=>document.documentElement.dataset.theme||(matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light');
+const show=()=>{const dark=current()==='dark';button.innerHTML=dark?${JSON.stringify(sun)}:${JSON.stringify(moon)};const label=dark?'Switch to light theme':'Switch to dark theme';button.setAttribute('aria-label',label);button.title=label};
+show();matchMedia('(prefers-color-scheme: dark)').addEventListener('change',show);
+button.addEventListener('click',()=>{const value=current()==='dark'?'light':'dark';document.documentElement.dataset.theme=value;try{localStorage.setItem('pitwall-theme',value)}catch{}show()});
+}`;
+
+function rail(current: Destination): string {
+  const items = destinations.map(d => `<a class="rail-item" href="${d.href}" aria-label="${d.label}" title="${d.label}"${d.id === current ? ' aria-current="page"' : ""}>${d.icon}</a>`).join("");
+  return `<nav class="rail" aria-label="Main"><div class="rail-inner"><a class="rail-mark" href="/" aria-label="Pitwall home">${symbol}</a><span class="rail-rule" aria-hidden="true"></span>${items}<span class="rail-gap" aria-hidden="true"></span>
+    <button type="button" class="rail-item" id="theme" aria-label="Switch theme">${moon}</button><form method="post" action="/auth/sign-out"><button type="submit" class="rail-item" aria-label="Sign out" title="Sign out">${signOut}</button></form></div></nav>`;
+}
+
+type Page = {
+  title: string;
+  body: string;
+  /** Signed-in pages show the rail with this destination current. */
+  current?: Destination;
+  /** Markup at the right of the wordmark line, such as a back link. */
+  aside?: string;
+  style?: string;
+  script?: string;
+  head?: string;
+  mainClass?: string;
+  status?: number;
+};
+
+/** One HTML document in the material. Signed-out pages render as a single tile without the rail. */
+export function page({ title, body, current, aside = "", style = "", script = "", head = "", mainClass = "", status = 200 }: Page): Response {
+  const nonce = crypto.randomUUID();
+  const brand = `<a href="/" class="brand" aria-label="Pitwall home">${symbol}<span class="wordmark">Pitwall</span></a>`;
+  const content = current === undefined
+    ? `<main class="solo"><div class="solo-card">${brand}${body}</div></main>`
+    : `<div class="app">${rail(current)}<main><div class="content ${mainClass}"><div class="topline">${brand}${aside}</div>${body}</div></main></div>`;
+  const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#E6EBF0" media="(prefers-color-scheme: light)"><meta name="theme-color" content="#141921" media="(prefers-color-scheme: dark)">
+<title>${esc(title)} · Pitwall</title>${head}<script nonce="${nonce}">${themeInit}</script><style>${material}${style}</style></head>
+<body>${content}<script nonce="${nonce}">${current === undefined ? "" : themeToggle}${script}</script></body></html>`;
+  return new Response(html, { status, headers: {
+    "content-type": "text/html; charset=utf-8", "cache-control": "no-store",
+    "content-security-policy": `default-src 'none'; script-src 'nonce-${nonce}'; style-src 'unsafe-inline'; font-src 'self'; img-src 'self' data:; connect-src 'self'; worker-src 'self'; manifest-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'`,
+    "referrer-policy": "same-origin", "x-content-type-options": "nosniff",
+  } });
+}
+
+/** The bundled fonts. Their paths carry a version, so browsers may keep them. */
+export function fontAsset(path: string): Response | undefined {
+  const name = path.slice("/fonts/".length);
+  if (!path.startsWith("/fonts/") || !Object.hasOwn(fonts, name)) return undefined;
+  const font = fonts[name]!;
+  return new Response(Uint8Array.from(atob(font.data), c => c.charCodeAt(0)), { headers: {
+    "content-type": font.type, "cache-control": "public, max-age=31536000, immutable", "x-content-type-options": "nosniff",
+  } });
+}

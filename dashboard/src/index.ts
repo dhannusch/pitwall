@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { PushLookup, PushRegistration } from "@pitwall/protocol";
 import { notificationPage, pwaAsset } from "./ui/pwa/index.ts";
+import { fontAsset } from "./ui/material/shell.ts";
 import { Owner, type Approval, type Env } from "./owner.ts";
 import { expiredLinkPage, messagePage, pairPage, signInPage, signedOutPage } from "./pages.ts";
 import { bearer, json, safeEqual } from "./util.ts";
@@ -40,7 +41,7 @@ async function route(request: Request, env: Env, adminKey: string): Promise<Resp
   if (path === "/health") return json({ ok: true });
 
   if (method === "GET") {
-    const asset = pwaAsset(path);
+    const asset = pwaAsset(path) ?? fontAsset(path);
     if (asset) return asset;
   }
 

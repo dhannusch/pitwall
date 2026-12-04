@@ -3,12 +3,6 @@ const panel = document.querySelector('#job-panel');
 const notice = document.querySelector('#job-notice');
 const params = new URLSearchParams(location.search);
 const query = new URLSearchParams({daemon:params.get('daemon'),job:params.get('job')}).toString();
-const theme = document.querySelector('#theme');
-let saved;
-try { saved = localStorage.getItem('pitwall-theme'); } catch {}
-function setTheme(value) { document.documentElement.dataset.theme=value; theme.textContent=value==='dark'?'☀':'☾'; theme.setAttribute('aria-label',value==='dark'?'Switch to light theme':'Switch to dark theme'); }
-setTheme(saved==='light'||saved==='dark'?saved:matchMedia('(prefers-color-scheme:dark)').matches?'dark':'light');
-theme.addEventListener('click',()=>{const value=document.documentElement.dataset.theme==='dark'?'light':'dark';setTheme(value);try{localStorage.setItem('pitwall-theme',value)}catch{}});
 let signedOut=false;
 async function refresh() {
   if (signedOut || document.hidden) return;

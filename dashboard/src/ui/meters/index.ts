@@ -3,6 +3,13 @@ import { esc } from "../floor/html.ts";
 
 export const workerName = (worker: Worker): string => worker.tool === "claude" ? "Claude Code" : "Codex";
 
+const cells = 24;
+const statuses = {
+  allowed: { label: "Available", tone: "ok" },
+  allowed_warning: { label: "Approaching limit", tone: "warn" },
+  rejected: { label: "Limit reached", tone: "miss" },
+} as const;
+
 function reset(at: Date, now: number): string {
   const minutes = Math.ceil((at.getTime() - now) / 60_000);
   if (minutes <= 0) return "Reset due. Awaiting a new reading.";
@@ -18,11 +25,14 @@ export function meters(worker: Worker, now: number): string {
     const value = worker.tool === "codex" ? limit?.usedPercent : undefined;
     const stale = limit !== undefined && limit.resetsAt.getTime() <= now;
     const label = window === "5h" ? "5-hour" : "Weekly";
-    const status = limit?.status;
-    const reading = value !== undefined ? `${esc(value)}% used` : status === undefined ? "No reading" :
-      { allowed: "Available", allowed_warning: "Approaching limit", rejected: "Limit reached" }[status];
-    return `<div class="window"><div class="window-line"><span>${label}</span><strong class="${status === "allowed" ? "available" : status ? "warning" : ""}">${reading}</strong></div>
-      ${value === undefined ? "" : `<div class="meter ${stale ? "stale" : ""}" role="meter" aria-label="${workerName(worker)} ${label}" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${Math.min(100, value)}" aria-valuetext="${esc(value)}% used${stale ? ", last reading" : ""}"><span style="width:${Math.min(100, value)}%"></span></div>`}
-      <p class="reset">${limit === undefined ? "Waiting for the worker" : `<time datetime="${limit.resetsAt.toISOString()}" title="${esc(limit.resetsAt.toUTCString())}">${reset(limit.resetsAt, now)}</time>`}</p></div>`;
+    const status = limit?.status === undefined ? { label: "No reading", tone: "idle" } : statuses[limit.status];
+    const shown = value === undefined ? 0 : Math.min(100, value);
+    const filled = Math.round(shown / 100 * cells);
+    const reading = value === undefined
+      ? `<strong class="status tone-${status.tone}"><span class="led"></span>${status.label}</strong>`
+      : `<strong class="figure">${esc(value)}<span>%</span></strong><span class="figure-label">used</span>`;
+    return `<div class="window"><div class="window-line"><span>${label}</span><span class="reset">${limit === undefined ? "Waiting for the worker" : `<time datetime="${limit.resetsAt.toISOString()}" title="${esc(limit.resetsAt.toUTCString())}">${reset(limit.resetsAt, now)}</time>`}</span></div>
+      <div class="window-reading">${reading}</div>
+      ${value === undefined ? "" : `<div class="meter${stale ? " stale" : ""}" role="meter" aria-label="${workerName(worker)} ${label}" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${shown}" aria-valuetext="${esc(value)}% used${stale ? ", last reading" : ""}">${'<span class="on"></span>'.repeat(filled)}${"<span></span>".repeat(cells - filled)}</div>`}</div>`;
   }).join("")}</div>${worker.tool === "claude" ? '<p class="plan-note">Status and reset times reported by Claude.</p>' : ""}`;
 }

@@ -23,4 +23,23 @@ lines.append('} as const;')
 
 # Pitwall identity
 
-The owner approved the charcoal header, Sora semibold wordmark and Twin Turn mark on 2026-12-01. `pitwall.svg` is the original editable symbol. `sora-600.ttf` is Sora 600 from Google Fonts, licensed under the adjacent `sora-LICENSE.txt`. `../identity.ts` embeds these local assets so the page needs no font service. The decision record and provenance are in `docs/brand/pitwall/brand-pack/`.
+The owner approved the charcoal header, Sora semibold wordmark and Twin Turn mark on 2026-12-01. `pitwall.svg` is the original editable symbol. `sora-600.ttf` is Sora 600 from Google Fonts, licensed under the adjacent `sora-LICENSE.txt`. `../identity.ts` embeds the mark. The decision record and provenance are in `docs/brand/pitwall/brand-pack/`.
+
+# Text fonts
+
+The owner approved the Frost and Night material on 2026-12-03, set in Geist and Geist Mono. `geist-variable.woff2` and `geist-mono-variable.woff2` are the unmodified variable fonts `Geist-Variable.woff2` and `GeistMono-Variable.woff2` from the official `geist` npm package, version 1.9.2, published by Vercel (tarball SHA-256 `febc71ab4c9c06b9085f5e8be83847d91510dbef89b57fe8d45fce911a6ac271`). Retrieved 2026-12-03. They are licensed under the SIL Open Font License 1.1, copied unchanged as `geist-LICENSE.txt`. The license names no Reserved Font Name. The OFL allows bundling and redistribution with software as long as the fonts are not sold by themselves and the license travels with them.
+
+All three fonts are served by the Worker from `/fonts/`, so no page calls a font service. `../../material/fonts.ts` holds them as base64. To regenerate it from the repository root:
+
+```js
+// node --input-type=module -e "<this snippet>"
+import { readFileSync, writeFileSync } from "node:fs";
+const dir = "dashboard/src/ui/floor/assets/";
+const files = [["geist-1.9.2.woff2", "geist-variable.woff2", "font/woff2"], ["geist-mono-1.9.2.woff2", "geist-mono-variable.woff2", "font/woff2"], ["sora-600.ttf", "sora-600.ttf", "font/ttf"]];
+const lines = ["// Bundled fonts, served from /fonts/. Sources and licenses: ../floor/assets/README.md.", "export const fonts: Record<string, { type: string; data: string }> = {"];
+for (const [path, file, type] of files) lines.push(`  "${path}": { type: "${type}", data: "${readFileSync(dir + file).toString("base64")}" },`);
+lines.push("};");
+writeFileSync("dashboard/src/ui/material/fonts.ts", lines.join("\n") + "\n");
+```
+
+A font's served path carries its version and is cached for a year. Change the path when a file changes.

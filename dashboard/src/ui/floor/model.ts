@@ -12,12 +12,13 @@ export const FloorState = z.object({
 export type FloorState = z.infer<typeof FloorState>;
 export const active = (job: { state: string }): boolean => ["submitted", "working", "input-required"].includes(job.state);
 
+// Each state has one status light. A tone names its color in the material.
 export const states = {
-  submitted: { label: "Starting", line: "Waiting for the worker to start." },
-  working: { label: "Working", line: "Waiting for the next activity." },
-  "input-required": { label: "Needs input", line: "Waiting for the hiring agent to answer." },
-  completed: { label: "Completed", line: "Job completed." },
-  canceled: { label: "Canceled", line: "Job stopped." },
-  failed: { label: "Failed", line: "Job failed." },
+  submitted: { label: "Starting", line: "Waiting for the worker to start.", tone: "pend" },
+  working: { label: "Working", line: "Waiting for the next activity.", tone: "busy" },
+  "input-required": { label: "Needs input", line: "Waiting for the hiring agent to answer.", tone: "warn" },
+  completed: { label: "Completed", line: "Job completed.", tone: "ok" },
+  canceled: { label: "Canceled", line: "Job stopped.", tone: "idle" },
+  failed: { label: "Failed", line: "Job failed.", tone: "miss" },
 } as const;
 
