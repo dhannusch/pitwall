@@ -28,7 +28,7 @@ Typecheck and all 436 tests pass on the source now on `main` (protocol 55, daemo
 
 ## In flight
 
-P15 is in progress on `codex/install-release`. The owner approved the common first-time flow: dashboard deploy, CLI and login checks, owner pairing, saved Loadout, one tiny test job and the agent skill. The code now builds a standalone JavaScript npm package and Worker bundle, offers a connector installer and `pitwall init`, and includes a manual release workflow. No P15 code has landed on main and no package, release tag or dashboard deployment has been published.
+P15 is in progress on `codex/install-release`, draft PR https://github.com/dhannusch/pitwall/pull/6. The owner approved the common first-time flow: dashboard deploy, CLI and login checks, owner pairing, saved Loadout, one tiny test job and the agent skill. The code now builds a standalone JavaScript npm package and Worker bundle, offers a connector installer and `pitwall init`, and includes a manual release workflow. No P15 code has landed on main and no package, release tag or dashboard deployment has been published.
 
 Local validation: typecheck, the standard suite, isolated package tests and a real Codex first-run check pass. The live local check used a built and installed npm tarball and a fresh local dashboard; repeating init reused the same completed test job. It is not a clean Cloudflare-account or fresh-container acceptance result. Evidence is in `docs/reviews/p15/`. Final hosted checks and exact counts are recorded there.
 

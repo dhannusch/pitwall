@@ -2,6 +2,8 @@
  * The caller supplies request(method, path, body?) returning Cloudflare's API envelope.
  * Persist adminKey privately before a fresh install. Never print it or request bodies.
  */
+const { ReleaseManifest, CloudflareEnvelope, WorkersSubdomain, WorkersList, WorkerBindings } = require('../protocol/install-schemas.cjs');
+
 async function installPitwall({ accountId, request, workerName = 'pitwall', releaseBase, manifest, workerJs, adminKey, waitSeconds = 60 }) {
   if (!/^[a-f\d]{32}$/i.test(accountId ?? '')) throw new Error('Choose a valid Cloudflare account ID.');
   if (!/^[a-z][a-z\d-]{1,61}[a-z\d]$/.test(workerName)) throw new Error('Choose a valid Worker name.');
@@ -9,9 +11,11 @@ async function installPitwall({ accountId, request, workerName = 'pitwall', rele
   if (!Number.isFinite(waitSeconds) || waitSeconds < 0 || waitSeconds > 120) throw new Error('waitSeconds must be between 0 and 120.');
   const steps = [];
   const result = (response, step) => {
-    if (!response || response.success !== true || response.result === undefined) throw new Error(`${step} failed. Check the account permissions and Cloudflare response privately.`);
+    let parsed;
+    try { parsed = CloudflareEnvelope.parse(response); }
+    catch { throw new Error(`${step} failed. Check the account permissions and Cloudflare response privately.`); }
     steps.push(step);
-    return response.result;
+    return parsed.result;
   };
   // Validate and verify all downloaded code before changing the account.
   if (!manifest || !workerJs) {
@@ -25,24 +29,19 @@ async function installPitwall({ accountId, request, workerName = 'pitwall', rele
     manifest ??= JSON.parse(await download('manifest.json'));
     workerJs ??= await download('pitwall.js');
   }
-  const expected = manifest?.files?.['pitwall.js'];
-  if (manifest?.name !== 'pitwall' || !/^\d+\.\d+\.\d+(?:-[a-z\d.-]+)?$/.test(manifest.version ?? '') ||
-      !/^\d{4}-\d{2}-\d{2}$/.test(manifest.compatibility_date ?? '') ||
-      !/^[a-f\d]{64}$/.test(expected?.sha256 ?? '') || !Number.isSafeInteger(expected?.bytes) || expected.bytes < 1 || expected.bytes > 10_000_000 || typeof workerJs !== 'string') {
-    throw new Error('Invalid Pitwall release manifest.');
-  }
+  manifest = ReleaseManifest.parse(manifest);
+  const expected = manifest.files['pitwall.js'];
+  if (typeof workerJs !== 'string') throw new Error('Invalid dashboard bundle.');
   const bytes = new TextEncoder().encode(workerJs);
   const digest = Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', bytes)), b => b.toString(16).padStart(2, '0')).join('');
   if (bytes.length !== expected.bytes || digest !== expected.sha256) throw new Error('Dashboard bundle does not match the release manifest.');
   const base = `/accounts/${accountId}/workers`;
-  const subdomain = result(await request('GET', `${base}/subdomain`), 'Read workers.dev address');
-  if (!/^[a-z\d][a-z\d-]*[a-z\d]$/.test(subdomain?.subdomain ?? '')) throw new Error('Choose a workers.dev subdomain in Cloudflare Workers & Pages, then retry.');
+  const subdomain = WorkersSubdomain.parse(result(await request('GET', `${base}/subdomain`), 'Read workers.dev address'));
   const origin = `https://${workerName}.${subdomain.subdomain}.workers.dev`;
   let existing = false;
   for (let page = 1; page <= 50; page++) {
     const response = await request('GET', `${base}/scripts?page=${page}&per_page=100`);
-    const scripts = result(response, 'Check existing Workers');
-    if (!Array.isArray(scripts) || scripts.some(script => typeof script?.id !== 'string')) throw new Error('Invalid Workers list.');
+    const scripts = WorkersList.parse(result(response, 'Check existing Workers'));
     if (scripts.some(script => script.id === workerName)) { existing = true; break; }
     const pages = response.result_info?.total_pages;
     if ((Number.isSafeInteger(pages) && page >= pages) || (!pages && scripts.length < 100)) break;
@@ -52,7 +51,7 @@ async function installPitwall({ accountId, request, workerName = 'pitwall', rele
     { type: 'plain_text', name: 'PITWALL_INSTALL_VERSION', text: manifest.version }];
   if (existing) {
     const settings = result(await request('GET', `${base}/scripts/${workerName}/settings`), 'Verify existing Pitwall deployment');
-    const old = settings?.bindings;
+    const old = WorkerBindings.parse(settings);
     if (!Array.isArray(old) || !old.some(b => b.name === 'PITWALL_INSTALL_VERSION' && b.type === 'plain_text') ||
         !old.some(b => b.name === 'OWNER' && b.type === 'durable_object_namespace' && b.class_name === 'Owner') ||
         !old.some(b => b.name === 'PITWALL_ADMIN_KEY' && b.type === 'secret_text')) {

@@ -25,7 +25,7 @@ Read the [security model](../SECURITY.md#security-model). Never request, inspect
 
 Use a connector that can execute JavaScript against Cloudflare's API and send multipart uploads. Confirm which account the person wants. Get the approved release's `install.cjs`, `manifest.json` and `pitwall.js`. Do not substitute an arbitrary repository or download location.
 
-Persist a fresh random admin key of at least 32 characters in private connector settings before the first deployment. Pass it to `installPitwall` without printing it or putting it in chat. Keep using that same saved key on retries. The portable function is exported by [scripts/install.cjs](../scripts/install.cjs).
+Persist a fresh random admin key of at least 32 characters in private connector settings before the first deployment. Pass it to `installPitwall` without printing it or putting it in chat. Keep using that same saved key on retries. The source function is in [scripts/install.cjs](../scripts/install.cjs). Use the release's bundled `install.cjs` in a connector; it includes the dependency-free schemas from `protocol/` and needs no Node imports. If the connector does not provide CommonJS globals, define `const module = { exports: {} }` before the trusted bundle, then call `module.exports.installPitwall`.
 
 ```js
 const result = await installPitwall({

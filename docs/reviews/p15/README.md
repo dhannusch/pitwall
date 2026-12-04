@@ -1,6 +1,6 @@
 # P15 review evidence
 
-Status: release candidate. The owner agreed to the shared first-time onboarding flow. Final install wording review and clean-account acceptance remain open. Nothing in P15 has been merged or published.
+Status: release candidate in [draft PR #6](https://github.com/dhannusch/pitwall/pull/6). The owner agreed to the shared first-time onboarding flow. Final install wording review and clean-account acceptance remain open. Hosted Node 22 and 24 checks must pass on the final PR revision before merge. Nothing in P15 has been merged or published.
 
 ## Implemented
 
@@ -14,7 +14,7 @@ Status: release candidate. The owner agreed to the shared first-time onboarding 
 
 ## Local evidence
 
-Typecheck and the standard tests pass. The full suite before the final two concurrency and Loadout gate tests had 448 passing tests: protocol 57, daemon 323 and dashboard 68. The two final tests are verified separately before commit. The release suite has seven checks, including an isolated npm installation that starts the daemon through both bundled entry points.
+Typecheck, documentation checks, seven release checks and the standard tests pass locally. The full suite before the final two concurrency and Loadout gate tests had 448 passing tests: protocol 57, daemon 323 and dashboard 68. The two final tests are verified separately before commit; the final suite contains 450 standard tests. The release suite has seven checks, including an isolated npm installation that starts the daemon through both bundled entry points.
 
 `onboarding-local.json` records the real Codex test. The built tarball was installed outside the source checkout. Its init command paired with a fresh local Worker, fetched Loadout, completed one no-tools scratch turn, synchronized its result to the dashboard and wrote the skill. Repeating init returned the same job. No files were changed by the job.
 

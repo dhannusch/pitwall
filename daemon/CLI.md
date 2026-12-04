@@ -15,6 +15,16 @@
 
 ## Commands
 
+### `pitwall init <dashboard-url>`
+
+Runs the first-time checklist: check installed CLIs and login health, pair with owner approval, fetch and apply the saved Loadout, run one tiny scratch test, and write the hiring agent's skill under `$PITWALL_HOME/skills/pitwall/SKILL.md`. Use `--worker auto|claude|codex` to choose the test worker. The default is `auto`.
+
+Use an HTTPS dashboard origin without credentials, extra paths or query parameters. HTTP is allowed only for localhost testing. Existing CLI settings and edited skill files are not overwritten.
+
+The result is JSON with `status` and a `next` instruction. `ready` includes the dashboard URL, daemon id, existing test job id, job URL and skill path. Other statuses identify a missing login, Loadout edit, running or failed test, disconnected dashboard, or edited skill. Rerunning setup resumes its state and reuses the test job, including after a lost submission response. A failed or missing recorded test is not repeated automatically.
+
+See [the setup guide](../docs/INSTALLATION.md) for the complete flow and [release status](../docs/RELEASING.md). This command is currently a P15 release candidate, not a published npm release.
+
 ### `pitwall run <task>`
 
 Starts a job: one task for one worker.

@@ -8,7 +8,7 @@ import { execFile, spawn } from 'node:child_process';
 import { promisify } from 'node:util';
 import { createRequire } from 'node:module';
 const exec = promisify(execFile);
-const { installPitwall } = createRequire(import.meta.url)('./install.cjs');
+const { installPitwall } = createRequire(import.meta.url)('../dist/release/install.cjs');
 const out = resolve('dist/release');
 const manifest = JSON.parse(await readFile(`${out}/manifest.json`, 'utf8'));
 const workerJs = await readFile(`${out}/pitwall.js`, 'utf8');
