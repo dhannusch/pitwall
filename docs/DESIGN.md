@@ -176,7 +176,63 @@ Skills come from public GitHub folder URLs. The daemon resolves the URL to a com
 
 The daemon reports each item's state per tool to the dashboard as `loadout.status`, after each save, at start, and when a periodic check finds a change.
 
-Logins stay inside the tools. When one expires, the dashboard tells the owner and shows the tool's own device-login code. Pitwall never sees or stores the resulting token.
+## Logins
+
+Each tool keeps its own login in its own home. Pitwall checks whether the login works, shows the result on the dashboard, and helps the owner sign in again from a phone. Pitwall never reads, stores, logs or sends a token. The tool's own login command stores it, as always.
+
+### Login state
+
+`Worker.login` is `ok`, `expired` or `missing`. The daemon folds each piece of evidence into it through one table.
+
+| Reading | Meaning |
+| --- | --- |
+| `valid` | The tool's server accepted the login, a turn completed, or the owner said they signed in |
+| `present` | A login is on the computer, but nothing asked the server about it |
+| `absent` | No login on the computer |
+| `rejected` | The tool's server refused the login |
+| `unknown` | The check itself failed, so it says nothing |
+
+| Login now | `valid` | `present` | `absent` | `rejected` | `unknown` |
+| --- | --- | --- | --- | --- | --- |
+| `ok` | ok | ok | missing | expired | ok |
+| `expired` | ok | expired | missing | expired | expired |
+| `missing` | ok | ok | missing | expired | missing |
+
+An expired login holds against `present`, because a refused login still looks present on the computer until it is replaced.
+
+The daemon checks each tool at start, every 5 minutes, and at once when a turn fails because the tool refused its login. A completed turn counts as `valid`. The newest evidence wins, so a check that started before newer evidence arrived is dropped. `--worker auto` skips every worker whose login is not `ok`.
+
+- **Claude Code.** `claude auth status --json` reports `loggedIn`, with exit code 1 when it is false. It reads the computer only. In the `pitwall-live` container, whose login the server revokes, it still reported `"loggedIn": true`. The `initialize` control request in print mode reports the account from the same local data. So Claude Code has no check that asks its server without a model turn, and its checks read only `present` or `absent`.
+- **Codex.** `codex app-server` answers `account/read` and `account/rateLimits/read` without a model turn. With no login, `account/read` returns `"account": null`. With a made-up login in a temporary `CODEX_HOME`, `account/read` failed with "Your access token could not be refreshed. Please log out and sign in again." and `account/rateLimits/read` failed with "401 Unauthorized". With the real login in `pitwall-live`, both answered. `codex login status` printed "Logged in using ChatGPT" for the made-up login, so it is not used.
+
+When the owner presses I signed in on the dashboard, that check counts a `present` login as `valid`. It is the only way to clear an expired Claude Code login without a turn. If the owner was wrong, the next job fails with a clear reason and the login reads expired again.
+
+### A refused login in a turn
+
+- **Claude Code.** The synthetic assistant message carries `"error": "authentication_failed"`. Its text is "Not logged in · Please run /login" with no login, or "Failed to authenticate. API Error: 401 ... authentication_error" with a revoked one. The result line that follows has `is_error: true`. Fixtures: `claude-not-logged-in.jsonl` (fresh container) and `claude-auth-failed.jsonl` (revoked login).
+- **Codex.** `turn/completed` has `status: "failed"` and `error.codexErrorInfo` set to `"unauthorized"` for a refused login, or to `{"httpConnectionFailed": {"httpStatusCode": 401}}` with no login, after five retries over about 15 seconds. Fixtures: `codex-fixtures/auth-failed.jsonl` (made-up login) and `codex-fixtures/not-logged-in.jsonl` (empty home).
+
+The driver marks that turn as refused. The job fails at once with a summary that names the tool and says to sign in again from the dashboard, and the daemon checks the login. Pitwall does not retry the job.
+
+### Signing in from a phone
+
+Checked on 2026-12-04 in a fresh container from `scripts/container/Dockerfile` with empty homes, Claude Code 2.1.104 and Codex 0.172.0. No account was signed in. Each run stopped once the tool showed its URL and code.
+
+- **Codex has a device sign-in.** `codex login --device-auth` printed `https://auth.openai.com/codex/device` and a one-time code such as `J1Q7-EWUDN`, said the code expires in 15 minutes, and waited. All five codes seen, four from the CLI and one from the app-server, had four characters, a dash, and five characters. The output carries color codes even when it is not a terminal. The app-server offers the same flow as `account/login/start` with `chatgptDeviceCode`, which returned the same URL and a code as JSON fields, and `account/login/cancel` canceled it. Pitwall uses the CLI command, which is the documented flow and ends as a process that succeeds or fails.
+- **Claude Code has none.** `claude auth login` printed an authorize URL whose redirect is `platform.claude.com/oauth/code/callback`. That page shows a code that has to be pasted back into the CLI. Without a terminal, and under a pseudo-terminal with input open for 25 seconds, it showed no paste prompt and only waited. `claude setup-token` prints a long-lived token, which Pitwall would then see. Interactive `claude` with `/login` works, but needs the computer's keyboard. Carrying the pasted code from the phone to the CLI would pass a credential through Pitwall, so it is not built. The dashboard shows the command to run on the computer instead, says why, and offers I signed in.
+
+The device sign-in runs only when the owner asks for it on the dashboard.
+
+1. The dashboard sends `login.start` with a flow id. The daemon starts `codex login --device-auth` in the tool's normal home, with the same environment as a worker.
+2. The daemon reads the output only to find two whole lines, after stripping color codes: a URL from a fixed list, now only `https://auth.openai.com/codex/device`, and a code of 4 to 6 capital letters or digits, a dash, and 4 to 6 more. Every other line is dropped. None is logged, stored or sent.
+3. It sends `login.flow` as `waiting` with the URL, the code and when the code expires.
+4. When the process ends with exit code 0, the daemon checks the login and sends `succeeded` if the check finds it. Otherwise it sends `failed` with a fixed reason: `canceled`, `expired`, `unreadable`, `tool-error`, `unsupported` or `interrupted`. Tool output never becomes a reason.
+
+One flow per tool runs at a time. A second start shows the running flow. The code must appear within 30 seconds, and the flow ends when the code expires after 15 minutes. Cancel stops the process group. When the daemon says hello after a restart, the dashboard ends any flow it still shows as running as `interrupted`.
+
+The URL comes from a fixed list, so a daemon cannot send the owner's phone to another site. A code is useless until the account owner signs in at that URL, and it expires in 15 minutes. The dashboard keeps the URL and code only while the flow waits. Someone signed in to the dashboard could start a device sign-in and enter the code in another account, which moves Codex to that account. They can already read every transcript, so this adds no new access.
+
+The "Worker sign-in expired" push fires when a worker's login turns `expired`. A `missing` login does not push. It means no login was ever made, or the owner signed out on the computer.
 
 ## What the owner sees
 
@@ -184,6 +240,7 @@ Logins stay inside the tools. When one expires, the dashboard tells the owner an
 - **Meters.** The 5-hour and weekly windows for each plan, with reset times.
 - **Job replay.** The ask, the plan, the commands, the files, and the result with its diff.
 - **Shift report.** A daily digest of jobs per plan and what kind of work they were.
+- **Sign-in.** Each tool's login on the plan capacity tiles and the Loadout page, with a way to sign in again from a phone.
 - **Notifications.** A push when a job finishes or fails, a login expires, or a window passes 80%.
 
 Grok Bot doesn't render MCP Apps cards for custom connectors. Tack's server never received the request for its card. So in chat, the agent gives the owner a plain-text update with a link to the job. MCP results still include a card for clients that render one.
