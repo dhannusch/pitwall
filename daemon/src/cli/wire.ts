@@ -52,6 +52,7 @@ export const Request = z.discriminatedUnion("op", [
   z.object({ op: z.literal("reply"), job: text, text, agent: text, wait: z.boolean(), timeout, messageId: text.optional() }).refine((r) => r.timeout === undefined || r.wait, "timeout requires wait"),
   z.object({ op: z.literal("stop"), job: text }),
   z.object({ op: z.literal("usage") }),
+  z.object({ op: z.literal("setup-status") }),
   z.object({ op: z.literal("bridge"), call: BridgeCall }),
   z.object({ op: z.literal("inbox"), agent: text, after: z.int().nonnegative().default(0) }),
   z.object({ op: z.literal("thread"), job: text }),

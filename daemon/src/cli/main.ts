@@ -20,6 +20,10 @@ try {
   });
   if (command.kind === "help") {
     process.stdout.write(command.text);
+  } else if (command.kind === "init") {
+    const { initialize } = await import("../onboarding.ts");
+    const result = await initialize(paths, command.dashboardUrl, command.worker);
+    process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
   } else if (command.kind === "daemon") {
     const { runDaemon } = await import("../daemon.ts");
     await runDaemon(paths);

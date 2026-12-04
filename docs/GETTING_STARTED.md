@@ -1,6 +1,6 @@
 # Running Pitwall from source
 
-Pitwall is pre-release. These are developer instructions. The guided installer and published package are planned in P15; the final test on the real agent computer is P16. Do not assume an npm package or `pitwall init` is available yet.
+Pitwall is pre-release. These are developer instructions. The guided installer is a P15 release candidate; the public package and owner sign-off are still pending. The final test on the real agent computer is P16. The source includes `init`; no released npm installation command is available yet. See [the setup flow](INSTALLATION.md) for testing the built package.
 
 ## Requirements
 
@@ -89,12 +89,12 @@ Back up state privately and protect the computer's user account. Do not commit r
 
 ## Current limitations
 
-- The guided installer, published artifacts and clean-account onboarding check are pending P15.
+- The guided installer is a P15 release candidate. Live checks passed with a fresh container and an owner-approved isolated Worker. Owner sign-off and published artifacts are pending.
 - The final smoke test on the real Grok Bot computer is pending P16.
 - A dashboard data reset restarts Loadout revisions; recovery when the daemon holds a higher revision is not implemented.
 - A job pinning a skill package at the exact moment an apply removes it is not verified.
 - Loadout and the current material have not completed Safari and iPhone review.
 - Worker protocol compatibility can change with CLI updates. No native Windows support has been verified.
-- The optional remote MCP card has not been rendered in a separate MCP Apps host. The Grok text and link flow passed.
+- The owner reports that Grok Bot now supports MCP App cards. Pitwall already offers a card; its rendering in Grok Bot is queued for P16 verification. The text and link fallback passed.
 
 See [HANDOFF.md](HANDOFF.md) for detailed development evidence. Historical review deployments and temporary paths there are development context, not services or credentials for new installations.

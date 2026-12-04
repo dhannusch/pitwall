@@ -7,7 +7,7 @@ import type { Paths } from "../config.ts";
 import { PitwallError, Response, type Request } from "./wire.ts";
 
 const START_TIMEOUT_MS = 15_000;
-const main = fileURLToPath(new URL("./main.ts", import.meta.url));
+const main = fileURLToPath(new URL(import.meta.url.endsWith(".ts") ? "./main.ts" : "../cli/main.js", import.meta.url));
 
 /** Sends one request to the daemon, starting the daemon first if nothing answers on its socket. */
 export async function call(paths: Paths, request: Request): Promise<Response> {

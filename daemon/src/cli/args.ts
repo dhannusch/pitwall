@@ -4,7 +4,7 @@ import { expandHome } from "../config.ts";
 import { helpFor } from "./help.ts";
 import { PitwallError, WorkerChoice, type Request } from "./wire.ts";
 
-export type Command = { kind: "help"; text: string } | { kind: "daemon" } | { kind: "pair"; dashboardUrl: string } | { kind: "call"; request: Request };
+export type Command = { kind: "init"; dashboardUrl: string; worker: "auto" | "claude" | "codex" } | { kind: "help"; text: string } | { kind: "daemon" } | { kind: "pair"; dashboardUrl: string } | { kind: "call"; request: Request };
 
 export type ArgsContext = {
   cwd: string;
@@ -47,6 +47,19 @@ function timeout(values: Values): { timeout?: number } {
 }
 
 const specs: Record<string, Spec> = {
+  init: {
+    options: { worker: { type: "string", default: "auto" } },
+    build: (values, positionals) => {
+      const worker = WorkerChoice.safeParse(values.worker);
+      if (!worker.success || positionals.length !== 1) throw bad("init needs one dashboard URL and --worker auto, claude or codex");
+      try {
+        const url = new URL(positionals[0]!);
+        if (url.username || url.password || url.search || url.hash || url.pathname !== "/" ||
+          !(url.protocol === "https:" || (url.protocol === "http:" && ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname)))) throw new Error();
+        return { kind: "init", dashboardUrl: url.origin, worker: worker.data };
+      } catch { throw bad("init needs an HTTPS dashboard origin, or HTTP on localhost, without credentials or extra paths"); }
+    },
+  },
   run: {
     options: {
       worker: { type: "string", default: "auto" },
@@ -146,7 +159,7 @@ export function parseCommand(argv: readonly string[], ctx: ArgsContext): Command
   if (name === undefined || name === "--help" || name === "-h") return { kind: "help", text: helpFor() };
   if (name === "help") return { kind: "help", text: helpFor(rest[0]) };
   const spec = specs[name];
-  if (!spec) throw bad(`unknown command ${name}. Commands: run, status, reply, stop, usage, allow, disallow, roots, pair, inbox, thread. Run pitwall --help.`);
+  if (!spec) throw bad(`unknown command ${name}. Commands: init, run, status, reply, stop, usage, allow, disallow, roots, pair, inbox, thread. Run pitwall --help.`);
   if (rest.includes("--help") || rest.includes("-h")) return { kind: "help", text: helpFor(name) };
   let parsed: { values: Values; positionals: string[] };
   try {

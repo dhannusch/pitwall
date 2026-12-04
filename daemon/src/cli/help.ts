@@ -3,6 +3,7 @@
 const overview = `pitwall hires the Claude Code and Codex CLIs on this computer as workers.
 
 Usage:
+  pitwall init <dashboard-url> [--worker auto|claude|codex]
   pitwall run <task> [--worker auto|claude|codex] [--dir <path>] [--detach | --wait] [--timeout <seconds>] [--agent <id>]
   pitwall status [<job>]
   pitwall reply <job> <message> [--wait] [--timeout <seconds>] [--agent <id>]
@@ -45,6 +46,16 @@ const jobShape = `The job is printed as:
 Keys without a value are left out. "result" describes the last finished turn.`;
 
 const commands: Record<string, string> = {
+  init: `pitwall init <dashboard-url> [--worker auto|claude|codex]
+
+Checks installed CLIs and their login health, asks the owner to approve pairing,
+waits for the saved Loadout, runs one tiny test job, and writes the agent skill
+under $PITWALL_HOME/skills/pitwall/SKILL.md. It does not change your CLI settings.
+The default worker is auto. At least one CLI must be installed and logged in.
+
+Setup state is durable. Rerunning reuses the same pairing and test job, including
+when the previous command lost its response. A failed test is reported and is
+not repeated automatically. Read the security model before running workers.`,
   run: `pitwall run <task> [flags]
 
 Starts a job: one task for one worker. Quote the task. Pass "-" to read it from stdin.

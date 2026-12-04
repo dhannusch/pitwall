@@ -174,3 +174,22 @@ describe("the Loadout page", () => {
     await link.close();
   });
 });
+
+it("answers setup snapshot requests, including replayed requests, without granting restore", async () => {
+  const { daemonId, key } = await pairDaemon(origin, cookie);
+  const link = await openLink(origin, key);
+  try {
+    await link.next(); // connection ack
+    const request = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee";
+    link.send({ type: "loadout.request", seq: 1, request });
+    expect(await link.next()).toMatchObject({ type: "loadout.snapshot", request, loadout: { revision: 0 } });
+    expect(await link.next()).toEqual({ type: "ack", upTo: 1 });
+    expect((await save(daemonId, 0, ["instructions"])).status).toBe(200);
+    await link.next(); // normal loadout.apply
+    link.send({ type: "loadout.request", seq: 1, request });
+    const replay = await link.next();
+    expect(replay).toMatchObject({ type: "loadout.snapshot", request, loadout: { revision: 1 } });
+    expect(replay).not.toHaveProperty("restore");
+    expect(await link.next()).toEqual({ type: "ack", upTo: 1 });
+  } finally { await link.close(); }
+});

@@ -22,6 +22,7 @@ export const DaemonMessage = z.discriminatedUnion("type", [
   z.object({ type: z.literal("event.append"), seq, event: Event }),
   z.object({ type: z.literal("transcript.chunk"), seq, job: JobId, text: z.string() }),
   z.object({ type: z.literal("loadout.status"), seq, status: LoadoutStatus }),
+  z.object({ type: z.literal("loadout.request"), seq, request: z.uuid() }),
   z.object({ type: z.literal("loadout.resolved"), seq, request: z.uuid(), result: Resolution }),
   z.object({ type: z.literal("login.flow"), seq, tool: Tool, flow: LoginFlow }),
   z.object({ type: z.literal("remote.result"), seq, request: z.uuid(), result: RemoteResult }),
@@ -35,6 +36,7 @@ export const DashboardMessage = z.discriminatedUnion("type", [
   z.object({ type: z.literal("transcript.close"), seq, job: JobId, stream: z.string().uuid().optional() }),
   // `restore` names edited items the owner chose to overwrite with the saved loadout.
   z.object({ type: z.literal("loadout.apply"), seq, loadout: Loadout, restore: z.array(ItemKey).max(32).default([]) }),
+  z.object({ type: z.literal("loadout.snapshot"), seq, request: z.uuid(), loadout: Loadout }),
   z.object({ type: z.literal("loadout.resolve"), seq, request: z.uuid(), url: z.string().max(500) }),
   // `login.check` follows the owner's "I signed in", so a login found on the computer counts as working.
   z.object({ type: z.literal("login.start"), seq, tool: Tool, flow: z.uuid() }),

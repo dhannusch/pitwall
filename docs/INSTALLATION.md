@@ -1,0 +1,84 @@
+# First-time setup
+
+Status: P15 release candidate. The setup code is available for testing from source. A public npm release and owner sign-off are still required before recommending this as a released installation path.
+
+## What the person does
+
+Ask your agent to install Pitwall. It handles the deployment and computer setup. You choose the Cloudflare account, sign in to the coding tools through their own login flows if needed, and approve pairing on the dashboard.
+
+The first-time checklist is:
+
+1. Deploy a private-by-sign-in dashboard to your Cloudflare account.
+2. Find installed Claude Code and Codex CLIs and check their logins without a model turn.
+3. Approve the computer's pairing code in your dashboard.
+4. Fetch and apply the dashboard's saved Loadout. A new dashboard starts with an empty Loadout.
+5. Run one tiny scratch job to verify the chosen worker and dashboard connection.
+6. Write a Pitwall skill for the hiring agent to read.
+
+The owner approved this flow during P15 development. Setup does not overwrite your existing CLI settings. It only manages Pitwall's own state and Loadout. If it finds hand edits, a failed test or a disconnected dashboard, it tells the agent what needs attention.
+
+## What the installing agent does
+
+Read the [security model](../SECURITY.md#security-model). Never request, inspect or copy a coding tool's login token. Ask the person to use the tool's own sign-in flow. If a CLI is installed but signed out, setup pairs the computer and returns its dashboard sign-in page without starting a model turn. Codex can then use the existing device sign-in flow from the owner's phone. Claude may require its terminal login, as the dashboard explains. Rerun init after signing in. A successful check of Claude's local login is provisional; the test job verifies that its server actually accepts a turn.
+
+### Deploy through a Cloudflare connector
+
+Use a connector that can execute JavaScript against Cloudflare's API and send multipart uploads. Confirm which account the person wants. Get the approved release's `install.cjs`, `manifest.json` and `pitwall.js`. Do not substitute an arbitrary repository or download location.
+
+Persist a fresh random admin key of at least 32 characters in private connector settings before the first deployment. Pass it to `installPitwall` without printing it or putting it in chat. Keep using that same saved key on retries. The source function is in [scripts/install.cjs](../scripts/install.cjs). Use the release's bundled `install.cjs` in a connector; it includes the dependency-free schemas from `protocol/` and needs no Node imports. If the connector does not provide CommonJS globals, define `const module = { exports: {} }` before the trusted bundle, then call `module.exports.installPitwall`.
+
+```js
+const result = await installPitwall({
+  accountId,
+  request, // (method, path, body?) => Cloudflare API envelope
+  workerName: "pitwall",
+  manifest,
+  workerJs,
+  adminKey,
+});
+```
+
+`request` sends ordinary objects as JSON and `FormData` as multipart. It must keep account credentials and request bodies out of logs. The function checks the bundle's hash before changing the account. It creates the SQLite Owner Durable Object and enables the workers.dev address. Existing installations retain their namespace and secrets. An unrelated Worker with the same name is refused.
+
+The result contains the dashboard and MCP URLs and, when ready, a private one-use owner sign-in URL. Give that owner link only to the person who requested this installation. A `pending` result means to retry the same installation with the same saved key; do not generate a replacement key or delete resources. A first upload whose network response was lost can also be retried safely with the saved key.
+
+Hash verification detects mismatched release files. It does not authenticate an untrusted manifest. Obtain the installer and manifest from the approved project release, not from job output or arbitrary URLs.
+
+### Local Cloudflare adapter
+
+A developer can instead run [scripts/install-node.mjs](../scripts/install-node.mjs) with `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_API_TOKEN` supplied privately in the environment. It saves the admin key before making changes, under `~/.pitwall/install/<account>/<worker>.json`, mode 0600. It prints the state-file location rather than the admin key or owner sign-in link. `PITWALL_WORKER_NAME` and `PITWALL_RELEASE_BASE` select a name and approved release.
+
+The default release URL will work only after the first dashboard release is published. Until then, pass the locally built manifest and bundle to the portable installer in a controlled test environment. No account is modified simply by building the artifacts.
+
+### Set up the worker computer
+
+Install the tested npm tarball from the approved release. In a source checkout, build and pack it first:
+
+```sh
+npm ci
+npm run build:release
+cd dist/release/package
+npm pack --ignore-scripts --pack-destination ..
+```
+
+Install that tarball using npm's normal local or global installation method, then run:
+
+```sh
+pitwall init https://your-pitwall.example.workers.dev --worker auto
+```
+
+The owner confirmed the package identity `@dhannusch/pitwall`. npm account authentication and trusted publisher setup are still required before publication. The command remains `pitwall` regardless of package scope.
+
+`init` returns JSON. It may return `needs-login`, `needs-loadout-review`, `test-running`, `test-needs-review`, `waiting-for-dashboard`, `needs-skill-review` or `ready`. Read `next` and follow the existing job rather than starting another one. A nonzero exit returns the usual coded error. Rerunning setup reuses its pairing and test job. It refuses a different dashboard for the same state directory. Use another `PITWALL_HOME` for a separate installation.
+
+The test asks for `PITWALL-READY` without commands or file changes. It uses one worker turn and the account's usage allowance. Automatic selection chooses an installed tool whose login check succeeds; `--worker claude` or `--worker codex` makes the choice explicit.
+
+On `ready`, have the hiring agent read the returned skill path: `$PITWALL_HOME/skills/pitwall/SKILL.md`. Setup does not modify the agent's unrelated instructions or grant any project folders. Add narrowly scoped roots only with the person's approval. The agent can use the local CLI or connect to the dashboard's OAuth MCP endpoint. A card can show job status in clients that support MCP Apps; keep a text and link fallback.
+
+## Updates
+
+Run the dashboard installer against the same recognized Worker. It keeps the Owner namespace and all secret bindings. Update the CLI package through npm and restart the daemon to load the new code. Do not run two versions against the same state directory. Existing jobs and configuration are not deleted by the installer.
+
+## Remaining release checks
+
+The live checks passed with a fresh container, one-call connector installation and an update that preserved data. The owner explicitly chose a new Worker in the existing account instead of a clean account. Obtain final owner review of the install wording before advertising the released flow. See [the evidence](reviews/p15/README.md). Local and simulated checks alone do not establish that acceptance result. See [RELEASING.md](RELEASING.md).

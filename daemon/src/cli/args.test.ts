@@ -115,3 +115,11 @@ describe("bridge agent commands", () => {
     expect(() => request("inbox", "--after", "-1")).toThrow(expect.objectContaining({ code: "bad_args" }));
   });
 });
+
+it("accepts safe setup origins and rejects credentials, paths and non-local HTTP", () => {
+  expect(parse("init", "https://pitwall.example", "--worker", "codex")).toEqual({ kind: "init", dashboardUrl: "https://pitwall.example", worker: "codex" });
+  expect(parse("init", "http://127.0.0.1:1234")).toMatchObject({ kind: "init" });
+  for (const url of ["http://public.example", "https://user:secret@example.com", "https://example.com/auth/code", "https://example.com?token=example", "file:///tmp/pitwall"]) {
+    expect(() => parse("init", url)).toThrow();
+  }
+});

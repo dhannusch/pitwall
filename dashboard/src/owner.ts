@@ -2,7 +2,7 @@ import { Mcp } from "./mcp/index.ts";
 import { PushStore } from "./push/store.ts";
 import { z } from "zod";
 import { DurableObject } from "cloudflare:workers";
-import { parseDaemonMessage, parseTranscriptFrame, type LoginFlow, type Tool, type DashboardMessage, type ItemKey, type Loadout, type Resolution, type Worker } from "@pitwall/protocol";
+import { emptyLoadout, parseDaemonMessage, parseTranscriptFrame, type LoginFlow, type Tool, type DashboardMessage, type ItemKey, type Loadout, type Resolution, type Worker } from "@pitwall/protocol";
 import { bearer, json, normalizeCode, randomCode, randomToken, sha256Hex } from "./util.ts";
 
 export interface Env {
@@ -340,6 +340,12 @@ export class Owner extends DurableObject<Env> {
     }
     // Transient frames are never put through the durable receive or acknowledgment path.
     if (typeof raw === "object" && raw !== null && "type" in raw && raw.type === "transcript.data") return;
+    const setup = parseDaemonMessage(raw);
+    if (setup.ok && setup.message.type === "loadout.request") {
+      // Replayed requests get a fresh snapshot too. No restore permission is inferred.
+      ws.send(JSON.stringify({ type: "loadout.snapshot", seq: 1, request: setup.message.request,
+        loadout: this.#savedLoadout(daemon)?.loadout ?? emptyLoadout } satisfies DashboardMessage));
+    }
     ws.send(ack(this.#receive(daemon, data)));
     this.ctx.waitUntil(this.#schedulePush());
   }
