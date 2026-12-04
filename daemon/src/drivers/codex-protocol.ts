@@ -1,3 +1,4 @@
+// Upstream-derived declarations retain Apache-2.0 terms. See THIRD_PARTY_NOTICES.md.
 // Derived from codex-cli 0.172.0:
 //   codex app-server generate-ts --out <dir>
 //   codex app-server generate-json-schema --out <dir>   (JSON-RPC envelopes)

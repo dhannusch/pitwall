@@ -1,0 +1,7 @@
+# Reviewed test-only fixtures. See docs/OPEN_SOURCE_READINESS.md.
+# These fingerprints bind each exception to one historical commit, path, rule and line.
+4edb9b0562d5efce854e89bb13386a0e63f8da59:dashboard/test/fixtures/push-crypto-worker.ts:generic-api-key:6
+b02ceaeeec53131929f20862eabd4489422d1435:dashboard/test/push.test.ts:generic-api-key:11
+38bdcd05a4b8d0beedcbd28b3238d68c54347294:daemon/src/link/mask.test.ts:slack-bot-token:28
+38bdcd05a4b8d0beedcbd28b3238d68c54347294:daemon/src/link/mask.test.ts:private-key:10
+38bdcd05a4b8d0beedcbd28b3238d68c54347294:dashboard/test/harness.ts:generic-api-key:61

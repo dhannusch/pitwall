@@ -15,5 +15,9 @@
   "dependencies": {
     "@pitwall/protocol": "*",
     "zod": "^4.6.7"
+  },
+  "license": "MIT",
+  "engines": {
+    "node": ">=22.18"
   }
 }

@@ -28,7 +28,13 @@ Typecheck and all 436 tests pass on the source now on `main` (protocol 55, daemo
 
 ## In flight
 
-Nothing. P14 landed on main on 2026-12-04 after typecheck, all 436 tests, the local real-worker check and the required public Grok check passed. No Git push was performed.
+Open-source preparation is complete on `codex/open-source-readiness`, based on main at `e606862`. The owner requested public-release best practices and a README with screenshots and the logo, and selected MIT. This branch adds those documents, contributor and security guidance, third-party notices, source setup instructions, issue and PR templates, Dependabot, pinned CI actions, a history secret scan and documentation checks. Wrangler is patched to 4.171.0; npm audit reports zero vulnerabilities. No remote, push, deployment or publication was created by this work. P15 and P16 remain pending.
+
+Validation on Node 24.4.1: typecheck and all 436 tests passed (protocol 55, daemon 314, dashboard 67). `npm run check:docs` passed for eight public documents and their local links. The local dashboard reconnect check passed with 435 events, none missing or duplicated, ordered delivery and secret masking intact. Full all-branch Gitleaks history scanning passed with five exact historical fixture exceptions. A source export scan including new files found only the same five reviewed fixtures. The README logo and theme-aware screenshots were inspected in a local rendered preview. GitHub-hosted Node 22/24 CI has not run because no remote is configured. Evidence logs are `/tmp/pitwall-open-source-{typecheck,tests-final,live,audit-final,history-final}.log`.
+
+Before publication, the owner must choose a remote, review historical development metadata and enable private vulnerability reporting and repository protections. See `docs/OPEN_SOURCE_READINESS.md`. This preparation does not implement or approve the P15 installer or publishing workflow.
+
+P14 landed on main on 2026-12-04 after typecheck, all 436 tests, the local real-worker check and the required public Grok check passed. No Git push was performed.
 
 Grok's **Pitwall review** connector is connected to the owner-approved isolated test container `pitwall-p13-check`, with read and job permissions only. It started `job-28e797c1`, which completed with `GROK-PITWALL-OK` and no changed files. The public floor showed the same job. Pitwall's database records exactly one tracked connector job and a cached mutation result. See `docs/reviews/p14/README.md`, `grok-live.json` and `grok-job-success.jpg`.
 
