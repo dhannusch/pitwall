@@ -1,0 +1,57 @@
+// P13: a real daemon and a fresh container with no login volumes.
+// Run: node dashboard/scripts/login-live.ts --container pitwall-p13-check
+// The owner completes the device sign-in on a phone. Leave this running through the check.
+import { execFile } from "node:child_process";
+import { randomBytes } from "node:crypto";
+import { mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { parseArgs, promisify } from "node:util";
+import { setTimeout as sleep } from "node:timers/promises";
+import { approve, wranglerDev } from "./dev.ts";
+const {values}=parseArgs({options:{container:{type:'string',default:'pitwall-p13-check'}}});
+const run=promisify(execFile);
+const container=values.container!;
+const home='/tmp/pitwall-p13-home';
+const cli=async(...args:string[])=>JSON.parse((await run('docker',['exec','-e',`PITWALL_HOME=${home}`,container,'node','daemon/src/cli/main.ts',...args],{maxBuffer:2*1024*1024})).stdout);
+const admin=randomBytes(24).toString('hex');
+const dir=mkdtempSync(join(tmpdir(),'pitwall-p13-review-'));
+const dev=await wranglerDev('wrangler.jsonc',join(dir,'state'),{PITWALL_ADMIN_KEY:admin});
+const origin=dev.origin;
+const auth=await fetch(origin+'/api/sign-in-link',{method:'POST',headers:{authorization:`Bearer ${admin}`}}).then(r=>r.json()) as {url:string};
+const signed=await fetch(auth.url,{method:'POST',headers:{origin},redirect:'manual'});
+const cookie=signed.headers.getSetCookie()[0]!.split(';')[0]!;
+const api=async(path:string,body?:unknown)=>fetch(origin+path,{method:body?'POST':'GET',headers:{cookie,origin,'content-type':'application/json'},...(body?{body:JSON.stringify(body)}:{})});
+const until=async<T>(what:string,read:()=>Promise<T|undefined>,seconds=60):Promise<T>=>{for(let i=0;i<seconds*2;i++){const value=await read();if(value!==undefined)return value;await sleep(500)}throw Error('Timed out: '+what)};
+const {spawn}=await import('node:child_process');
+const pairingProc=spawn('docker',['exec','-e',`PITWALL_HOME=${home}`,container,'node','daemon/src/cli/main.ts','pair',`http://host.docker.internal:${new URL(origin).port}`],{stdio:['ignore','pipe','pipe']});
+pairingProc.stdout.resume();
+pairingProc.stderr.on('data',(chunk:Buffer)=>{const code=/Enter (\S+) at/.exec(chunk.toString())?.[1];if(code)void approve(origin,cookie,code)});
+await new Promise<void>((resolve,reject)=>pairingProc.once('exit',code=>code===0?resolve():reject(Error('Pairing failed'))));
+await cli('status');
+const daemon=await until('daemon connection',async()=>{const state=await (await api('/api/state')).json() as {daemons:{id:string;connected:boolean}[]};return state.daemons.find(d=>d.connected)?.id});
+await until('missing Codex login',async()=>{const state=await (await api('/api/state')).json() as {workers:{daemon:string;tool:string;login:string}[]};return state.workers.some(w=>w.daemon===daemon&&w.tool==='codex'&&w.login==='missing')?true:undefined});
+console.log('PASS fresh container reports missing Codex login');
+const command=(action:string,flow?:string)=>api('/api/logins/command',{daemon,tool:'codex',action,flow});
+await command('start');
+await until('real device code',async()=>{const html=await (await api('/api/logins/view?daemon='+daemon)).text();return html.includes('device-code')?true:undefined});
+console.log('PASS dashboard shows a real device code');
+const flow=await run('docker',['exec',container,'node','--input-type=module','-e',`import {DatabaseSync} from 'node:sqlite';const db=new DatabaseSync('${home}/store.db');const rows=db.prepare("SELECT body FROM store_changes WHERE json_extract(body,'$.type')='login.flow' ORDER BY seq DESC LIMIT 1").all();console.log(JSON.parse(rows[0].body).flow.id)`]);
+await command('cancel',flow.stdout.trim());
+await until('cancel removes code',async()=>{const html=await (await api('/api/logins/view?daemon='+daemon)).text();return !html.includes('device-code')&&html.includes('canceled')?true:undefined});
+console.log('PASS cancel clears the device code');
+const browser=await fetch(origin+'/api/sign-in-link',{method:'POST',headers:{authorization:`Bearer ${admin}`}}).then(r=>r.json()) as {url:string};
+writeFileSync('/tmp/pitwall-p13-review.json',JSON.stringify({origin,browserLink:browser.url,daemon,container,dir}),{mode:0o600});
+console.log(`READY ${origin}/logins?daemon=${daemon}`);
+console.log('Use Sign in on phone in the review page, finish on the phone, and leave this check running.');
+await until('owner completes device sign-in',async()=>{const state=await (await api('/api/state')).json() as {workers:{daemon:string;tool:string;login:string}[]};return state.workers.some(w=>w.daemon===daemon&&w.tool==='codex'&&w.login==='ok')?true:undefined},3600);
+console.log('PASS phone sign-in confirmed by the tool');
+const job=await cli('run','Reply with exactly SIGNIN-OK. Do not use tools or write files.','--worker','codex','--agent','p13-check','--wait','--timeout','120');
+if(!JSON.stringify(job).includes('SIGNIN-OK'))throw Error('Next Codex job did not confirm sign-in');
+console.log('PASS next Codex job worked');
+// Inspect only Pitwall-owned records and logs. Never open a tool login file.
+const audit=await run('docker',['exec',container,'node','--input-type=module','-e',`import {DatabaseSync} from 'node:sqlite';import {existsSync,readFileSync} from 'node:fs';const db=new DatabaseSync('${home}/store.db');let text='';for(const {name} of db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'").all()){text+=JSON.stringify(db.prepare('SELECT * FROM '+JSON.stringify(name)).all())}for(const file of ['daemon.log'])if(existsSync('${home}/'+file))text+=readFileSync('${home}/'+file,'utf8');console.log(/\\beyJ[\\w-]{10,}\\.eyJ[\\w-]{10,}\\.[\\w-]*|\\bsk-(?:proj-|ant-)?[\\w-]{20,}/.test(text)?'FAIL':'PASS')`]);
+if(audit.stdout.trim()!=='PASS')throw Error('Token-like string in Pitwall-owned storage');
+console.log('PASS no known token patterns in Pitwall storage or daemon log');
+console.log('COMPLETE. Review stays available until Ctrl-C.');
+await new Promise(()=>{});

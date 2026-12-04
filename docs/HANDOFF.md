@@ -26,7 +26,13 @@ Typecheck and all 274 tests pass on `main` (protocol 25, daemon 216, dashboard 3
 
 ## In flight
 
-Nothing. P12 landed on main on 2026-12-04 after owner review.
+P13 login health is in flight on `claude/p13`, in `.claude/worktrees/agent-aaa212f727152f33e`. Codex continued Claude Code's unfinished work there. Main is unchanged. P12 landed on main on 2026-12-04 after owner review.
+
+P13 has login evidence checks, refused-turn handling, Codex device sign-in, the `/logins` dashboard page, floor and Loadout links, and owner-session/origin validation. Claude Code requires its own terminal login. Read the Logins section of DESIGN.md and `docs/reviews/p13/README.md`.
+
+Typecheck and the complete 422-test suite pass: protocol 53, daemon 309, dashboard 60. The full suite passed after the existing multi-turn bridge test received enough time for its filesystem subprocesses. Final evidence is `/tmp/pitwall-p13-tests-verified.log`. The fresh `pitwall-p13-check` container has no existing login volumes. Startup detection, real code delivery and cancellation passed. The remaining P13 live step needs the owner's phone sign-in, then a tiny Codex job and the Pitwall-owned storage/log scan. A request with the current code was sent to the owner. Codes expire after fifteen minutes; use the page to start again if needed. Review metadata is `/tmp/pitwall-p13-review.json`, mode 0600; never print its sign-in link. The live check is still running and logs to `/tmp/pitwall-p13-live.log`.
+
+Do not merge P13 before the live check and owner approval. No deployment or push was performed.
 
 **P12 notes for whoever builds on it.** Pitwall writes only `~/.pitwall/loadout/` and passes it to each job through the drivers (DESIGN.md, "Where the loadout lives"). Claude gets `--append-system-prompt-file`, `--plugin-dir`, `--model`, `--effort` and `--permission-mode`. Codex gets `skills/extraRoots/set` on its own app-server, then `developerInstructions`, `model`, reasoning effort and sandbox on `thread/start` and `thread/resume`. Codex jobs still inherit the owner's own `~/.codex/config.toml`; Claude jobs ignore the owner's settings. Live check: `node dashboard/scripts/loadout-live.ts --container <name>` or `--local`.
 

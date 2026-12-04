@@ -1,0 +1,62 @@
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { openLink, ownerStorage, pairDaemon, signIn, startDashboard, type Dashboard } from "./harness.ts";
+let dashboard: Dashboard, origin: string, cookie: string;
+beforeAll(async () => { dashboard = await startDashboard(); origin = dashboard.origin; cookie = await signIn(origin); });
+afterAll(() => dashboard?.server.close());
+const command = (body: unknown, headers: Record<string,string> = { cookie, origin }) => fetch(origin + '/api/logins/command', { method: 'POST', headers: { ...headers, 'content-type': 'application/json' }, body: JSON.stringify(body) });
+const view = (daemon: string) => fetch(origin + '/api/logins/view?daemon=' + daemon, { headers: {cookie} }).then(r=>r.text());
+const worker = { id: 'codex', tool: 'codex', plan: 'unknown', login: 'missing', limits: [] };
+describe('tool sign-in', () => {
+  it('shows the real device flow, clears the code on success and rejects late frames', async () => {
+    const {daemonId, key} = await pairDaemon(origin,cookie);
+    const link = await openLink(origin,key); await link.next();
+    link.send({type:'hello',seq:1,daemonId,version:'0.0.0',workers:[worker]}); await link.next();
+    expect((await command({daemon:daemonId,tool:'codex',action:'start'})).status).toBe(202);
+    const start = await link.next() as {flow:string};
+    const waiting = {state:'waiting',id:start.flow,at:new Date().toISOString(),url:'https://auth.openai.com/codex/device',code:'ABCD-EFGHJ',expiresAt:new Date(Date.now()+900000).toISOString()};
+    link.send({type:'login.flow',seq:2,tool:'codex',flow:waiting}); await link.next();
+    expect(await view(daemonId)).toContain('ABCD-EFGHJ');
+    expect((await command({daemon:daemonId,tool:'codex',action:'start'})).status).toBe(202);
+    link.send({type:'login.flow',seq:3,tool:'codex',flow:{state:'succeeded',id:start.flow,at:new Date().toISOString()}}); await link.next();
+    expect(await view(daemonId)).toContain('Sign-in confirmed');
+    link.send({type:'login.flow',seq:4,tool:'codex',flow:waiting}); await link.next();
+    expect(await view(daemonId)).not.toContain('ABCD-EFGHJ');
+    const rows = await (await ownerStorage(dashboard)).exec<{data:string}>('SELECT data FROM login_flows WHERE daemon = ?',daemonId);
+    expect(JSON.stringify(rows)).not.toContain('ABCD-EFGHJ');
+    await link.close();
+  });
+  it('cancels, expires and interrupts a code without retaining it', async () => {
+    const {daemonId,key} = await pairDaemon(origin,cookie); const link=await openLink(origin,key);await link.next();
+    let seq=0;
+    const start=async()=>{await command({daemon:daemonId,tool:'codex',action:'start'});return (await link.next() as {flow:string}).flow;};
+    const wait=async(id:string,expiresAt:string)=>{link.send({type:'login.flow',seq:++seq,tool:'codex',flow:{state:'waiting',id,at:new Date().toISOString(),url:'https://auth.openai.com/codex/device',code:'QRST-UVWXY',expiresAt}});await link.next();};
+    const first=await start();await wait(first,new Date(Date.now()+900000).toISOString());
+    expect((await command({daemon:daemonId,tool:'codex',action:'cancel',flow:crypto.randomUUID()})).status).toBe(409);
+    await command({daemon:daemonId,tool:'codex',action:'cancel',flow:first});expect(await link.next()).toMatchObject({type:'login.cancel',flow:first});
+    expect(await view(daemonId)).not.toContain('QRST-UVWXY');
+    const second=await start();await wait(second,new Date(Date.now()-1000).toISOString());
+    expect(await view(daemonId)).toContain('code expired');
+    const third=await start();await wait(third,new Date(Date.now()+900000).toISOString());
+    link.send({type:'hello',seq:++seq,daemonId,version:'0.0.0',workers:[worker]});await link.next();
+    const html=await view(daemonId);expect(html).toContain('restarted');expect(html).not.toContain('QRST-UVWXY');
+    await link.close();
+  });
+  it('requires sign-in and same origin, validates commands, and handles offline computers',async()=>{
+    const {daemonId}=await pairDaemon(origin,cookie);
+    const body={daemon:daemonId,tool:'codex',action:'start'};
+    expect((await command(body, {origin})).status).toBe(401);
+    expect((await command(body,{cookie,origin:'https://elsewhere.test'})).status).toBe(403);
+    expect((await command({...body,tool:'other'})).status).toBe(400);
+    expect((await command(body)).status).toBe(503);
+    expect((await command({...body,daemon:'unknown'})).status).toBe(404);
+    expect(await view(daemonId)).toContain('Computer offline');
+    expect(await view(daemonId)).not.toContain('device-code');
+  });
+  it('offers the Claude terminal flow and forwards an owner-requested check',async()=>{
+    const {daemonId,key}=await pairDaemon(origin,cookie);const link=await openLink(origin,key);await link.next();
+    expect((await command({daemon:daemonId,tool:'claude',action:'start'})).status).toBe(409);
+    const html=await view(daemonId);expect(html).toContain('/login');expect(html).toContain('keyboard on this computer');
+    expect((await command({daemon:daemonId,tool:'claude',action:'check'})).status).toBe(202);
+    expect(await link.next()).toMatchObject({type:'login.check',tool:'claude'});await link.close();
+  });
+});

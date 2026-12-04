@@ -1,3 +1,4 @@
+import { loginPage, loginFragment, LoginCommand } from "./ui/logins/index.ts";
 import { z } from "zod";
 import { PushLookup, PushRegistration, Resolution } from "@pitwall/protocol";
 import { notificationPage, pwaAsset } from "./ui/pwa/index.ts";
@@ -131,6 +132,24 @@ async function route(request: Request, env: Env, adminKey: string): Promise<Resp
       return jobResponse(view, path !== "/job");
     }
     return json({ error: "Method not allowed" }, 405);
+  }
+  if ((path === "/logins" || path === "/api/logins/view") && method === "GET") {
+    if (!signedIn) return path === "/logins" ? signedOutPage() : json({ error: "Sign in first." }, 401);
+    const state = await owner.loginState(url.searchParams.get("daemon"));
+    if (!state) return json({ error: "Computer not found." }, 404);
+    return path === "/logins" ? loginPage(state) : loginFragment(state);
+  }
+  if (path === "/api/logins/command") {
+    if (!signedIn) return json({ error: "Sign in first." }, 401);
+    if (method !== "POST") return json({ error: "Method not allowed" }, 405);
+    if (!sameOrigin(request)) return json({ error: "Bad origin" }, 403);
+    const body = await readJson(request, 2048);
+    if ("refused" in body) return body.refused;
+    const parsed = LoginCommand.safeParse(body.raw);
+    if (!parsed.success) return json({ error: "Invalid sign-in request." }, 400);
+    const { daemon, tool, action, flow } = parsed.data;
+    const result = await owner.loginCommand(daemon, tool, action, flow);
+    return json(result.error ? { error: result.error } : { ok: true }, result.status);
   }
   if (path === "/notifications" && method === "GET") return signedIn ? notificationPage() : signedOutPage();
   if (path === "/loadout" && method === "GET") {

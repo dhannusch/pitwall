@@ -1,7 +1,7 @@
 import { PushStore } from "./push/store.ts";
 import { z } from "zod";
 import { DurableObject } from "cloudflare:workers";
-import { parseDaemonMessage, parseTranscriptFrame, type DashboardMessage, type ItemKey, type Loadout, type Resolution, type Worker } from "@pitwall/protocol";
+import { parseDaemonMessage, parseTranscriptFrame, type LoginFlow, type Tool, type DashboardMessage, type ItemKey, type Loadout, type Resolution, type Worker } from "@pitwall/protocol";
 import { bearer, json, normalizeCode, randomCode, randomToken, sha256Hex } from "./util.ts";
 
 export interface Env {
@@ -49,6 +49,7 @@ CREATE TABLE IF NOT EXISTS events (
   PRIMARY KEY (daemon, id)
 ) STRICT;
 CREATE INDEX IF NOT EXISTS events_by_job ON events (daemon, job);
+CREATE TABLE IF NOT EXISTS login_flows (daemon TEXT NOT NULL, tool TEXT NOT NULL, data TEXT NOT NULL, PRIMARY KEY (daemon, tool)) STRICT;
 CREATE TABLE IF NOT EXISTS loadouts (daemon TEXT PRIMARY KEY, data TEXT NOT NULL, restore TEXT NOT NULL, saved_at INTEGER NOT NULL) STRICT;
 CREATE TABLE IF NOT EXISTS loadout_status (daemon TEXT PRIMARY KEY, data TEXT NOT NULL, received_at INTEGER NOT NULL) STRICT;
 CREATE TABLE IF NOT EXISTS loadout_resolutions (
@@ -399,6 +400,7 @@ export class Owner extends DurableObject<Env> {
     this.ctx.storage.transactionSync(() => {
       switch (message.type) {
         case "hello": {
+          this.#expireLoginFlows(daemon, true);
           const previous = new Map(this.#all<{ id: string; data: string }>("SELECT id, data FROM workers WHERE daemon = ?", daemon).map(row => [row.id, JSON.parse(row.data) as Worker]));
           this.#sql.exec("UPDATE daemons SET version = ? WHERE id = ?", message.version, daemon);
           this.#sql.exec("DELETE FROM workers WHERE daemon = ?", daemon);
@@ -441,6 +443,11 @@ export class Owner extends DurableObject<Env> {
           break;
         case "transcript.chunk":
           break;
+        case "login.flow": {
+          const current = this.#loginFlow(daemon, message.tool);
+          if (current?.id === message.flow.id && (current.state === "starting" || current.state === "waiting")) this.#saveLoginFlow(daemon, message.tool, message.flow);
+          break;
+        }
         case "loadout.status":
           this.#sql.exec(
             "INSERT INTO loadout_status (daemon, data, received_at) VALUES (?, ?, ?) ON CONFLICT DO UPDATE SET data = excluded.data, received_at = excluded.received_at",
@@ -487,15 +494,74 @@ export class Owner extends DurableObject<Env> {
   }
 
   async #schedulePush(): Promise<void> {
-    const next = this.#push.next();
-    if (next === undefined) return;
+    const deadlines = this.#all<{ data: string }>("SELECT data FROM login_flows").flatMap(row => {
+      const flow = JSON.parse(row.data) as LoginFlow;
+      return flow.state === "waiting" ? [new Date(flow.expiresAt).getTime()] : flow.state === "starting" ? [new Date(flow.at).getTime() + 35_000] : [];
+    });
+    const push = this.#push.next();
+    if (push !== undefined) deadlines.push(push);
+    if (!deadlines.length) return;
+    const next = Math.min(...deadlines);
     const current = await this.ctx.storage.getAlarm();
     if (current === null || current > next) await this.ctx.storage.setAlarm(Math.max(Date.now() + 10, next));
   }
 
   override async alarm(): Promise<void> {
+    for (const row of this.#all<{ daemon: string }>("SELECT DISTINCT daemon FROM login_flows")) this.#expireLoginFlows(row.daemon);
     await this.#push.deliver();
     await this.#schedulePush();
+  }
+
+  // Only the current flow is retained. Expiration and terminal steps discard its code.
+  #saveLoginFlow(daemon: string, tool: Tool, flow: LoginFlow): void {
+    this.#sql.exec("INSERT INTO login_flows (daemon, tool, data) VALUES (?, ?, ?) ON CONFLICT DO UPDATE SET data = excluded.data", daemon, tool, JSON.stringify(flow));
+  }
+
+  #loginFlow(daemon: string, tool: Tool): LoginFlow | null {
+    const row = this.#one<{ data: string }>("SELECT data FROM login_flows WHERE daemon = ? AND tool = ?", daemon, tool);
+    return row ? JSON.parse(row.data) as LoginFlow : null;
+  }
+
+  #expireLoginFlows(daemon: string, interrupted = false): void {
+    for (const tool of ["claude", "codex"] as const) {
+      const flow = this.#loginFlow(daemon, tool);
+      if (!flow || (flow.state !== "waiting" && flow.state !== "starting")) continue;
+      const deadline = flow.state === "waiting" ? new Date(flow.expiresAt).getTime() : new Date(flow.at).getTime() + 35_000;
+      if (interrupted || deadline <= Date.now()) this.#saveLoginFlow(daemon, tool, { state: "failed", id: flow.id, at: new Date(), reason: interrupted ? "interrupted" : "expired" });
+    }
+  }
+
+  loginState(daemon: string | null) {
+    const daemons = this.#all<{ id: string; name: string }>("SELECT id, name FROM daemons ORDER BY paired_at").map(d => ({ ...d, connected: this.#link(d.id) !== undefined }));
+    const selected = daemon ?? (daemons.find(d => d.connected) ?? daemons[0])?.id ?? null;
+    if (selected !== null && !daemons.some(d => d.id === selected)) return null;
+    if (selected) this.#expireLoginFlows(selected);
+    const workers = selected ? this.#all<{ data: string }>("SELECT data FROM workers WHERE daemon = ?", selected).map(row => JSON.parse(row.data) as Worker) : [];
+    return { daemons, daemon: selected, workers, flows: { claude: selected ? this.#loginFlow(selected, "claude") : null, codex: selected ? this.#loginFlow(selected, "codex") : null } };
+  }
+
+  loginCommand(daemon: string, tool: Tool, action: "start" | "cancel" | "check", id?: string): { status: number; error?: string } {
+    if (!this.#one("SELECT id FROM daemons WHERE id = ?", daemon)) return { status: 404, error: "Computer not found." };
+    const link = this.#link(daemon);
+    if (!link) return { status: 503, error: "Computer offline. Reconnect before signing in." };
+    this.#expireLoginFlows(daemon);
+    const current = this.#loginFlow(daemon, tool);
+    let message: DashboardMessage;
+    if (action === "check") message = { type: "login.check", seq: 1, tool };
+    else if (action === "cancel") {
+      if (!current || current.id !== id || !["starting", "waiting"].includes(current.state)) return { status: 409, error: "That sign-in is no longer running." };
+      message = { type: "login.cancel", seq: 1, tool, flow: current.id };
+      this.#saveLoginFlow(daemon, tool, { state: "failed", id: current.id, at: new Date(), reason: "canceled" });
+    } else {
+      if (tool === "claude") return { status: 409, error: "Claude Code needs sign-in at the computer." };
+      if (current && ["starting", "waiting"].includes(current.state)) return { status: 202 };
+      const flow = crypto.randomUUID();
+      this.#saveLoginFlow(daemon, tool, { state: "starting", id: flow, at: new Date() });
+      message = { type: "login.start", seq: 1, tool, flow };
+    }
+    link.send(JSON.stringify(message));
+    this.ctx.waitUntil(this.#schedulePush());
+    return { status: 202 };
   }
 
   // ---- loadout --------------------------------------------------------------------

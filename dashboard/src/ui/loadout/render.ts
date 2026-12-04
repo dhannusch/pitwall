@@ -107,6 +107,7 @@ export function renderLoadout(view: LoadoutView): string {
   ${view.notices.map((n) => `<p class="notice tone-${n.tone}">${esc(n.text)}</p>`).join("")}
   <header class="overview"><div><h1 id="page-title">Loadout</h1><p class="lede">What Claude Code and Codex get on this computer. ${checked}</p></div>
     <label class="computer"><span>Computer</span><span class="select"><span class="led tone-${view.computer.connected ? "ok" : "warn"}"></span><select id="computer" data-focus="computer">${options}</select>${chevron}</span></label></header>
+  <p class="lede"><a href="/logins?daemon=${encodeURIComponent(view.computer.id)}">Check tool sign-ins →</a></p>
   <section class="tiles" aria-label="Summary">${tiles.map((t) => `<div class="tile count tone-${t.tone}"><span class="count-label"><span class="led"></span>${t.label}</span><span class="figure">${view.counts[t.key]}</span></div>`).join("")}</section>
   <section class="well items" aria-labelledby="items-title"><h2 id="items-title" class="sr-only">Items by tool</h2>
     <div class="items-head" aria-hidden="true"><span>Item</span>${tools.map((tool) => `<span class="tool-head">${chip(tool)}<b>${view.tools[tool].name}</b>${view.tools[tool].version ? `<span class="mono">${esc(view.tools[tool].version!)}</span>` : ""}</span>`).join("")}</div>

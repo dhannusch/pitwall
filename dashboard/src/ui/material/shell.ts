@@ -3,12 +3,13 @@ import { esc } from "../floor/html.ts";
 import { fonts } from "./fonts.ts";
 import { material } from "./style.ts";
 
-export type Destination = "floor" | "loadout" | "notifications" | "pair";
+export type Destination = "floor" | "logins" | "loadout" | "notifications" | "pair";
 
 const icon = (paths: string) => `<svg viewBox="0 0 24 24" aria-hidden="true">${paths}</svg>`;
 const destinations: readonly { id: Destination; href: string; label: string; icon: string }[] = [
   { id: "floor", href: "/", label: "Job monitor", icon: icon('<rect x="3.5" y="3.5" width="7" height="7" rx="2"/><rect x="13.5" y="3.5" width="7" height="7" rx="2"/><rect x="3.5" y="13.5" width="7" height="7" rx="2"/><rect x="13.5" y="13.5" width="7" height="7" rx="2"/>') },
   { id: "loadout", href: "/loadout", label: "Loadout", icon: icon('<path d="M4 6h9M19 6h1M4 12h3M11 12h9M4 18h11M19 18h1"/><circle cx="16" cy="6" r="2.2"/><circle cx="9" cy="12" r="2.2"/><circle cx="17" cy="18" r="2.2"/>') },
+  { id: "logins", href: "/logins", label: "Tool sign-in", icon: icon('<rect x="5" y="10" width="14" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/>') },
   { id: "notifications", href: "/notifications", label: "Notifications", icon: icon('<path d="M6 16v-5a6 6 0 0 1 12 0v5l1.5 2h-15Z"/><path d="M10 20.5a2 2 0 0 0 4 0"/>') },
   { id: "pair", href: "/pair", label: "Pair computer", icon: icon('<rect x="3" y="4" width="18" height="12.5" rx="2.5"/><path d="M8.5 20h7M12 16.5V20M9 10.25h6M12 7.25v6"/>') },
 ];

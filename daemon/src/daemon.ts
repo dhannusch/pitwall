@@ -16,6 +16,7 @@ import { pairedDashboard, startLink, type Link } from "./link/index.ts";
 import { defaultRoots, startTailer } from "./tailer/tailer.ts";
 import { Bridge, messageView } from "./bridge/bridge.ts";
 import { LoadoutService } from "./loadout/service.ts";
+import { Logins } from "./logins.ts";
 import { Roots } from "./roots.ts";
 import { Store } from "./store/store.ts";
 
@@ -132,7 +133,7 @@ function holdLock(path: string): DatabaseSync | undefined {
 }
 
 /** Connects the already-built tailer and paired dashboard to the daemon's durable store. */
-export function startServices(paths: Paths, store: Store, log: (line: string) => void, jobs?: Jobs, loadout?: LoadoutService): () => Promise<void> {
+export function startServices(paths: Paths, store: Store, log: (line: string) => void, jobs?: Jobs, loadout?: LoadoutService, logins?: Logins): () => Promise<void> {
   const report = (error: unknown) => log(`background service: ${error instanceof Error ? error.message : String(error)}`);
   const stopTailer = startTailer({
     store, dbPath: paths.store, roots: defaultRoots(),
@@ -142,7 +143,8 @@ export function startServices(paths: Paths, store: Store, log: (line: string) =>
   let link: Link | undefined;
   let origin: string | undefined;
   const remote = jobs ? remoteJobs({ store, jobs }) : undefined;
-  const onCommand: CommandHandler = (message, send, signal) => (loadout?.handle(message) ? undefined : remote?.(message, send, signal));
+  const onCommand: CommandHandler = (message, send, signal) =>
+    loadout?.handle(message) || logins?.handle(message) ? undefined : remote?.(message, send, signal);
   const connect = () => {
     try {
       const paired = existsSync(join(paths.home, "link.db")) ? pairedDashboard(paths.home) : undefined;
@@ -183,9 +185,11 @@ export async function runDaemon(paths: Paths, log = (line: string) => console.lo
   const store = Store.open(paths.store);
   let bridge: Bridge;
   const loadout = new LoadoutService({ store, home: paths.home, jobsDir: paths.jobs, log });
+  const logins = new Logins({ store, log });
   const jobs = new Jobs({
     store, mcpServers: (job) => bridge.servers(job), setup: (_job, tool, jobDir) => loadout.setup(tool, jobDir),
     jobsDir: paths.jobs, dataHome: paths.home, config: () => loadConfig(paths.config), drivers, log,
+    onLogin: (tool, reading) => logins.report(tool, reading),
   });
   bridge = new Bridge(store, paths, jobs, log);
   jobs.reconcile();
@@ -203,7 +207,8 @@ export async function runDaemon(paths: Paths, log = (line: string) => console.lo
   renameSync(`${paths.pid}.tmp`, paths.pid);
   log(`daemon ${process.pid} listening on ${paths.socket}`);
   loadout.start();
-  const stopServices = startServices(paths, store, log, jobs, loadout);
+  logins.start();
+  const stopServices = startServices(paths, store, log, jobs, loadout, logins);
   let stopping = false;
   const shutdown = async (signal: NodeJS.Signals) => {
     if (stopping) return;
@@ -215,6 +220,7 @@ export async function runDaemon(paths: Paths, log = (line: string) => console.lo
     await bridge.close();
     await jobs.close();
     await loadout.close();
+    await logins.close();
     await stopServices();
     store.close();
     lock.close();

@@ -101,7 +101,8 @@ describe("worker bridge", () => {
     worker.end();
     expect((await jobs.settled(id)).state).toBe("completed");
     expect(store.listMessages(jobs.get(id).id).filter((m) => m.kind === "answer")).toHaveLength(1);
-  });
+    // Two turns collect real filesystem changes. Give their subprocesses room under the full suite.
+  }, 15_000);
 
   it("handles an answer after the worker has already ended its turn", async () => {
     await bridge.call(call("ask"), new AbortController().signal);

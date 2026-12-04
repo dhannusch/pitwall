@@ -27,7 +27,7 @@ async function version(bin: string, signal: AbortSignal): Promise<string | null>
 }
 
 /** Sends JSON lines to a CLI and resolves with the first value `pick` returns. Kills the process either way. */
-function converse<T>(bin: string, args: string[], lines: object[], pick: (line: unknown) => T | undefined, signal: AbortSignal): Promise<T | undefined> {
+export function converse<T>(bin: string, args: string[], lines: object[], pick: (line: unknown) => T | undefined, signal: AbortSignal): Promise<T | undefined> {
   return new Promise((resolve) => {
     const proc = spawn(bin, args, { cwd: homedir(), env: workerEnv(process.env, ["CLAUDE_CODE_OAUTH_TOKEN"]), stdio: "pipe" });
     const done = (value: T | undefined) => {

@@ -5,8 +5,8 @@ import { DaemonMessage, Event, Job, Message, Worker, type JobId, type JobResult 
 import { applyMove, type JobMove } from "./transitions.ts";
 
 export type NewJob = Omit<Job, "state">;
-/** A daemon message with no table of its own, such as the loadout's status. */
-export type StoreNotice = Extract<DaemonMessage, { type: "loadout.status" | "loadout.resolved" }> extends infer M
+/** A daemon message with no table of its own, such as the loadout's status or a sign-in's progress. */
+export type StoreNotice = Extract<DaemonMessage, { type: "loadout.status" | "loadout.resolved" | "login.flow" }> extends infer M
   ? M extends unknown ? Omit<M, "seq"> : never
   : never;
 export type JobChange = { move?: JobMove; sessionId?: string; result?: JobResult };
