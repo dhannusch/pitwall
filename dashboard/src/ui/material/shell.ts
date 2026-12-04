@@ -26,6 +26,17 @@ show();matchMedia('(prefers-color-scheme: dark)').addEventListener('change',show
 button.addEventListener('click',()=>{const value=current()==='dark'?'light':'dark';document.documentElement.dataset.theme=value;try{localStorage.setItem('pitwall-theme',value)}catch{}show()});
 }`;
 
+// The Worker doesn't know the viewer's time zone, so pages render UTC and this rewrites each
+// <time data-local> into local time, including ones a page adds later while polling.
+const localTimes = `{
+const day=d=>d.toDateString();
+const clock=new Intl.DateTimeFormat(undefined,{hour:'numeric',minute:'2-digit',second:'2-digit'});
+const dated=new Intl.DateTimeFormat(undefined,{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'});
+const full=new Intl.DateTimeFormat(undefined,{dateStyle:'full',timeStyle:'long'});
+const run=()=>{for(const el of document.querySelectorAll('time[datetime]')){if(el.dataset.shown===el.dateTime)continue;const d=new Date(el.dateTime);if(Number.isNaN(d.getTime()))continue;el.dataset.shown=el.dateTime;el.title=full.format(d);if(el.hasAttribute('data-local'))el.textContent=day(d)===day(new Date())?clock.format(d):dated.format(d)}};
+run();new MutationObserver(run).observe(document.body,{childList:true,subtree:true});
+}`;
+
 function rail(current: Destination): string {
   const items = destinations.map(d => `<a class="rail-item" href="${d.href}" aria-label="${d.label}" title="${d.label}"${d.id === current ? ' aria-current="page"' : ""}>${d.icon}</a>`).join("");
   return `<nav class="rail" aria-label="Main"><div class="rail-inner"><a class="rail-mark" href="/" aria-label="Pitwall home">${symbol}</a><span class="rail-rule" aria-hidden="true"></span>${items}<span class="rail-gap" aria-hidden="true"></span>
@@ -52,11 +63,11 @@ export function page({ title, body, current, aside = "", style = "", script = ""
   const brand = `<a href="/" class="brand" aria-label="Pitwall home">${symbol}<span class="wordmark">Pitwall</span></a>`;
   const content = current === undefined
     ? `<main class="solo"><div class="solo-card">${brand}${body}</div></main>`
-    : `<div class="app">${rail(current)}<main><div class="content ${mainClass}"><div class="topline">${brand}${aside}</div>${body}</div></main></div>`;
+    : `<div class="app">${rail(current)}<main><div class="content ${mainClass}"><div class="topline${aside ? "" : " brand-only"}">${brand}${aside}</div>${body}</div></main></div>`;
   const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light dark">
 <meta name="theme-color" content="#E6EBF0" media="(prefers-color-scheme: light)"><meta name="theme-color" content="#141921" media="(prefers-color-scheme: dark)">
 <title>${esc(title)} · Pitwall</title>${head}<script nonce="${nonce}">${themeInit}</script><style>${material}${style}</style></head>
-<body>${content}<script nonce="${nonce}">${current === undefined ? "" : themeToggle}${script}</script></body></html>`;
+<body>${content}<script nonce="${nonce}">${current === undefined ? "" : themeToggle}${localTimes}${script}</script></body></html>`;
   return new Response(html, { status, headers: {
     "content-type": "text/html; charset=utf-8", "cache-control": "no-store",
     "content-security-policy": `default-src 'none'; script-src 'nonce-${nonce}'; style-src 'unsafe-inline'; font-src 'self'; img-src 'self' data:; connect-src 'self'; worker-src 'self'; manifest-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'`,

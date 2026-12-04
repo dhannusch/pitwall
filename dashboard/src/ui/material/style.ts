@@ -81,6 +81,8 @@ main{flex:1 1 auto;min-width:0;padding:26px 32px 48px 18px}
 .topline{display:flex;align-items:center;justify-content:space-between;gap:14px;min-height:44px;margin-bottom:18px}
 .brand{display:flex;align-items:center;gap:10px;color:inherit;text-decoration:none}
 .brand svg{display:none;width:26px;height:26px}
+.app .topline .brand{display:none}
+.app .topline.brand-only{display:none}
 .wordmark{font-family:"Pitwall Sora",var(--sans);font-weight:600;font-size:22px;letter-spacing:-.055em;line-height:1.2}
 .brand,.topline .back-link{min-height:44px}
 .topline .back-link{display:inline-flex;align-items:center;padding-inline:4px;font-weight:500;text-decoration:none}
@@ -158,6 +160,7 @@ dialog p{margin:8px 0 20px;color:var(--muted)}
   main{padding:14px 16px calc(96px + env(safe-area-inset-bottom))}
   .topline{margin-bottom:12px}
   .brand svg{display:block}
+  .app .topline .brand,.app .topline.brand-only{display:flex}
   h1{font-size:30px}
   .solo-card{padding:22px;border-radius:24px}
 }

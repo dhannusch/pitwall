@@ -39,7 +39,7 @@ function detail(state: FloorState, job: Job, now: number): string {
     <p class="detail-path">${esc(job.dir)}${job.untracked ? " · Outside Pitwall" : ""}</p>
     ${job.state === "input-required" ? '<div class="question"><strong>Waiting for the hiring agent</strong><p>The worker needs an answer before continuing.</p></div>' : ""}
     <h4>${active(job) ? "Latest activity" : "Result"}</h4><p class="latest">${inlineCode(!active(job) ? job.result?.summary || states[job.state].line : activity?.line || states[job.state].line)}</p>
-    ${activity ? `<p class="detail-meta">Last activity <time datetime="${activity.lastAt.toISOString()}">${esc(activity.lastAt.toUTCString())}</time></p>` : ""}</div>
+    ${activity ? `<p class="detail-meta">Last activity <time datetime="${activity.lastAt.toISOString()}" data-local>${esc(activity.lastAt.toUTCString())}</time></p>` : ""}</div>
     <div class="detail-footer"><span>Full transcripts stay on your computer.</span><a class="button small" href="/job?daemon=${encodeURIComponent(job.daemon)}&amp;job=${encodeURIComponent(job.id)}">Open full job →</a></div></div>`;
 }
 
