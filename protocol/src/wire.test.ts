@@ -78,6 +78,10 @@ const status = {
   items: [{ item: "instructions" as const, tool: "codex" as const, state: "edited" as const, path: "~/.pitwall/loadout/codex/AGENTS.md", text: "edited" }],
 };
 const request = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee";
+const waiting = {
+  state: "waiting" as const, id: request, at: new Date("2026-12-04T15:30:00.000Z"),
+  url: "https://auth.openai.com/codex/device" as const, code: "J1Q7-EWUDN", expiresAt: new Date("2026-12-04T15:45:00.000Z"),
+};
 
 const daemonSamples: ByType<DaemonMessage> = {
   hello: { type: "hello", seq: 1, daemonId: DaemonId.parse("d-1"), version: "0.0.0", workers: [worker] },
@@ -88,7 +92,8 @@ const daemonSamples: ByType<DaemonMessage> = {
   "transcript.chunk": { type: "transcript.chunk", seq: 6, job: jobId, text: "hello" },
   "loadout.status": { type: "loadout.status", seq: 7, status },
   "loadout.resolved": { type: "loadout.resolved", seq: 8, request, result: { ok: true, skill } },
-  ack: { type: "ack", upTo: 9 },
+  "login.flow": { type: "login.flow", seq: 9, tool: "codex", flow: waiting },
+  ack: { type: "ack", upTo: 10 },
 };
 
 const dashboardSamples: ByType<DashboardMessage> = {
@@ -97,7 +102,10 @@ const dashboardSamples: ByType<DashboardMessage> = {
   "transcript.close": { type: "transcript.close", seq: 3, job: jobId },
   "loadout.apply": { type: "loadout.apply", seq: 4, loadout, restore: ["instructions"] },
   "loadout.resolve": { type: "loadout.resolve", seq: 5, request, url: "https://github.com/anthropics/skills/tree/main/skills/pdf" },
-  ack: { type: "ack", upTo: 6 },
+  "login.start": { type: "login.start", seq: 6, tool: "codex", flow: request },
+  "login.cancel": { type: "login.cancel", seq: 7, tool: "codex", flow: request },
+  "login.check": { type: "login.check", seq: 8, tool: "claude" },
+  ack: { type: "ack", upTo: 9 },
 };
 
 const overWire = (value: unknown): unknown => JSON.parse(JSON.stringify(value));
