@@ -1,12 +1,10 @@
 import { z } from "zod";
+import { ItemKey, Loadout, LoadoutStatus, Resolution } from "./loadout.ts";
 import { DaemonId, Event, Job, JobId, Message, Worker } from "./model.ts";
 
 const seq = z.int().positive();
 
 const Ack = z.object({ type: z.literal("ack"), upTo: z.int().nonnegative() });
-
-export const Loadout = z.object({});
-export type Loadout = z.infer<typeof Loadout>;
 
 export const DaemonMessage = z.discriminatedUnion("type", [
   z.object({
@@ -21,6 +19,8 @@ export const DaemonMessage = z.discriminatedUnion("type", [
   z.object({ type: z.literal("message.append"), seq, message: Message }),
   z.object({ type: z.literal("event.append"), seq, event: Event }),
   z.object({ type: z.literal("transcript.chunk"), seq, job: JobId, text: z.string() }),
+  z.object({ type: z.literal("loadout.status"), seq, status: LoadoutStatus }),
+  z.object({ type: z.literal("loadout.resolved"), seq, request: z.uuid(), result: Resolution }),
   Ack,
 ]);
 export type DaemonMessage = z.infer<typeof DaemonMessage>;
@@ -29,7 +29,9 @@ export const DashboardMessage = z.discriminatedUnion("type", [
   z.object({ type: z.literal("job.stop"), seq, job: JobId }),
   z.object({ type: z.literal("transcript.open"), seq, job: JobId, stream: z.string().uuid().optional() }),
   z.object({ type: z.literal("transcript.close"), seq, job: JobId, stream: z.string().uuid().optional() }),
-  z.object({ type: z.literal("loadout.apply"), seq, loadout: Loadout }),
+  // `restore` names edited items the owner chose to overwrite with the saved loadout.
+  z.object({ type: z.literal("loadout.apply"), seq, loadout: Loadout, restore: z.array(ItemKey).max(32).default([]) }),
+  z.object({ type: z.literal("loadout.resolve"), seq, request: z.uuid(), url: z.string().max(500) }),
   Ack,
 ]);
 export type DashboardMessage = z.infer<typeof DashboardMessage>;

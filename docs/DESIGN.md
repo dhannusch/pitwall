@@ -142,6 +142,40 @@ The owner declares the setup in the dashboard. The daemon makes the computer mat
 
 The daemon compares the computer to the loadout on start and on every save, and applies only the difference. Hand edits show as "drifted", with a choice to keep them or restore the loadout.
 
+### Where the loadout lives
+
+Pitwall writes the loadout into its own folder, `~/.pitwall/loadout/`, and hands it to each job through the driver's flags. It never writes the owner's `~/.claude` or `~/.codex`. The owner's own setup keeps working beside it, and the two cannot fight.
+
+| | Claude Code | Codex |
+| --- | --- | --- |
+| Instructions | `loadout/claude/CLAUDE.md`, passed with `--append-system-prompt-file` | `loadout/codex/AGENTS.md`, sent as `developerInstructions` on `thread/start` and `thread/resume` |
+| Skills | `--plugin-dir` on a per-job plugin whose `skills/` links to the stored packages | `skills/extraRoots/set` on the job's app-server, pointed at that same `skills/` folder |
+| MCP servers | added to the per-job `--mcp-config` | added to the per-job `mcp_servers` config override |
+| Model, effort | `--model`, `--effort` | `model` on `thread/start`, `model_reasoning_effort` override |
+| Permissions | `--permission-mode bypassPermissions` or `dontAsk` | `sandbox` `workspace-write`, `read-only` or `danger-full-access` |
+
+Skill packages are stored once in `loadout/skills/<name>-<commit>-<digest>/`, read only by convention and never changed in place. Each job gets a pinned copy of the instructions and links to the packages it started with, under `jobs/<id>/loadout/`, so a later save never changes a running job. A resumed job reads the same pinned setup.
+
+Evidence, checked on 2026-12-03 with Claude Code 2.1.104 and Codex 0.172.0 on macOS, using tiny runs:
+
+- Writing `~/.claude` would not work. Under the driver's `--setting-sources project,local`, a Claude worker listed none of the 7 skills in the owner's `~/.claude/skills`.
+- A plugin passed with `--plugin-dir` loads under `--setting-sources project,local` and `--strict-mcp-config`. Its skills, one a symlink to a package folder and one a plain folder, showed in the init line as `pitwall-loadout:probe-a` and `pitwall-loadout:probe-b`. Asked for both probe values, Claude called the `Skill` tool for each and answered correctly.
+- `--append-system-prompt-file` took effect in the same run. The reply ended with the marker the instructions file asked for.
+- `skills/extraRoots/set` on a Codex app-server added both probe skills, as `user` scope, for that process only. `~/.codex/config.toml` was unchanged. In a turn, Codex read both `SKILL.md` files and answered correctly, and `developerInstructions` added the same end marker.
+- Codex still loads the owner's own `~/.codex` skills and config. When Loadout sets no model or effort, a Codex job gets the owner's `config.toml` values, which `config/read` reports without a turn.
+- Claude's `initialize` control request reports its model list without a turn. With no `--model`, a job gets the `default` entry (Sonnet 4.6 on this account). Claude Code sends no effort when none is set. Its effort picker shows "high" for that case, which is the API default (inferred).
+- Claude's `dontAsk` mode let a worker read a file and refused `Write` and `Bash`. `acceptEdits` ran `touch` through `Bash`, so it is not offered as read only.
+
+### Convergence
+
+The daemon keeps the desired revision, the hash of every file it wrote, and the items still to restore in `store.db`. Each apply reads what is on disk, compares it with the desired loadout and the recorded hashes, and writes only the difference. A file is written to a temporary name and renamed into place after its hash is checked again. A package is unpacked into a staging folder, checked, and renamed into place. A second apply writes nothing, and a run after a crash at any step ends where an uninterrupted run would.
+
+A file whose hash differs from what Pitwall wrote is a hand edit. The daemon leaves it alone and reports it as edited, with its text for the diff. "Keep for both tools" saves that text as the shared instructions. "Restore saved text" saves the loadout again with that item marked for restore, and the daemon keeps a backup in `loadout/backups/` before it writes. A missing file loses nothing, so the next apply puts it back.
+
+Skills come from public GitHub folder URLs. The daemon resolves the URL to a commit through git's ref advertisement, downloads that commit's tarball, and reads only the folder. It rejects paths that leave the folder, symlinks that point outside it, and packages over 5 MB or 500 files. It runs nothing from the package. The owner sees the commit and the digest before saving, and the daemon checks the digest again on install.
+
+The daemon reports each item's state per tool to the dashboard as `loadout.status`, after each save, at start, and when a periodic check finds a change.
+
 Logins stay inside the tools. When one expires, the dashboard tells the owner and shows the tool's own device-login code. Pitwall never sees or stores the resulting token.
 
 ## What the owner sees

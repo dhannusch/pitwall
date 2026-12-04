@@ -13,6 +13,7 @@ import {
   type Message,
   type Parsed,
   type Worker,
+  emptyLoadout,
   parseDaemonMessage,
   parseDashboardMessage,
   parseTranscriptFrame,
@@ -59,6 +60,25 @@ const event: Event = {
 const wireMessage = { ...message, at: message.at.toJSON() };
 const wireEvent = { ...event, at: event.at.toJSON() };
 
+const skill = {
+  name: "frontend-design",
+  description: "Visual direction for new UI.",
+  source: { repo: "anthropics/skills", path: "skills/frontend-design", commit: "7b0d3f1".padEnd(40, "0") },
+  digest: "a".repeat(64),
+  files: 3,
+  bytes: 4096,
+};
+const loadout = { ...emptyLoadout, revision: 3, instructions: "Run the checks.", skills: [skill] };
+const probe = { version: "2.1.104", model: { value: "Sonnet 4.6", from: "Claude Code default" }, effort: null, models: [] };
+const status = {
+  revision: 3,
+  applied: 3,
+  checkedAt: new Date("2026-12-03T12:00:00.000Z"),
+  tools: { claude: probe, codex: { ...probe, version: "0.172.0" } },
+  items: [{ item: "instructions" as const, tool: "codex" as const, state: "edited" as const, path: "~/.pitwall/loadout/codex/AGENTS.md", text: "edited" }],
+};
+const request = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee";
+
 const daemonSamples: ByType<DaemonMessage> = {
   hello: { type: "hello", seq: 1, daemonId: DaemonId.parse("d-1"), version: "0.0.0", workers: [worker] },
   "worker.update": { type: "worker.update", seq: 2, worker },
@@ -66,6 +86,8 @@ const daemonSamples: ByType<DaemonMessage> = {
   "message.append": { type: "message.append", seq: 4, message },
   "event.append": { type: "event.append", seq: 5, event },
   "transcript.chunk": { type: "transcript.chunk", seq: 6, job: jobId, text: "hello" },
+  "loadout.status": { type: "loadout.status", seq: 7, status },
+  "loadout.resolved": { type: "loadout.resolved", seq: 8, request, result: { ok: true, skill } },
   ack: { type: "ack", upTo: 9 },
 };
 
@@ -73,7 +95,8 @@ const dashboardSamples: ByType<DashboardMessage> = {
   "job.stop": { type: "job.stop", seq: 1, job: jobId },
   "transcript.open": { type: "transcript.open", seq: 2, job: jobId },
   "transcript.close": { type: "transcript.close", seq: 3, job: jobId },
-  "loadout.apply": { type: "loadout.apply", seq: 4, loadout: {} },
+  "loadout.apply": { type: "loadout.apply", seq: 4, loadout, restore: ["instructions"] },
+  "loadout.resolve": { type: "loadout.resolve", seq: 5, request, url: "https://github.com/anthropics/skills/tree/main/skills/pdf" },
   ack: { type: "ack", upTo: 6 },
 };
 
