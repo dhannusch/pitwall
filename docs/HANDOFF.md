@@ -25,7 +25,7 @@ Typecheck and all 274 tests pass on `main` (protocol 25, daemon 216, dashboard 3
 
 Branch `codex/p12-loadout`. Only a design exists so far: an interactive preview at `http://127.0.0.1:4173/loadout/` (source `docs/mockups/floor/loadout/`) and a behavior proposal in its README. Nothing that writes files is built.
 
-Status: waiting on owner design review. The owner finds the preview generic. Expect the visual design to change. The behavior proposal (convergence contract, skill revisions, drift handling) is sound and should carry over.
+Status: Claude Code took over from Codex on 2026-12-03 at the owner's request. The owner found the first preview generic. Claude proposed a redesign that shows Loadout as a mirror of the computer: one grid of items by tool, each cell showing in sync, edited here, missing or will install, with drift shown as a real diff. It waits on the owner's pick. The behavior proposal (convergence contract, skill revisions, drift handling) is sound and should carry over.
 
 To finish P12 after the design is agreed: build per PLAN.md, pass the repeated-apply and interrupted-apply tests, and the fresh-container check with two skills and one MCP server used by both tools. Then ask for owner review.
 
