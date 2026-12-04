@@ -1,4 +1,4 @@
-import { remoteJobs } from "./stream.ts";
+import { remoteJobs, type CommandHandler } from "./stream.ts";
 import { existsSync, mkdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:net";
 import { join } from "node:path";
@@ -15,6 +15,7 @@ import { Jobs, type DriverFactory, type Tool } from "./jobs.ts";
 import { pairedDashboard, startLink, type Link } from "./link/index.ts";
 import { defaultRoots, startTailer } from "./tailer/tailer.ts";
 import { Bridge, messageView } from "./bridge/bridge.ts";
+import { LoadoutService } from "./loadout/service.ts";
 import { Roots } from "./roots.ts";
 import { Store } from "./store/store.ts";
 
@@ -131,7 +132,7 @@ function holdLock(path: string): DatabaseSync | undefined {
 }
 
 /** Connects the already-built tailer and paired dashboard to the daemon's durable store. */
-export function startServices(paths: Paths, store: Store, log: (line: string) => void, jobs?: Jobs): () => Promise<void> {
+export function startServices(paths: Paths, store: Store, log: (line: string) => void, jobs?: Jobs, loadout?: LoadoutService): () => Promise<void> {
   const report = (error: unknown) => log(`background service: ${error instanceof Error ? error.message : String(error)}`);
   const stopTailer = startTailer({
     store, dbPath: paths.store, roots: defaultRoots(),
@@ -140,6 +141,8 @@ export function startServices(paths: Paths, store: Store, log: (line: string) =>
   });
   let link: Link | undefined;
   let origin: string | undefined;
+  const remote = jobs ? remoteJobs({ store, jobs }) : undefined;
+  const onCommand: CommandHandler = (message, send, signal) => (loadout?.handle(message) ? undefined : remote?.(message, send, signal));
   const connect = () => {
     try {
       const paired = existsSync(join(paths.home, "link.db")) ? pairedDashboard(paths.home) : undefined;
@@ -149,7 +152,7 @@ export function startServices(paths: Paths, store: Store, log: (line: string) =>
       link = undefined;
       origin = undefined;
       if (paired) {
-        link = startLink({ store, home: paths.home, dashboardUrl: paired.url, followStore: true, onError: report, ...(jobs ? { onCommand: remoteJobs({ store, jobs }) } : {}) });
+        link = startLink({ store, home: paths.home, dashboardUrl: paired.url, followStore: true, onError: report, onCommand });
         origin = identity;
       }
     } catch (error) { report(error); }
@@ -179,7 +182,11 @@ export async function runDaemon(paths: Paths, log = (line: string) => console.lo
   rmSync(paths.socket, { force: true });
   const store = Store.open(paths.store);
   let bridge: Bridge;
-  const jobs = new Jobs({ store, mcpServers: (job) => bridge.servers(job), jobsDir: paths.jobs, dataHome: paths.home, config: () => loadConfig(paths.config), drivers, log });
+  const loadout = new LoadoutService({ store, home: paths.home, jobsDir: paths.jobs, log });
+  const jobs = new Jobs({
+    store, mcpServers: (job) => bridge.servers(job), setup: (_job, tool, jobDir) => loadout.setup(tool, jobDir),
+    jobsDir: paths.jobs, dataHome: paths.home, config: () => loadConfig(paths.config), drivers, log,
+  });
   bridge = new Bridge(store, paths, jobs, log);
   jobs.reconcile();
   const roots = new Roots(paths, store);
@@ -195,7 +202,8 @@ export async function runDaemon(paths: Paths, log = (line: string) => console.lo
   writeFileSync(`${paths.pid}.tmp`, `${process.pid}\n`);
   renameSync(`${paths.pid}.tmp`, paths.pid);
   log(`daemon ${process.pid} listening on ${paths.socket}`);
-  const stopServices = startServices(paths, store, log, jobs);
+  loadout.start();
+  const stopServices = startServices(paths, store, log, jobs, loadout);
   let stopping = false;
   const shutdown = async (signal: NodeJS.Signals) => {
     if (stopping) return;
@@ -206,6 +214,7 @@ export async function runDaemon(paths: Paths, log = (line: string) => console.lo
     rmSync(paths.pid, { force: true });
     await bridge.close();
     await jobs.close();
+    await loadout.close();
     await stopServices();
     store.close();
     lock.close();

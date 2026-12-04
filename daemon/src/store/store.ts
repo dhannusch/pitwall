@@ -5,6 +5,10 @@ import { DaemonMessage, Event, Job, Message, Worker, type JobId, type JobResult 
 import { applyMove, type JobMove } from "./transitions.ts";
 
 export type NewJob = Omit<Job, "state">;
+/** A daemon message with no table of its own, such as the loadout's status. */
+export type StoreNotice = Extract<DaemonMessage, { type: "loadout.status" | "loadout.resolved" }> extends infer M
+  ? M extends unknown ? Omit<M, "seq"> : never
+  : never;
 export type JobChange = { move?: JobMove; sessionId?: string; result?: JobResult };
 
 export class UnknownJob extends Error {
@@ -129,6 +133,11 @@ export class Store {
       const { seq, ...message } = parsed;
       return { cursor: seq, message };
     });
+  }
+
+  /** Queues a message for the dashboard in the same ordered, durable feed as the store's own changes. */
+  publish(message: StoreNotice): void {
+    this.#db.prepare("INSERT INTO store_changes (body) VALUES (?)").run(JSON.stringify(message));
   }
 
   close(): void {
