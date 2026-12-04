@@ -7,6 +7,7 @@ import { expiredLinkPage, messagePage, pairPage, signInPage, signedOutPage } fro
 import { bearer, json, safeEqual } from "./util.ts";
 import { jobResponse } from "./ui/job/index.ts";
 import { floorResponse } from "./ui/floor/index.ts";
+import { loadoutPage } from "./ui/loadout/index.ts";
 
 export { Owner };
 
@@ -131,6 +132,7 @@ async function route(request: Request, env: Env, adminKey: string): Promise<Resp
     return json({ error: "Method not allowed" }, 405);
   }
   if (path === "/notifications" && method === "GET") return signedIn ? notificationPage() : signedOutPage();
+  if (path === "/loadout" && method === "GET") return signedIn ? loadoutPage() : signedOutPage();
   if (path.startsWith("/api/push/")) {
     if (!signedIn) return json({ error: "Sign in first." }, 401);
     if (path === "/api/push/health" && method === "GET") return json(await owner.pushHealth());
