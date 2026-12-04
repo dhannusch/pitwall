@@ -294,6 +294,9 @@ function defaultsRows(input: LoadoutInput, probes: Partial<Record<Tool, ToolProb
       about: "How hard each turn thinks, when the hiring agent names none.",
       cell: (tool) => {
         const set = draft[tool].effort;
+        const model = draft[tool].model === undefined ? undefined : probes[tool]?.models.find((m) => m.id === draft[tool].model);
+        // A job on a model without effort levels gets none, whatever the default says.
+        if (model && model.efforts.length === 0) return { label: "None", detail: `${model.label} takes no effort`, mono: false };
         const resolved = resolvedValue(probes[tool], "effort");
         return set ? { label: effortLabel(set), detail: "Set in Loadout", mono: false } : { label: resolved.label, detail: resolved.from, mono: false };
       },
@@ -397,7 +400,9 @@ export function viewLoadout(input: LoadoutInput): LoadoutView {
     const was = savedServers.get(name), now = draftServers.get(name);
     const server = (now ?? was)!;
     const change = changeOf(was !== undefined, now !== undefined, !was || !now || sameServer(was, now));
-    const kind: CellKind = change === "add" ? "install" : change ?? (applying ? "applying" : status === null ? "waiting" : "synced");
+    // A server has no files. New jobs get it as soon as the computer accepts the revision.
+    const accepted = status !== null && status.revision >= saved.revision;
+    const kind: CellKind = change === "add" ? "install" : change ?? (accepted ? "synced" : applying ? "applying" : "waiting");
     const cells = Object.fromEntries(tools.map((tool) => [tool, kind === "waiting" ? cell(tool, kind, "Waiting for this computer", false) : cell(tool, kind, serverFlags[tool], true)])) as Record<Tool, Cell>;
     return {
       key: `server:${name}`, name, mono: true, meta: server.command, about: server.args.map(quote).join(" ") || "No arguments.",

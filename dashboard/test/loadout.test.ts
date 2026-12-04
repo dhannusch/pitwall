@@ -84,6 +84,14 @@ describe("loadout view", () => {
     expect(renderLoadout(view)).not.toContain("Current default");
   });
 
+  it("shows no effort for a model that takes none", () => {
+    const haiku = statusOf();
+    haiku.tools.claude.models.push({ id: "haiku", label: "Haiku 4.5", efforts: [] });
+    const withHaiku: Loadout = { ...saved, defaults: { ...saved.defaults, claude: { model: "haiku", permissions: "bypass" } } };
+    const view = viewLoadout(input({ status: haiku, saved: withHaiku, draft: start(withHaiku) }));
+    expect(cells(view, "default:effort")).toEqual(["None · Haiku 4.5 takes no effort", "Medium · ~/.codex/config.toml"]);
+  });
+
   it("names a failure and marks reported installs as installing", () => {
     const status = statusOf({ revision: 4, applied: 3, progress: { done: 1, total: 2 }, items: [
       { item: "skill:pdf", tool: "claude", state: "applying", path: skillPath("pdf", "a") },
@@ -93,6 +101,10 @@ describe("loadout view", () => {
     expect(cells(view, "skill:pdf")).toEqual([`Installing · ${skillPath("pdf", "a")}`, `Installing · ${skillPath("pdf", "a")}`]);
     expect(row(view, "skill:pdf").cells.claude.tone).toBe("busy");
     expect(view.bar).toMatchObject({ label: "Applying 1 of 2", disabled: true, busy: true });
+    // A server has no files, so it is in sync once the computer holds the revision.
+    expect(cells(view, "server:playwright")).toEqual(["In sync · --mcp-config, per job", "In sync · mcp_servers, per job"]);
+    const unseen = viewLoadout(input({ status: statusOf({ revision: 3, applied: 3 }), saved: { ...saved, revision: 4 }, draft: start({ ...saved, revision: 4 }), savedAt: Date.parse("2026-12-03T12:00:50.000Z") }));
+    expect(cells(unseen, "server:playwright")[0]).toBe("Installing · --mcp-config, per job");
 
     const settled = viewLoadout(input({ status: statusOf({ items: status.items }) }));
     expect(cells(settled, "skill:pdf")[1]).toBe("Failed · Digest did not match.");
