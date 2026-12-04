@@ -21,6 +21,7 @@ function fixture() {
     paired: () => paired ? { url: "https://pitwall.example", id: "computer" } : undefined,
     pairing: async () => { paired = true; pairings++; return "computer" as never; },
     request: async (request: Request) => {
+      if (request.op === "usage") return { workers: [], auto: null };
       if (request.op === "setup-status") return { loadout: { revision: 0, applied: 0, tools: { claude: unknownProbe, codex: unknownProbe }, items: [], checkedAt: new Date().toISOString() } };
       if (request.op === "status") return request.job ? job : { jobs: job ? [job] : [] };
       if (request.op === "run") {
@@ -50,10 +51,12 @@ it("recovers a submitted job when its response was lost, without another paid tu
   expect(f.counts()).toEqual({ runs: 1, pairings: 1 });
 });
 
-it("pauses without pairing or running when no CLI has a working login", async () => {
+it("pairs a signed-out computer for phone recovery without running a model turn", async () => {
   const f = fixture(); f.options.check = async () => "absent";
-  expect((await initialize(f.paths, "https://pitwall.example", "auto", f.options)).status).toBe("needs-login");
-  expect(f.counts()).toEqual({ runs: 0, pairings: 0 });
+  const result = await initialize(f.paths, "https://pitwall.example", "auto", f.options);
+  expect(result.status).toBe("needs-login");
+  expect(result.next).toBe("https://pitwall.example/logins?daemon=computer");
+  expect(f.counts()).toEqual({ runs: 0, pairings: 1 });
 });
 
 it("keeps failed and still-running tests instead of creating replacements", async () => {

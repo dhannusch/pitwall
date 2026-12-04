@@ -118,8 +118,11 @@ export async function initialize(paths: Paths, dashboardUrl: string, worker: "au
         return { tool, version: installed, login: installed ? await (options.check ?? checkTool)(tool, AbortSignal.timeout(25000)) : "absent" as Reading };
       }));
       const usable = tools.filter(tool => tool.version && ["present", "valid"].includes(tool.login));
-      const selected = worker === "auto" ? usable.find(t => t.tool === state.worker) ?? usable[0] : usable.find(t => t.tool === worker);
-      if (!selected) return { status: "needs-login", tools, next: "Install and sign in to at least one worker through its own CLI, then run init again. Pitwall never needs its token." };
+      const installed = tools.filter(tool => tool.version);
+      const selected = worker === "auto"
+        ? usable.find(t => t.tool === state.worker) ?? usable[0] ?? installed.find(t => t.tool === state.worker) ?? installed[0]
+        : installed.find(t => t.tool === worker);
+      if (!selected) return { status: "needs-login", tools, next: "Install the selected worker through its vendor's instructions, then run init again. Pitwall never needs its token." };
       if (state.worker && state.worker !== selected.tool && state.job) throw new PitwallError("bad_config", "Setup already has a test job for another worker. Follow that job instead of starting another.");
       state.worker = selected.tool;
       save("pair");
@@ -131,6 +134,12 @@ export async function initialize(paths: Paths, dashboardUrl: string, worker: "au
         const id = await (options.pairing ?? pair)({ home: paths.home, dashboardUrl,
           showCode: (code, url) => report(`Enter ${code} at ${url} to pair this computer.`) });
         identity = { url: dashboardUrl, id };
+      }
+      if (!["present", "valid"].includes(selected.login)) {
+        // Pairing first makes the existing phone sign-in flow available on a fresh computer.
+        await request({ op: "usage" });
+        return { status: "needs-login", tools, daemon_id: identity.id, dashboard_url: dashboardUrl,
+          next: `${dashboardUrl}/logins?daemon=${encodeURIComponent(identity.id)}` };
       }
       save("loadout");
       report("Checking the saved Loadout. Existing CLI settings stay unchanged.");

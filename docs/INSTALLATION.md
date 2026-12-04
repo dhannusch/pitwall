@@ -19,7 +19,7 @@ The owner approved this flow during P15 development. Setup does not overwrite yo
 
 ## What the installing agent does
 
-Read the [security model](../SECURITY.md#security-model). Never request, inspect or copy a coding tool's login token. Ask the person to use the tool's own sign-in flow. A successful check of Claude's local login is provisional; the test job verifies that its server actually accepts a turn.
+Read the [security model](../SECURITY.md#security-model). Never request, inspect or copy a coding tool's login token. Ask the person to use the tool's own sign-in flow. If a CLI is installed but signed out, setup pairs the computer and returns its dashboard sign-in page without starting a model turn. Codex can then use the existing device sign-in flow from the owner's phone. Claude may require its terminal login, as the dashboard explains. Rerun init after signing in. A successful check of Claude's local login is provisional; the test job verifies that its server actually accepts a turn.
 
 ### Deploy through a Cloudflare connector
 
