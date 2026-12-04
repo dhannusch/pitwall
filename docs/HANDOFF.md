@@ -19,33 +19,29 @@ Updated 2026-12-04. Whoever picks this up next, Claude Code or Codex, starts her
 | P10 | 9e910a0 | Job page: replay, thread, streamed transcript, stop, charcoal dark mode |
 | P11 | ddbbbb7 | Opt-in push notifications and Home Screen app, verified on iPhone |
 | Material | fc57ae1 | Every page restyled in Frost and Night: one shell and stylesheet (`dashboard/src/ui/material/`), dark icon rail, bundled Geist fonts. Evidence in `docs/reviews/material/`. Safari and the iPhone app are not yet checked. |
+| Polish | 716ca4f | Wordmark only on phones, times in the viewer's local time |
+| P12 | 1354d8c | Loadout: shared instructions, pinned skills, MCP servers and defaults, kept in `~/.pitwall/loadout/` and passed to each job. Evidence in `docs/reviews/p12/`. |
 
 Typecheck and all 274 tests pass on `main` (protocol 25, daemon 216, dashboard 33). Nothing is pushed to GitHub.
 
-## In flight: P12 Loadout
+## In flight
 
-Branch `claude/p12`, built by Claude Code on 2026-12-04 from `codex/p12-loadout`. It is complete and waits for owner review. Nothing is pushed or merged.
+Nothing. P12 landed on main on 2026-12-04 after owner review.
 
-**Where the loadout lives.** Settled by tiny runs and recorded in DESIGN.md's Loadout section. Pitwall writes only `~/.pitwall/loadout/` and passes it to each job through the drivers. It never writes the owner's `~/.claude` or `~/.codex`, which a Claude worker ignores anyway under `--setting-sources project,local`. Claude gets `--append-system-prompt-file`, `--plugin-dir`, `--model`, `--effort` and `--permission-mode`. Codex gets `skills/extraRoots/set` on its own app-server, then `developerInstructions`, `model`, the reasoning effort and the sandbox on `thread/start` and `thread/resume`.
+**P12 notes for whoever builds on it.** Pitwall writes only `~/.pitwall/loadout/` and passes it to each job through the drivers (DESIGN.md, "Where the loadout lives"). Claude gets `--append-system-prompt-file`, `--plugin-dir`, `--model`, `--effort` and `--permission-mode`. Codex gets `skills/extraRoots/set` on its own app-server, then `developerInstructions`, `model`, reasoning effort and sandbox on `thread/start` and `thread/resume`. Codex jobs still inherit the owner's own `~/.codex/config.toml`; Claude jobs ignore the owner's settings. Live check: `node dashboard/scripts/loadout-live.ts --container <name>` or `--local`.
 
-**What is built.**
+Open from P12:
 
-- `protocol/src/loadout.ts`: the Loadout, its status per item and tool, and the four link messages (`loadout.apply`, `loadout.resolve`, `loadout.status`, `loadout.resolved`).
-- `daemon/src/loadout/`: GitHub folder URLs resolved to a commit and read from that commit's tarball, with package checks (`github.ts`, `tar.ts`, `package.ts`); convergence with recorded hashes, temp files, staging folders, renames, backups and paused hand edits (`apply.ts`); each job's pinned setup in `jobs/<id>/loadout/` (`setup.ts`); CLI probes without a turn (`probe.ts`); and the service that applies saves, re-checks every 15 s and reports status through the store's change feed (`service.ts`).
-- `dashboard/`: saved loadouts, statuses and skill lookups in the Durable Object, the `/api/loadout/*` routes, and the Loadout page in `dashboard/src/ui/loadout/`. Review evidence is in `docs/reviews/p12/`.
-
-**Checks.** Typecheck and all tests pass: protocol 33, daemon 247, dashboard 56. The unit tests cover a repeated apply writing nothing, a crash at every step of an install and an update, drift with keep and restore, and package checks. The live check is `node dashboard/scripts/loadout-live.ts --container pitwall-p12` (or `--local`). See `docs/reviews/p12/README.md` for its results.
-
-**Open.**
-
-- The Claude login in the `pitwall-live-claude` volume is revoked ("OAuth access token has been revoked"), in `pitwall-live` too. Codex passed every check in a fresh container. The Claude half ran on this Mac instead, with a real daemon and `--local`, and passed every check. The owner needs to log in again with `docker exec -it pitwall-live claude`, then run the check with `--workers claude`.
-- A dashboard that loses its data restarts revisions at 1, and the daemon ignores revisions below the one it holds. Pairing again would need to reset the daemon's loadout revision. Not built.
-- Safari and the iPhone app are not checked for this page.
+- The Claude login in the `pitwall-live-claude` volume is revoked. The owner logs in again with `docker exec -it pitwall-live claude`, then rerun the check with `--workers claude`. The Claude half passed on the Mac with `--local`.
+- A dashboard that loses its data restarts revisions at 1, and the daemon ignores revisions below the one it holds. Not built.
+- A job pinning a package at the instant an apply removes it is untested.
+- Safari and the iPhone app are not checked for Loadout or the material.
+- `src/bridge/bridge.test.ts` "resumes after timeout once the old turn ends" failed once under the full suite and passed on four reruns. Watch it.
 
 ## Next, in order
 
-1. P12 Loadout, as above.
-2. P13 login health, P14 remote MCP, P15 install and release, P16 smoke test on the real Grok Bot computer, per PLAN.md.
+1. P13 login health: detect expired Claude or Codex logins and show the tool's own device-login code on the dashboard. Pitwall never reads or stores the token.
+2. P14 remote MCP, P15 install and release, P16 smoke test on the real Grok Bot computer, per PLAN.md.
 
 ## Running things and where they are
 
