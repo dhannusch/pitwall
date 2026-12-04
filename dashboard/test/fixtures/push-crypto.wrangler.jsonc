@@ -1,0 +1,5 @@
+{
+  "name": "pitwall-push-crypto-test",
+  "main": "push-crypto-worker.ts",
+  "compatibility_date": "2026-11-01"
+}

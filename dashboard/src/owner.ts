@@ -443,6 +443,7 @@ export class Owner extends DurableObject<Env> {
 
   async pushKey(origin: string) { return { publicKey: (await this.#push.key(origin)).publicKey }; }
   async pushRegister(raw: unknown, origin: string) { await this.#push.register(raw, origin); }
+  pushHealth() { return this.#push.health(); }
   async pushStatus(endpoint: string) { return this.#push.status(endpoint); }
   async pushRemove(endpoint: string) { await this.#push.remove(endpoint); }
   async pushTest(endpoint: string) {

@@ -132,6 +132,7 @@ async function route(request: Request, env: Env, adminKey: string): Promise<Resp
   if (path === "/notifications" && method === "GET") return signedIn ? notificationPage() : signedOutPage();
   if (path.startsWith("/api/push/")) {
     if (!signedIn) return json({ error: "Sign in first." }, 401);
+    if (path === "/api/push/health" && method === "GET") return json(await owner.pushHealth());
     if (path === "/api/push/key" && method === "GET") return json(await owner.pushKey(url.origin));
     if (method !== "POST") return json({ error: "Method not allowed" }, 405);
     if (!sameOrigin(request)) return json({ error: "Bad origin" }, 403);

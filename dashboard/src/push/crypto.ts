@@ -57,7 +57,7 @@ export async function authorization(endpoint: string, signing: SigningKey, subje
 export async function pushRequest(rawSubscription: unknown, rawNotification: unknown, signing: SigningKey, subject: string): Promise<Request> {
   const subscription = PushSubscription.parse(rawSubscription);
   const payload = PushNotification.parse(rawNotification);
-  return new Request(subscription.endpoint, { method: "POST", redirect: "error", headers: {
+  return new Request(subscription.endpoint, { method: "POST", redirect: "manual", headers: {
     authorization: await authorization(subscription.endpoint, signing, subject), "content-encoding": "aes128gcm", "content-type": "application/octet-stream", TTL: "3600", urgency: "normal",
   }, body: await encrypt(JSON.stringify(payload), subscription) });
 }

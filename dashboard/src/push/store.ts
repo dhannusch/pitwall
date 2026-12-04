@@ -11,6 +11,7 @@ CREATE TABLE IF NOT EXISTS push_config (id INTEGER PRIMARY KEY CHECK(id = 1), da
 CREATE TABLE IF NOT EXISTS push_subscriptions (id TEXT PRIMARY KEY, data TEXT NOT NULL, preferences TEXT NOT NULL, last_status INTEGER, last_attempt_at INTEGER) STRICT;
 CREATE TABLE IF NOT EXISTS push_signals (id TEXT PRIMARY KEY, data TEXT NOT NULL) STRICT;
 CREATE TABLE IF NOT EXISTS push_deliveries (id TEXT PRIMARY KEY, subscription TEXT NOT NULL, data TEXT NOT NULL, attempts INTEGER NOT NULL DEFAULT 0, next_at INTEGER NOT NULL, expires_at INTEGER NOT NULL) STRICT;
+CREATE TABLE IF NOT EXISTS push_health (subscription TEXT PRIMARY KEY, stage TEXT NOT NULL, error TEXT) STRICT;
 CREATE INDEX IF NOT EXISTS push_due ON push_deliveries(next_at);
 `;
 type Category = keyof PushPreferences;
@@ -105,6 +106,14 @@ export class PushStore {
     return true;
   }
 
+  health() {
+    return {
+      devices: this.sql.exec<{ last_status: number | null; last_attempt_at: number | null; stage: string | null; error: string | null }>("SELECT s.last_status, s.last_attempt_at, h.stage, h.error FROM push_subscriptions s LEFT JOIN push_health h ON s.id = h.subscription").toArray(),
+      queued: this.#one<{ n: number }>("SELECT count(*) AS n FROM push_deliveries")!.n,
+      signals: this.#one<{ n: number }>("SELECT count(*) AS n FROM push_signals")!.n,
+    };
+  }
+
   next(): number | undefined {
     return this.#one<{ at: number | null }>("SELECT min(next_at) AS at FROM push_deliveries")?.at ?? undefined;
   }
@@ -119,17 +128,25 @@ export class PushStore {
       const device = this.#one<Device>("SELECT * FROM push_subscriptions WHERE id = ?", delivery.subscription);
       if (!device) { this.sql.exec("DELETE FROM push_deliveries WHERE id = ?", delivery.id); continue; }
       let status = 0;
+      let stage = "prepare";
+      let errorName: string | null = null;
       try {
         const request = await pushRequest(PushSubscription.parse(JSON.parse(device.data)), JSON.parse(delivery.data).notification, key, key.subject);
+        stage = "send";
         const response = await fetcher(new Request(request, { signal: AbortSignal.timeout(10_000) }));
         status = response.status;
+        stage = response.ok ? "accepted" : "rejected";
         await response.body?.cancel();
-      } catch {}
+      } catch (error) {
+        const name = error instanceof Error ? error.name : "Error";
+        errorName = ["TypeError", "DataError", "OperationError", "NotSupportedError", "InvalidAccessError", "AbortError", "TimeoutError", "ZodError"].includes(name) ? name : "Error";
+      }
+      this.sql.exec("INSERT INTO push_health (subscription, stage, error) VALUES (?, ?, ?) ON CONFLICT(subscription) DO UPDATE SET stage = excluded.stage, error = excluded.error", device.id, stage, errorName);
       this.sql.exec("UPDATE push_subscriptions SET last_status = ?, last_attempt_at = ? WHERE id = ?", status, now, device.id);
       if (status === 404 || status === 410) {
         this.sql.exec("DELETE FROM push_subscriptions WHERE id = ?", device.id);
         this.sql.exec("DELETE FROM push_deliveries WHERE subscription = ?", device.id);
-      } else if ((status >= 200 && status < 300) || (status >= 400 && status < 500 && status !== 429) || delivery.attempts >= 7) {
+      } else if ((status >= 200 && status < 300) || (status >= 300 && status < 500 && status !== 429) || delivery.attempts >= 7) {
         this.sql.exec("DELETE FROM push_deliveries WHERE id = ?", delivery.id);
       } else {
         this.sql.exec("UPDATE push_deliveries SET attempts = attempts + 1, next_at = ? WHERE id = ?", now + Math.min(300_000, 1000 * 2 ** delivery.attempts), delivery.id);

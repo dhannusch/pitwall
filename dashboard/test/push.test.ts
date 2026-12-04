@@ -1,3 +1,5 @@
+import { fileURLToPath } from "node:url";
+import { createTestHarness } from "wrangler";
 import { DatabaseSync } from "node:sqlite";
 import { beforeAll, afterAll, describe, expect, it } from "vitest";
 import { Job, PushEndpoint, Worker, type PushSubscription } from "@pitwall/protocol";
@@ -99,6 +101,9 @@ describe("notification state and delivery", () => {
       const time = Date.now();
       let sent: Request | undefined;
       await store.deliver(async request => { sent = request as Request; return new Response(null, { status: 503 }); }, time);
+      expect(store.health().devices[0]).toMatchObject({ last_status: 503, stage: "rejected", error: null });
+      expect(JSON.stringify(store.health())).not.toContain(subscription.endpoint);
+      expect(JSON.stringify(store.health())).not.toContain(subscription.keys.auth);
       expect(sent?.headers.get("content-encoding")).toBe("aes128gcm");
       expect(sent?.headers.get("authorization")).toMatch(/^vapid /);
       expect(store.next()).toBeGreaterThan(time);
@@ -126,6 +131,7 @@ it("serves install assets publicly but protects subscriptions and private notifi
   expect(sw).not.toContain("caches.");
   expect((await fetch(origin + "/notifications")).status).toBe(401);
   expect((await fetch(origin + "/api/push/key")).status).toBe(401);
+  expect((await fetch(origin + "/api/push/health")).status).toBe(401);
   const cookie = await signIn(origin);
   const key = await (await fetch(origin + "/api/push/key", { headers: { cookie } })).json() as { publicKey: string };
   expect(key.publicKey).toHaveLength(87);
@@ -136,4 +142,16 @@ it("serves install assets publicly but protects subscriptions and private notifi
   expect(await (await post("status", { endpoint: subscription.endpoint }, origin)).json()).toMatchObject({ enabled: true });
   expect((await post("unsubscribe", { endpoint: subscription.endpoint }, origin)).status).toBe(200);
   expect(await (await post("status", { endpoint: subscription.endpoint }, origin)).json()).toEqual({ enabled: false });
+});
+
+
+it("builds encrypted push requests in the actual Workers runtime without following redirects", async () => {
+  const server = createTestHarness({ root: fileURLToPath(new URL("./fixtures", import.meta.url)), workers: [{ configPath: "./push-crypto.wrangler.jsonc" }] });
+  try {
+    const { url } = await server.listen();
+    const response = await fetch(url);
+    const result = await response.json();
+    expect(response.status, JSON.stringify(result)).toBe(200);
+    expect(result).toMatchObject({ stage: "ok", authorization: true, redirect: "manual" });
+  } finally { await server.close(); }
 });

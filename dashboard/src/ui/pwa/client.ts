@@ -15,7 +15,7 @@ async function initialize(){
   try{
     registration=await navigator.serviceWorker.register('/sw.js',{scope:'/'});await navigator.serviceWorker.ready;
     subscription=await registration.pushManager.getSubscription();
-    if(subscription){const current=await api('status',{endpoint:subscription.endpoint});show(current.enabled);if(current.preferences)for(const input of form.querySelectorAll('input'))input.checked=current.preferences[input.name];if(current.lastStatus!==null&&current.lastStatus!==undefined&&(current.lastStatus===0||current.lastStatus>=400))message.textContent='The last notification could not be delivered. Try turning notifications off and on.';}
+    if(subscription){const current=await api('status',{endpoint:subscription.endpoint});show(current.enabled);if(current.preferences)for(const input of form.querySelectorAll('input'))input.checked=current.preferences[input.name];if(current.lastStatus!==null&&current.lastStatus!==undefined&&(current.lastStatus===0||current.lastStatus>=300))message.textContent='The last notification could not be delivered. Try turning notifications off and on.';}
     else show(false);
     if(Notification.permission==='denied'){enable.disabled=true;status.textContent='Notifications are blocked. Allow them in your browser or device settings, then reopen Pitwall.';}
   }catch{status.textContent='Could not check notifications. Refresh this page and try again.';}
