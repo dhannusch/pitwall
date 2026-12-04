@@ -66,7 +66,10 @@ function snapshot(w: World) {
       const path = join(dir, entry.name);
       const rel = relative(w.root, path).split(sep).join("/");
       if (rel === "backups") continue;
-      if (entry.isDirectory()) walk(path);
+      if (entry.isDirectory()) {
+        tree[`${rel}/`] = "dir";
+        walk(path);
+      }
       else tree[rel] = entry.isSymbolicLink() ? `-> ${readlinkSync(path)}` : `${lstatSync(path).mode & 0o777}:${readFileSync(path, "utf8")}`;
     }
   };

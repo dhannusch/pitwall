@@ -131,6 +131,8 @@ export class Applier {
       }
     }
     await this.#removeUnwanted(desired.loadout);
+    // Clear the empty work folders now, so the next apply of the same loadout finds nothing to change.
+    await this.#sweep();
     if (!failed) this.#o.db.prepare("UPDATE loadout_desired SET applied = ? WHERE id = 1").run(desired.loadout.revision);
     progress(plan.length, plan.length, done);
     return done;
