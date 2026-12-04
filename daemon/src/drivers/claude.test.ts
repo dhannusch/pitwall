@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
-import { ClaudeDriver, claudeArgs, parseClaudeLine } from "./claude.ts";
+import { ClaudeDriver, claudeArgs, parseClaudeLine, refusesLogin } from "./claude.ts";
 import type { DriverEvent } from "./driver.ts";
 
 const at = new Date("2026-11-30T22:24:20.000Z");
@@ -74,6 +74,19 @@ describe("parseClaudeLine on recorded spike runs", () => {
       outcome: "failed",
       text: expect.stringContaining("Failed to authenticate. API Error: 401"),
     });
+  });
+});
+
+describe("refusesLogin", () => {
+  const read = (name: string) => readFileSync(fixture(name), "utf8").split("\n").filter(Boolean).map((line) => JSON.parse(line) as unknown);
+
+  it("finds the refused login in a revoked login's run and in a run with no login", () => {
+    expect(read("auth-failed").map(refusesLogin)).toEqual([false, true, false]);
+    expect(read("not-logged-in").map(refusesLogin)).toEqual([false, true, false]);
+  });
+
+  it("finds nothing in runs that reached a model", () => {
+    for (const name of ["simple", "ask", "steer", "interrupt", "resume"]) expect(read(name).some(refusesLogin)).toBe(false);
   });
 });
 
@@ -167,6 +180,18 @@ describe("ClaudeDriver", () => {
     expect(turnEnds(events)).toEqual([
       { type: "turn-end", outcome: "failed", text: expect.stringMatching(/exit 3.*fake claude crashed/) },
     ]);
+  });
+
+  it.each([
+    ["a revoked login", "auth-failed", /^Failed to authenticate\. API Error: 401/],
+    ["no login", "not-logged-in", /^Not logged in · Please run \/login$/],
+  ])("marks the turn of %s as a refused login", async (_, task, text) => {
+    const driver = new ClaudeDriver({ bin });
+    const { events, done } = drain(driver);
+    await driver.start({ ...start, task });
+    await driver.close();
+    await done;
+    expect(turnEnds(events)).toEqual([{ type: "turn-end", outcome: "failed", text: expect.stringMatching(text), loginRefused: true }]);
   });
 
   it("rejects start when the binary is missing", async () => {

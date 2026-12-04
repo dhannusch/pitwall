@@ -201,14 +201,22 @@ export type JobInput =
 /** What the run's process should do next: keep going, wait for a reply, or close. */
 export type RunNext = "busy" | "idle" | "done";
 
+/** What a finished turn says about the tool's login: refused, or working. */
+export type TurnLogin = "rejected" | "valid";
+
 export type Effect =
   | { kind: "event"; event: Event }
   | { kind: "message"; message: Message }
   | { kind: "limits"; worker: WorkerId; limits: readonly WorkerLimit[] }
   | { kind: "job"; change: JobChange }
-  | { kind: "run"; next: RunNext };
+  | { kind: "run"; next: RunNext }
+  | { kind: "login"; reading: TurnLogin };
 
-export type ReduceContext = { now: Date; newId: () => string; sessionId: string | undefined };
+export type ReduceContext = { now: Date; newId: () => string; sessionId: string | undefined; tool: Tool };
+
+const toolNames: Record<Tool, string> = { claude: "Claude Code", codex: "Codex" };
+const signInAgain = (tool: Tool) =>
+  `${toolNames[tool]} could not use its sign-in on this computer, so the job did not run. Sign in again from the Pitwall dashboard, then send the job again.`;
 
 const outcomeMoves: Record<TurnOutcome, JobMove> = { completed: "complete", canceled: "cancel", failed: "fail" };
 const runningStates: readonly JobState[] = ["submitted", "working", "input-required"];
@@ -248,12 +256,16 @@ const rules: { [T in JobInput["type"]]: Rule<Extract<JobInput, { type: T }>> } =
 
   limits: (job, { limits }) => [{ kind: "limits", worker: job.worker, limits }],
 
-  "turn-end": (job, { outcome, text, changes }, ctx) => {
+  "turn-end": (job, { outcome, text, changes, loginRefused }, ctx) => {
     const move = legal(job, outcomeMoves[outcome]);
-    const result: Message = { id: MessageId.parse(ctx.newId()), job: job.id, from: { worker: job.id }, kind: "result", body: text, at: ctx.now };
+    // A refused login fails the job with a reason the hiring agent can act on. The tool's own words stay in the events.
+    const summary = loginRefused ? signInAgain(ctx.tool) : text;
+    const result: Message = { id: MessageId.parse(ctx.newId()), job: job.id, from: { worker: job.id }, kind: "result", body: summary, at: ctx.now };
+    const login: TurnLogin | undefined = loginRefused ? "rejected" : outcome === "completed" ? "valid" : undefined;
     return [
-      { kind: "job", change: { move, result: { summary: text, ...changes } } },
-      ...(text ? [{ kind: "message", message: result } as const] : []),
+      { kind: "job", change: { move, result: { summary, ...changes } } },
+      ...(summary ? [{ kind: "message", message: result } as const] : []),
+      ...(login ? [{ kind: "login", reading: login } as const] : []),
       { kind: "run", next: job.state === "input-required" && outcome === "completed" ? "idle" : runAfter(move ? applyMove(job, move) : job.state) },
     ];
   },
@@ -285,6 +297,8 @@ export type JobsOptions = {
   /** What the loadout gives the job, pinned in its folder on the first run. */
   setup?: (job: Job, tool: Tool, jobDir: string) => Promise<JobSetup>;
   drivers: DriverFactory;
+  /** Hears what each finished turn says about its tool's login. */
+  onLogin?: (tool: Tool, reading: TurnLogin) => void;
   now?: () => Date;
   idleCloseMs?: number;
   log?: (line: string) => void;
@@ -320,6 +334,7 @@ export class Jobs {
   readonly #mcpServers: (job: Job) => readonly McpServer[];
   readonly #setup: NonNullable<JobsOptions["setup"]>;
   readonly #drivers: DriverFactory;
+  readonly #onLogin: NonNullable<JobsOptions["onLogin"]>;
   readonly #now: () => Date;
   readonly #idleCloseMs: number;
   readonly #log: (line: string) => void;
@@ -327,7 +342,7 @@ export class Jobs {
   readonly #folders = new Map<JobId, Folder | undefined>();
   readonly #changed = new EventEmitter().setMaxListeners(0);
 
-  constructor({ store, jobsDir, dataHome, config, mcpServers = () => [], setup = async () => ({ mcpServers: [] }), drivers, now = () => new Date(), idleCloseMs = IDLE_CLOSE_MS, log = () => {} }: JobsOptions) {
+  constructor({ store, jobsDir, dataHome, config, mcpServers = () => [], setup = async () => ({ mcpServers: [] }), drivers, onLogin = () => {}, now = () => new Date(), idleCloseMs = IDLE_CLOSE_MS, log = () => {} }: JobsOptions) {
     this.#store = store;
     this.#jobsDir = jobsDir;
     this.#dataHome = dataHome;
@@ -335,6 +350,7 @@ export class Jobs {
     this.#mcpServers = mcpServers;
     this.#setup = setup;
     this.#drivers = drivers;
+    this.#onLogin = onLogin;
     this.#now = now;
     this.#idleCloseMs = idleCloseMs;
     this.#log = log;
@@ -546,12 +562,16 @@ export class Jobs {
     if (this.#runs.get(id) !== run) return;
     const job = this.#store.getJob(id);
     if (!job) return;
-    this.#apply(id, run, reduce(job, input, { now: this.#now(), newId: randomUUID, sessionId: driver?.sessionId }));
+    const tool = this.#toolOf(job);
+    this.#apply(id, run, tool, reduce(job, input, { now: this.#now(), newId: randomUUID, sessionId: driver?.sessionId, tool }));
   }
 
-  #apply(id: JobId, run: Run, effects: readonly Effect[]): void {
+  #apply(id: JobId, run: Run, tool: Tool, effects: readonly Effect[]): void {
     for (const effect of effects) {
       switch (effect.kind) {
+        case "login":
+          this.#onLogin(tool, effect.reading);
+          break;
         case "event":
           this.#store.appendEvent(effect.event);
           break;

@@ -55,7 +55,9 @@ export type TextElement = { byteRange: ByteRange; placeholder: string | null };
 export type UserInput = { type: "text"; text: string; text_elements: TextElement[] };
 
 export type TurnStatus = "completed" | "interrupted" | "failed" | "inProgress";
-export type TurnError = { message: string; additionalDetails: string | null };
+/** Codex's error code. An upstream HTTP status, when there is one, sits in the variant's `httpStatusCode`. */
+export type CodexErrorInfo = "unauthorized" | string | { [variant: string]: { httpStatusCode?: number | null } | unknown };
+export type TurnError = { message: string; codexErrorInfo?: CodexErrorInfo | null; additionalDetails: string | null };
 export type Turn = { id: string; status: TurnStatus; error: TurnError | null };
 
 export type TurnStartParams = { threadId: string; input: UserInput[] };

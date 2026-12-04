@@ -34,7 +34,8 @@ export type TurnOutcome = Extract<JobState, "completed" | "canceled" | "failed">
 export type DriverEvent =
   | ({ type: "activity" } & Pick<Event, "at" | "kind" | "line">)
   | { type: "limits"; limits: Worker["limits"] }
-  | { type: "turn-end"; outcome: TurnOutcome; text: string };
+  /** `loginRefused` marks a turn that failed because the tool refused its own login. */
+  | { type: "turn-end"; outcome: TurnOutcome; text: string; loginRefused?: true };
 
 /**
  * One worker process for one job.

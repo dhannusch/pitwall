@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { CodexDriver, threadParams } from "./codex.ts";
+import { CodexDriver, refusesLogin, threadParams } from "./codex.ts";
 import type { DriverEvent, JobSetup } from "./driver.ts";
 
 const fixtures = fileURLToPath(new URL("./codex-fixtures/", import.meta.url));
@@ -189,6 +189,40 @@ describe("CodexDriver on recorded app-server output", () => {
     expect(second.driver.sessionId).toBe("01a22e63-534d-7a71-81bb-70de0c8e2e93");
     expect(second.driver.sessionId).toBe(sessionId);
     await second.driver.close();
+  });
+});
+
+describe("CodexDriver on a refused login", () => {
+  it.each([
+    ["a made-up login the server refuses", "auth-failed", "Your access token could not be refreshed. Please log out and sign in again."],
+    ["no login at all, after Codex's own retries", "not-logged-in", "unexpected status 401 Unauthorized: Missing bearer or basic authentication in header, url: https://api.openai.com/v1/responses, cf-ray: a64be225fce7c2fd-IAH, request id: req_099c71666f17431b8c1033a945925193"],
+  ])("marks the failed turn of %s", async (_, name, text) => {
+    const run = replay(fixture(name));
+    await run.start("say ok");
+    const seen = await run.until(turnEnd);
+    expect(seen.at(-1)).toEqual({ type: "turn-end", outcome: "failed", text, loginRefused: true });
+    await run.driver.close();
+  });
+
+  it("does not mark a turn that failed for another reason", async () => {
+    const path = rewrite("auth-failed", (lines) => lines.map((line) => JSON.parse(JSON.stringify(line).replaceAll('"codexErrorInfo":"unauthorized"', '"codexErrorInfo":"usageLimitExceeded"'))));
+    const run = replay(path);
+    await run.start("say ok");
+    expect((await run.until(turnEnd)).at(-1)).toEqual({ type: "turn-end", outcome: "failed", text: expect.any(String) });
+    await run.driver.close();
+  });
+});
+
+describe("refusesLogin", () => {
+  it("reads Codex's error codes for a refused login and nothing else", () => {
+    expect(refusesLogin("unauthorized")).toBe(true);
+    expect(refusesLogin({ httpConnectionFailed: { httpStatusCode: 401 } })).toBe(true);
+    expect(refusesLogin({ responseStreamDisconnected: { httpStatusCode: 401 } })).toBe(true);
+    expect(refusesLogin({ responseStreamDisconnected: { httpStatusCode: 503 } })).toBe(false);
+    expect(refusesLogin({ httpConnectionFailed: { httpStatusCode: null } })).toBe(false);
+    expect(refusesLogin("usageLimitExceeded")).toBe(false);
+    expect(refusesLogin(null)).toBe(false);
+    expect(refusesLogin(undefined)).toBe(false);
   });
 });
 

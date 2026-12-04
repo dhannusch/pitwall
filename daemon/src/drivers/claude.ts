@@ -122,6 +122,12 @@ const lineRules: Rules = {
 /** Maps one parsed line of `claude -p --output-format stream-json` output to driver events. */
 export const parseClaudeLine = (raw: unknown, at: Date): DriverEvent[] => dispatch(lineRules, raw, at);
 
+// With no login or a refused one, Claude Code answers with a synthetic assistant message that carries this error.
+const RefusedLogin = z.object({ type: z.literal("assistant"), error: z.literal("authentication_failed") });
+
+/** Claude Code refused its own login on this line, so the turn that ends next never reached a model. */
+export const refusesLogin = (raw: unknown): boolean => RefusedLogin.safeParse(raw).success;
+
 const SessionLine = z.object({ session_id: z.string().min(1) });
 
 function parseJson(line: string): unknown {
@@ -232,12 +238,19 @@ export class ClaudeDriver implements Driver {
 
   async *#read(started: Promise<Run>): AsyncGenerator<DriverEvent> {
     const { proc, exit } = await started;
+    let refused = false;
     for await (const line of createInterface({ input: proc.stdout, crlfDelay: Infinity })) {
       const raw = parseJson(line);
       this.#sessionId = SessionLine.safeParse(raw).data?.session_id ?? this.#sessionId;
+      refused ||= refusesLogin(raw);
       for (const event of parseClaudeLine(raw, new Date())) {
-        if (event.type === "turn-end") this.#busy = false;
-        yield event;
+        if (event.type !== "turn-end") {
+          yield event;
+          continue;
+        }
+        this.#busy = false;
+        yield refused && event.outcome === "failed" ? { ...event, loginRefused: true } : event;
+        refused = false;
       }
     }
     const ended = await exit;

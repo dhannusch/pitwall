@@ -7,7 +7,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { AgentId, JobId, WorkerId, type Job, type Worker } from "@pitwall/protocol";
 import type { Driver, DriverEvent, DriverStart } from "./drivers/driver.ts";
-import { Jobs, pickWorker, type Tool } from "./jobs.ts";
+import { Jobs, pickWorker, type Tool, type TurnLogin } from "./jobs.ts";
 import { pitwallPaths } from "./config.ts";
 import { Roots } from "./roots.ts";
 import { answer } from "./daemon.ts";
@@ -91,6 +91,7 @@ let root: string;
 let repo: string;
 let store: Store;
 let drivers: FakeDriver[];
+let logins: [Tool, TurnLogin][];
 let jobs: Jobs;
 
 const git = (cwd: string, ...args: string[]) =>
@@ -110,6 +111,7 @@ async function setup() {
   git(repo, "commit", "-qm", "init");
   store = Store.open(join(root, "store.db"));
   drivers = [];
+  logins = [];
   jobs = new Jobs({
     store,
     jobsDir: join(root, "jobs"),
@@ -120,6 +122,7 @@ async function setup() {
       return driver;
     },
     now: () => now,
+    onLogin: (tool, reading) => logins.push([tool, reading]),
     idleCloseMs: 50,
   });
   jobs.reconcile();
@@ -268,6 +271,29 @@ describe("driver events", () => {
     driver.emit({ type: "turn-end", outcome, text: "it broke" });
     expect((await jobs.settled(job.id)).state).toBe(state);
     await until(() => driver.closed, Boolean, "close");
+  });
+
+  it("fails a job whose tool refused its login, says how to fix it, and reports the refusal once", async () => {
+    const { job, driver } = await started({ worker: "claude" });
+    driver.emit({ type: "turn-end", outcome: "failed", text: "Not logged in · Please run /login", loginRefused: true });
+    const failed = await jobs.settled(job.id);
+    expect(failed.state).toBe("failed");
+    expect(failed.result?.summary).toBe("Claude Code could not use its sign-in on this computer, so the job did not run. Sign in again from the Pitwall dashboard, then send the job again.");
+    expect(store.listMessages(job.id)).toMatchObject([{ kind: "result", body: failed.result?.summary }]);
+    expect(logins).toEqual([["claude", "rejected"]]);
+    // The job is not retried: its process closes and no other run starts.
+    await until(() => driver.closed, Boolean, "close");
+    expect(drivers).toHaveLength(1);
+  });
+
+  it("reports a completed turn as a working login, and an ordinary failure as nothing", async () => {
+    const first = await started();
+    first.driver.emit({ type: "turn-end", outcome: "completed", text: "done" });
+    await jobs.settled(first.job.id);
+    const second = await started();
+    second.driver.emit({ type: "turn-end", outcome: "failed", text: "Typecheck failed." });
+    expect((await jobs.settled(second.job.id)).result?.summary).toBe("Typecheck failed.");
+    expect(logins).toEqual([["codex", "valid"]]);
   });
 
   it("moves a completed job back to working when the worker starts another turn", async () => {

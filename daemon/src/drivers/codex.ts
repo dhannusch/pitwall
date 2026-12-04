@@ -5,6 +5,7 @@ import { Readable } from "node:stream";
 import type { Event, WorkerLimit } from "@pitwall/protocol";
 import type {
   ClientRequests,
+  CodexErrorInfo,
   JsonRpcError,
   JsonRpcMessage,
   JsonRpcNotification,
@@ -68,6 +69,13 @@ const itemCompleted: ItemTable = {
     return [["tool", `mcp ${item.server}.${item.tool} ${outcome}`]];
   },
 };
+
+/** Codex refused its login: a refused token reads "unauthorized", and no login at all fails with HTTP 401. */
+export function refusesLogin(info: CodexErrorInfo | null | undefined): boolean {
+  if (info === "unauthorized") return true;
+  if (typeof info !== "object" || info === null) return false;
+  return Object.values(info).some((variant) => (variant as { httpStatusCode?: unknown } | null)?.httpStatusCode === 401);
+}
 
 export function toLimits(snapshot: RateLimitSnapshot): WorkerLimit[] {
   return [snapshot.primary, snapshot.secondary].flatMap((w) => {
@@ -291,7 +299,10 @@ export class CodexDriver implements Driver {
     const text = this.#turn?.id === turn.id ? this.#turn.text : "";
     this.#turn = undefined;
     this.#endedTurn = turn.id;
-    this.#emit({ type: "turn-end", outcome: outcomes[turn.status], text: text || turn.error?.message || "" });
+    this.#emit({
+      type: "turn-end", outcome: outcomes[turn.status], text: text || turn.error?.message || "",
+      ...(turn.status === "failed" && refusesLogin(turn.error?.codexErrorInfo) ? { loginRefused: true } : {}),
+    });
   }
 
   #item(table: ItemTable, item: ThreadItem) {
