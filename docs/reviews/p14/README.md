@@ -1,6 +1,6 @@
 # P14 remote MCP
 
-In progress on `codex/p14-remote-mcp`. Not merged, pushed or deployed.
+In progress on `codex/p14-remote-mcp`. Not merged or pushed. The owner-approved isolated review deployment is live.
 
 ## Connection design
 
@@ -36,9 +36,11 @@ Browser review covered connector management and consent at 1280px and 390px, lig
 
 A Wrangler dry run built the review Worker successfully. Prepared deployment configuration is `/tmp/pitwall-p14-review-config.json`. The existing admin secret remains in `/tmp/pitwall-p11-secrets.json`, mode 0600. Never print or commit it. Build log: `/tmp/pitwall-p14-build.log`.
 
-The local review is http://127.0.0.1:64421/connectors. Private one-time sign-in metadata is `/tmp/pitwall-p14-review.json`, mode 0600. No public endpoint was changed.
+The local review is http://127.0.0.1:64421/connectors. Private one-time sign-in metadata is `/tmp/pitwall-p14-review.json`, mode 0600. The owner approved deployment on 2026-12-04. Source `0eab81e` is deployed to the isolated review Worker, version `dbe2c84d-8e1a-4f43-a8b8-d6180e734ed5`.
 
-The remaining required check is an owner-approved update of the isolated public review Worker, then adding its `/mcp` endpoint to Grok and starting a tiny job. Do not land P14 or start P15 before that check passes.
+Public health and OAuth discovery returned 200. Unauthenticated MCP returned 401; the advertised resource and issuer match the review origin, with PKCE S256.
+
+The remaining required check is pairing the isolated signed-in test container, then adding the public `/mcp` endpoint to Grok and starting a tiny job. Automatic approval review blocked pairing because it requires the specific computer, recipient and access scope to be authorized. The owner has been asked to approve `pitwall-p13-check` pairing with the isolated review dashboard for tiny Codex test jobs. Do not bypass that block. Do not land P14 or start P15 before that check passes.
 
 Sources used for interoperability:
 
