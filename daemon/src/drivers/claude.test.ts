@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
-import { ClaudeDriver, parseClaudeLine } from "./claude.ts";
+import { ClaudeDriver, claudeArgs, parseClaudeLine } from "./claude.ts";
 import type { DriverEvent } from "./driver.ts";
 
 const at = new Date("2026-11-30T22:24:20.000Z");
@@ -103,6 +103,36 @@ describe("parseClaudeLine on other lines", () => {
     expect(parseClaudeLine({ type: "stream_event" }, at)).toEqual([]);
     expect(parseClaudeLine({ type: "system", subtype: "compact_boundary" }, at)).toEqual([]);
     expect(parseClaudeLine({ type: "assistant", message: { content: "not blocks" } }, at)).toEqual([]);
+  });
+});
+
+describe("claudeArgs", () => {
+  const flag = (args: string[], name: string) => (args.includes(name) ? args[args.indexOf(name) + 1] : undefined);
+
+  it("keeps user settings out and bypasses permissions when the loadout sets nothing", () => {
+    const args = claudeArgs([], undefined);
+    expect(flag(args, "--setting-sources")).toBe("project,local");
+    expect(flag(args, "--permission-mode")).toBe("bypassPermissions");
+    for (const name of ["--model", "--effort", "--plugin-dir", "--append-system-prompt-file", "--resume"]) expect(args).not.toContain(name);
+  });
+
+  it("passes the loadout's instructions, skills, model, effort and permissions", () => {
+    const setup = {
+      instructions: { file: "/jobs/j/loadout/CLAUDE.md", text: "Run the checks." },
+      plugin: "/jobs/j/loadout/plugin",
+      model: "opus",
+      effort: "high",
+      permissions: "dontAsk",
+      mcpServers: [],
+    };
+    const args = claudeArgs([{ name: "playwright", command: "npx", args: ["@playwright/mcp"], env: {} }], "s-1", setup);
+    expect(flag(args, "--append-system-prompt-file")).toBe("/jobs/j/loadout/CLAUDE.md");
+    expect(flag(args, "--plugin-dir")).toBe("/jobs/j/loadout/plugin");
+    expect(flag(args, "--model")).toBe("opus");
+    expect(flag(args, "--effort")).toBe("high");
+    expect(flag(args, "--permission-mode")).toBe("dontAsk");
+    expect(flag(args, "--resume")).toBe("s-1");
+    expect(JSON.parse(flag(args, "--mcp-config")!)).toEqual({ mcpServers: { playwright: { command: "npx", args: ["@playwright/mcp"], env: {} } } });
   });
 });
 

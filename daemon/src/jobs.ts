@@ -24,7 +24,7 @@ import {
 } from "@pitwall/protocol";
 import { allowedDir, type Config } from "./config.ts";
 import { PitwallError, type RequestOf } from "./cli/wire.ts";
-import type { McpServer, Driver, DriverEvent, TurnOutcome } from "./drivers/driver.ts";
+import type { McpServer, Driver, DriverEvent, JobSetup, TurnOutcome } from "./drivers/driver.ts";
 import type { JobChange, Store } from "./store/store.ts";
 import { applyMove, IllegalMove, type JobMove } from "./store/transitions.ts";
 
@@ -282,6 +282,8 @@ export type JobsOptions = {
   dataHome?: string;
   config: () => Config;
   mcpServers?: (job: Job) => readonly McpServer[];
+  /** What the loadout gives the job, pinned in its folder on the first run. */
+  setup?: (job: Job, tool: Tool, jobDir: string) => Promise<JobSetup>;
   drivers: DriverFactory;
   now?: () => Date;
   idleCloseMs?: number;
@@ -316,6 +318,7 @@ export class Jobs {
   readonly #dataHome: string | undefined;
   readonly #config: () => Config;
   readonly #mcpServers: (job: Job) => readonly McpServer[];
+  readonly #setup: NonNullable<JobsOptions["setup"]>;
   readonly #drivers: DriverFactory;
   readonly #now: () => Date;
   readonly #idleCloseMs: number;
@@ -324,12 +327,13 @@ export class Jobs {
   readonly #folders = new Map<JobId, Folder | undefined>();
   readonly #changed = new EventEmitter().setMaxListeners(0);
 
-  constructor({ store, jobsDir, dataHome, config, mcpServers = () => [], drivers, now = () => new Date(), idleCloseMs = IDLE_CLOSE_MS, log = () => {} }: JobsOptions) {
+  constructor({ store, jobsDir, dataHome, config, mcpServers = () => [], setup = async () => ({ mcpServers: [] }), drivers, now = () => new Date(), idleCloseMs = IDLE_CLOSE_MS, log = () => {} }: JobsOptions) {
     this.#store = store;
     this.#jobsDir = jobsDir;
     this.#dataHome = dataHome;
     this.#config = config;
     this.#mcpServers = mcpServers;
+    this.#setup = setup;
     this.#drivers = drivers;
     this.#now = now;
     this.#idleCloseMs = idleCloseMs;
@@ -512,11 +516,12 @@ export class Jobs {
   async #start(run: Run, job: Job, task: string, sessionId: string | undefined): Promise<Driver> {
     const tool = this.#toolOf(job);
     const folder = await this.#folder(job.id);
+    const setup = await this.#setup(job, tool, join(this.#jobsDir, job.id));
     const driver = this.#drivers(tool, { writableRoots: folder ? await gitWritableRoots(folder) : [] });
     if (this.#runs.get(job.id) !== run) throw new Error("job retired before driver start");
     run.instance = driver;
     void this.#consume(job.id, run, driver);
-    await driver.start({ task, dir: job.dir, sessionId, mcpServers: this.#mcpServers(job) });
+    await driver.start({ task, dir: job.dir, sessionId, mcpServers: [...this.#mcpServers(job), ...setup.mcpServers], setup });
     this.#input(job.id, run, driver, { type: "started" });
     return driver;
   }

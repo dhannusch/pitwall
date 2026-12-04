@@ -4,7 +4,7 @@ import { createInterface } from "node:readline";
 import { setTimeout as sleep } from "node:timers/promises";
 import { z } from "zod";
 import type { Event, WorkerLimit } from "@pitwall/protocol";
-import type { Driver, DriverEvent, DriverStart, McpServer, TurnOutcome } from "./driver.ts";
+import type { Driver, DriverEvent, DriverStart, JobSetup, McpServer, TurnOutcome } from "./driver.ts";
 import { workerEnv } from "./env.ts";
 
 type Rule = (raw: unknown, at: Date) => DriverEvent[];
@@ -136,7 +136,8 @@ function parseJson(line: string): unknown {
 const mcpToolTimeoutMs = "600000";
 const closeGraceMs = 5000;
 
-function claudeArgs(mcpServers: readonly McpServer[], sessionId: string | undefined): string[] {
+/** The flags for one run. User settings stay out, so the loadout reaches the worker only through these. */
+export function claudeArgs(mcpServers: readonly McpServer[], sessionId: string | undefined, setup?: JobSetup): string[] {
   const mcpConfig = {
     mcpServers: Object.fromEntries(mcpServers.map(({ name, command, args, env }) => [name, { command, args, env }])),
   };
@@ -144,9 +145,13 @@ function claudeArgs(mcpServers: readonly McpServer[], sessionId: string | undefi
     ...["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose"],
     ...["--mcp-config", JSON.stringify(mcpConfig), "--strict-mcp-config"],
     ...["--setting-sources", "project,local"],
-    ...["--permission-mode", "bypassPermissions"],
+    ...["--permission-mode", setup?.permissions ?? "bypassPermissions"],
     // Nobody can answer the built-in question tool in print mode. Questions go through the `ask` MCP tool.
     ...["--disallowedTools", "AskUserQuestion"],
+    ...(setup?.model ? ["--model", setup.model] : []),
+    ...(setup?.effort ? ["--effort", setup.effort] : []),
+    ...(setup?.plugin ? ["--plugin-dir", setup.plugin] : []),
+    ...(setup?.instructions ? ["--append-system-prompt-file", setup.instructions.file] : []),
     ...(sessionId === undefined ? [] : ["--resume", sessionId]),
   ];
 }
@@ -173,9 +178,9 @@ export class ClaudeDriver implements Driver {
     return this.#sessionId;
   }
 
-  async start({ task, dir, sessionId, mcpServers }: DriverStart): Promise<void> {
+  async start({ task, dir, sessionId, mcpServers, setup }: DriverStart): Promise<void> {
     if (this.#run) throw new Error("claude driver already started");
-    const proc = spawn(this.#bin, claudeArgs(mcpServers, sessionId), {
+    const proc = spawn(this.#bin, claudeArgs(mcpServers, sessionId, setup), {
       cwd: dir,
       env: { ...workerEnv(process.env, ["CLAUDE_CODE_OAUTH_TOKEN"]), MCP_TOOL_TIMEOUT: mcpToolTimeoutMs },
       stdio: ["pipe", "pipe", "pipe"],

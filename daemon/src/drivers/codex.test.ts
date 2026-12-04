@@ -3,8 +3,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { CodexDriver } from "./codex.ts";
-import type { DriverEvent } from "./driver.ts";
+import { CodexDriver, threadParams } from "./codex.ts";
+import type { DriverEvent, JobSetup } from "./driver.ts";
 
 const fixtures = fileURLToPath(new URL("./codex-fixtures/", import.meta.url));
 const fixture = (name: string) => join(fixtures, `${name}.jsonl`);
@@ -37,7 +37,7 @@ function replay(path: string) {
     for (let next = await events.next(); !next.done; next = await events.next()) seen.push(next.value);
     return seen;
   };
-  const start = (task: string, sessionId?: string) => driver.start({ task, dir, sessionId, mcpServers: [] });
+  const start = (task: string, sessionId?: string, setup?: JobSetup) => driver.start({ task, dir, sessionId, mcpServers: [], setup });
   return { driver, until, ended, rest, start };
 }
 
@@ -60,7 +60,29 @@ const limits = (seen: DriverEvent[]) => seen.flatMap((e) => (e.type === "limits"
 const fiveHour = (usedPercent: number) => ({ window: "5h", usedPercent, resetsAt: new Date(1796088804 * 1000) });
 const week = (usedPercent: number) => ({ window: "week", usedPercent, resetsAt: new Date(1796566206 * 1000) });
 
+describe("threadParams", () => {
+  it("runs unattended in the workspace sandbox when the loadout sets nothing", () => {
+    expect(threadParams("/w", [])).toEqual({ cwd: "/w", approvalPolicy: "never", sandbox: "workspace-write", config: { mcp_servers: {} } });
+  });
+
+  it("passes the loadout's model, effort, sandbox, instructions and servers", () => {
+    const setup = { instructions: { file: "/j/AGENTS.md", text: "Run the checks." }, model: "gpt-6.1-sol", effort: "high", permissions: "read-only", mcpServers: [] };
+    const params = threadParams("/w", [{ name: "playwright", command: "npx", args: ["@playwright/mcp"], env: {} }], setup);
+    expect(params).toMatchObject({ model: "gpt-6.1-sol", sandbox: "read-only", developerInstructions: "Run the checks." });
+    expect(params.config).toMatchObject({ model_reasoning_effort: "high", mcp_servers: { playwright: { command: "npx", default_tools_approval_mode: "approve" } } });
+    expect(threadParams("/w", [], { ...setup, permissions: "anything else" }).sandbox).toBe("workspace-write");
+  });
+});
+
 describe("CodexDriver on recorded app-server output", () => {
+  it("adds the loadout's skills folder to this app-server before the thread starts", async () => {
+    const run = replay(fixture("skills"));
+    // The fixture answers skills/extraRoots/set before thread/start, so the run only completes if the driver sent it.
+    await run.start("Create hello.js and test.js, then run node test.js.", undefined, { plugin: join(dir, "plugin"), mcpServers: [] });
+    expect((await run.until(turnEnd)).at(-1)).toMatchObject({ type: "turn-end", outcome: "completed" });
+    await run.driver.close();
+  });
+
   it("turns a simple run into activity, both usage windows and a completed turn", async () => {
     const run = replay(fixture("simple"));
     await run.start("Create hello.js and test.js, then run node test.js.");

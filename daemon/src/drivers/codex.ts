@@ -1,5 +1,5 @@
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
-import { relative } from "node:path";
+import { join, relative } from "node:path";
 import { createInterface } from "node:readline";
 import { Readable } from "node:stream";
 import type { Event, WorkerLimit } from "@pitwall/protocol";
@@ -12,6 +12,7 @@ import type {
   JsonRpcResponse,
   RateLimitSnapshot,
   RequestId,
+  SandboxMode,
   ServerNotifications,
   ServerRequestResults,
   ThreadItem,
@@ -20,7 +21,7 @@ import type {
   TurnStatus,
   UserInput,
 } from "./codex-protocol.ts";
-import type { Driver, DriverEvent, DriverStart, McpServer, TurnOutcome } from "./driver.ts";
+import type { Driver, DriverEvent, DriverStart, JobSetup, McpServer, TurnOutcome } from "./driver.ts";
 import { workerEnv } from "./env.ts";
 
 export type CodexDriverOptions = { command?: readonly string[]; requestTimeoutMs?: number; closeGraceMs?: number };
@@ -92,6 +93,20 @@ const mcpConfig = (servers: readonly McpServer[]) => ({
   ),
 });
 
+const sandboxes: readonly SandboxMode[] = ["workspace-write", "read-only", "danger-full-access"];
+
+/** `thread/start` and `thread/resume` parameters for one run, with the loadout's model, effort, sandbox and instructions. */
+export function threadParams(dir: string, mcpServers: readonly McpServer[], setup?: JobSetup): ThreadStartParams {
+  return {
+    cwd: dir,
+    approvalPolicy: "never",
+    sandbox: sandboxes.find((mode) => mode === setup?.permissions) ?? "workspace-write",
+    config: { ...mcpConfig(mcpServers), ...(setup?.effort ? { model_reasoning_effort: setup.effort } : {}) },
+    ...(setup?.model ? { model: setup.model } : {}),
+    ...(setup?.instructions ? { developerInstructions: setup.instructions.text } : {}),
+  };
+}
+
 export class CodexDriver implements Driver {
   readonly #command: readonly string[];
   readonly #requestTimeoutMs: number;
@@ -122,7 +137,7 @@ export class CodexDriver implements Driver {
     return this.#thread;
   }
 
-  async start({ task, dir, sessionId, mcpServers }: DriverStart): Promise<void> {
+  async start({ task, dir, sessionId, mcpServers, setup }: DriverStart): Promise<void> {
     this.#dir = dir;
     const [bin = "codex", ...prefix] = this.#command;
     const proc = spawn(bin, [...prefix, "app-server"], { cwd: dir, env: workerEnv(process.env, []), stdio: "pipe", detached: process.platform !== "win32" });
@@ -147,12 +162,9 @@ export class CodexDriver implements Driver {
         (read) => this.#takeLimits(read.rateLimits),
         (error: Error) => this.#activity("usage", `rate limits unavailable: ${error.message}`),
       );
-      const params: ThreadStartParams = {
-        cwd: dir,
-        approvalPolicy: "never",
-        sandbox: "workspace-write",
-        config: mcpConfig(mcpServers),
-      };
+      // Skills from the loadout, for this app-server process only. The owner's config is not touched.
+      if (setup?.plugin) await this.#request("skills/extraRoots/set", { extraRoots: [join(setup.plugin, "skills")] });
+      const params = threadParams(dir, mcpServers, setup);
       const thread =
         sessionId === undefined
           ? await this.#request("thread/start", params)

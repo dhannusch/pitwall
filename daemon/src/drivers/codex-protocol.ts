@@ -37,11 +37,14 @@ export type SandboxMode = "read-only" | "workspace-write" | "danger-full-access"
 export type ReasoningEffort = string;
 
 export type ThreadStartParams = {
+  model?: string | null;
   cwd?: string | null;
   approvalPolicy?: AskForApproval | null;
   sandbox?: SandboxMode | null;
   config?: { [key: string]: JsonValue } | null;
+  developerInstructions?: string | null;
 };
+export type SkillsExtraRootsSetParams = { extraRoots: string[] };
 export type ThreadResumeParams = ThreadStartParams & { threadId: string; excludeTurns?: boolean };
 export type Thread = { id: string };
 export type ThreadStartResponse = { thread: Thread; model: string; reasoningEffort: ReasoningEffort | null };
@@ -124,6 +127,7 @@ export type McpServerStartupState = "starting" | "ready" | "failed" | "cancelled
 
 export type ClientRequests = {
   initialize: { params: InitializeParams; result: InitializeResponse };
+  "skills/extraRoots/set": { params: SkillsExtraRootsSetParams; result: Record<string, never> };
   "thread/start": { params: ThreadStartParams; result: ThreadStartResponse };
   "thread/resume": { params: ThreadResumeParams; result: ThreadResumeResponse };
   "turn/start": { params: TurnStartParams; result: TurnStartResponse };

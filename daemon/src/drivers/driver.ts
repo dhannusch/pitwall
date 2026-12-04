@@ -7,11 +7,26 @@ export type McpServer = {
   env: Readonly<Record<string, string>>;
 };
 
+/** What the loadout gives one job, pinned when the job first starts so a later save never changes it. */
+export type JobSetup = {
+  /** The job's own copy of the shared instructions. */
+  instructions?: { file: string; text: string };
+  /** A Claude plugin folder whose `skills/` folder links one folder per skill. Codex reads that `skills/` folder. */
+  plugin?: string;
+  model?: string;
+  effort?: string;
+  /** The tool's own value: a Claude permission mode, or a Codex sandbox mode. */
+  permissions?: string;
+  mcpServers: readonly McpServer[];
+};
+
 export type DriverStart = {
   task: string;
   dir: string;
   sessionId?: string;
+  /** Every MCP server for the run: the bridge's and the loadout's. */
   mcpServers: readonly McpServer[];
+  setup?: JobSetup;
 };
 
 export type TurnOutcome = Extract<JobState, "completed" | "canceled" | "failed">;

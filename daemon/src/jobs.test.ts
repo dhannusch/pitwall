@@ -303,6 +303,32 @@ describe("driver events", () => {
     const ended = await failing.settled(job.id);
     expect(ended).toMatchObject({ state: "failed", result: { summary: "could not start the worker: spawn codex ENOENT" } });
   });
+
+  it("starts the worker with the loadout's setup and servers beside the bridge", async () => {
+    const asked: string[] = [];
+    const server = { name: "playwright", command: "npx", args: ["@playwright/mcp"], env: {} };
+    const bridge = { name: "pitwall", command: "node", args: ["mcp.ts"], env: {} };
+    const withLoadout = new Jobs({
+      store,
+      jobsDir: join(root, "jobs"),
+      config: () => ({ roots: [join(root, "repos")] }),
+      mcpServers: () => [bridge],
+      setup: async (job, tool, jobDir) => {
+        asked.push(`${job.id} ${tool} ${jobDir}`);
+        return { model: "opus", plugin: join(jobDir, "loadout/plugin"), mcpServers: [server] };
+      },
+      drivers: (tool, sandbox) => {
+        const driver = new FakeDriver(tool, sandbox.writableRoots);
+        drivers.push(driver);
+        return driver;
+      },
+    });
+    const job = await withLoadout.run(runRequest());
+    await until(() => drivers.at(-1)?.started, Boolean, "the worker start");
+    expect(asked).toEqual([`${job.id} codex ${join(root, "jobs", job.id)}`]);
+    expect(lastDriver().started).toMatchObject({ mcpServers: [bridge, server], setup: { model: "opus", plugin: join(root, "jobs", job.id, "loadout/plugin") } });
+    await withLoadout.stop(job.id);
+  });
 });
 
 describe("reply", () => {
@@ -335,7 +361,7 @@ describe("reply", () => {
     await until(() => driver.closed, Boolean, "idle close");
     expect((await reply(job, "now add docs")).state).toBe("working");
     await until(() => drivers[1]?.started, Boolean, "a second process");
-    expect(lastDriver().started).toEqual({ task: "now add docs", dir: job.dir, sessionId: driver.sessionId, mcpServers: [] });
+    expect(lastDriver().started).toMatchObject({ task: "now add docs", dir: job.dir, sessionId: driver.sessionId, mcpServers: [] });
   });
 
   it("refuses a canceled job with job_closed", async () => {
