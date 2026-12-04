@@ -41,6 +41,7 @@ async function route(request: Request, env: Env, adminKey: string): Promise<Resp
   const method = request.method;
   const owner = env.OWNER.getByName("owner");
 
+  if (path === "/mcp" || path === "/connectors" || path.startsWith("/oauth/") || path.startsWith("/.well-known/oauth-") || path === "/.well-known/openid-configuration") return owner.fetch(request);
   if (path === "/health") return json({ ok: true });
 
   if (method === "GET") {

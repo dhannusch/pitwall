@@ -1,3 +1,4 @@
+import { Mcp } from "./mcp/index.ts";
 import { PushStore } from "./push/store.ts";
 import { z } from "zod";
 import { DurableObject } from "cloudflare:workers";
@@ -113,12 +114,18 @@ function parseJson(data: string | ArrayBuffer): unknown {
 export class Owner extends DurableObject<Env> {
   readonly #sql: SqlStorage;
   readonly #push: PushStore;
+  readonly #mcp: Mcp;
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
     this.#sql = ctx.storage.sql;
     this.#sql.exec(SCHEMA);
     this.#push = new PushStore(this.#sql);
+    this.#mcp = new Mcp({sql:this.#sql, session:async request=>{
+      const url=new URL(request.url),name=url.protocol==='https:'?'__Host-pitwall':'pitwall_session';
+      const token=(request.headers.get('cookie')??'').split(';').map(part=>part.trim().split('=')).find(part=>part[0]===name)?.[1];
+      return token&&await this.sessionValid(token)?token:null;
+    },computers:()=>this.#all<{id:string;name:string}>('SELECT id,name FROM daemons ORDER BY paired_at').map(d=>({...d,connected:this.#link(d.id)!==undefined})),send:(daemon,message)=>{const link=this.#link(daemon);if(!link)return false;try{link.send(JSON.stringify(message));return true}catch{return false}}});
     ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair("ping", "pong"));
   }
 
@@ -261,6 +268,7 @@ export class Owner extends DurableObject<Env> {
   /** Accepts a daemon's WebSocket when its key is known. The first frame is an ack of what is already stored. */
   override async fetch(request: Request): Promise<Response> {
     const url = new URL(request.url);
+    if (url.pathname === "/mcp" || url.pathname === "/connectors" || url.pathname.startsWith("/oauth/") || url.pathname.startsWith("/.well-known/")) return this.#mcp.fetch(request);
     if (url.pathname === "/api/job/transcript") {
       const cookieName = url.protocol === "https:" ? "__Host-pitwall" : "pitwall_session";
       const session = (request.headers.get("cookie") ?? "").split(";").map(p => p.trim().split("=")).find(p => p[0] === cookieName)?.[1];
@@ -287,6 +295,7 @@ export class Owner extends DurableObject<Env> {
     for (const pending of this.#all<{ seq: number; job: string }>("SELECT seq, job FROM job_commands WHERE daemon = ? ORDER BY seq", daemon.id)) {
       server.send(JSON.stringify({ type: "job.stop", seq: pending.seq, job: pending.job }));
     }
+    this.#mcp.reconnect(daemon.id);
     // Delivers a save the daemon missed while offline. A revision it already has changes nothing.
     const saved = this.#savedLoadout(daemon.id);
     if (saved !== null) server.send(applyFrame(saved));
@@ -442,6 +451,9 @@ export class Owner extends DurableObject<Env> {
           );
           break;
         case "transcript.chunk":
+          break;
+        case "remote.result":
+          this.#mcp.receive(daemon, message.request, message.result);
           break;
         case "login.flow": {
           const current = this.#loginFlow(daemon, message.tool);

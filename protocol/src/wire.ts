@@ -1,3 +1,4 @@
+import { RemoteRequest, RemoteResult } from "./remote.ts";
 import { z } from "zod";
 import { ItemKey, Loadout, LoadoutStatus, Resolution, Tool } from "./loadout.ts";
 import { LoginFlow } from "./login.ts";
@@ -23,6 +24,7 @@ export const DaemonMessage = z.discriminatedUnion("type", [
   z.object({ type: z.literal("loadout.status"), seq, status: LoadoutStatus }),
   z.object({ type: z.literal("loadout.resolved"), seq, request: z.uuid(), result: Resolution }),
   z.object({ type: z.literal("login.flow"), seq, tool: Tool, flow: LoginFlow }),
+  z.object({ type: z.literal("remote.result"), seq, request: z.uuid(), result: RemoteResult }),
   Ack,
 ]);
 export type DaemonMessage = z.infer<typeof DaemonMessage>;
@@ -38,6 +40,7 @@ export const DashboardMessage = z.discriminatedUnion("type", [
   z.object({ type: z.literal("login.start"), seq, tool: Tool, flow: z.uuid() }),
   z.object({ type: z.literal("login.cancel"), seq, tool: Tool, flow: z.uuid() }),
   z.object({ type: z.literal("login.check"), seq, tool: Tool }),
+  z.object({ type: z.literal("remote.request"), seq, request: z.uuid(), agent: z.string().min(1).max(100), command: RemoteRequest }),
   Ack,
 ]);
 export type DashboardMessage = z.infer<typeof DashboardMessage>;

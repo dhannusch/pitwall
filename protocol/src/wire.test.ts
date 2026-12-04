@@ -84,6 +84,7 @@ const waiting = {
 };
 
 const daemonSamples: ByType<DaemonMessage> = {
+  "remote.result": { type: "remote.result", seq: 11, request, result: { ok: true, result: { jobs: [] } } },
   hello: { type: "hello", seq: 1, daemonId: DaemonId.parse("d-1"), version: "0.0.0", workers: [worker] },
   "worker.update": { type: "worker.update", seq: 2, worker },
   "job.upsert": { type: "job.upsert", seq: 3, job },
@@ -97,6 +98,7 @@ const daemonSamples: ByType<DaemonMessage> = {
 };
 
 const dashboardSamples: ByType<DashboardMessage> = {
+  "remote.request": { type: "remote.request", seq: 10, request, agent: "connector:test", command: { op: "status" } },
   "job.stop": { type: "job.stop", seq: 1, job: jobId },
   "transcript.open": { type: "transcript.open", seq: 2, job: jobId },
   "transcript.close": { type: "transcript.close", seq: 3, job: jobId },

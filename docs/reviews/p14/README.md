@@ -1,0 +1,48 @@
+# P14 remote MCP
+
+In progress on `codex/p14-remote-mcp`. Not merged, pushed or deployed.
+
+## Connection design
+
+The public endpoint is `/mcp`. It uses stateless Streamable HTTP with JSON responses and protocol versions 2025-11-25, 2025-06-18 and 2025-03-26. GET streams are not offered. Every request needs a Pitwall connector access token. Browser owner sessions and daemon pairing keys do not substitute for one.
+
+The server advertises OAuth protected-resource and authorization-server metadata. Public clients register exact HTTPS or loopback redirect URIs, then use authorization codes with PKCE S256. The resource is the exact Pitwall `/mcp` URL. The owner signs in to Pitwall, chooses one paired computer and approves permissions on a consent page. Folder management starts unchecked and is separate from normal job access.
+
+Permissions:
+
+- Read job results, threads, usage and allowed folders.
+- Start jobs, reply to workers and stop jobs.
+- Change allowed folders, only when separately requested and checked by the owner.
+
+The Connectors page shows existing grants and revokes them. Revocation blocks subsequent requests and refreshes. Already running jobs continue. Codes last two minutes, access tokens one hour and refresh tokens thirty days. Refresh tokens rotate. Reusing one revokes its grant. Only hashes of Pitwall-issued credentials are stored. These are Pitwall's own connector credentials, separate from Claude Code and Codex login credentials. No worker login token is read or copied.
+
+Client registration is rate limited and bounded. Client ID metadata URLs are not fetched. This version advertises dynamic registration compatibility and does not claim metadata-document support. Grok interoperability still needs its live check.
+
+## Command behavior
+
+The tool set offers run, status, reply, stop, usage, inbox, thread, roots, allow and disallow. The daemon executes the same handlers as the CLI. Run and reply return immediately; the caller polls status. The internal per-job ask/note bridge and dashboard sign-in/loadout controls are not remote tools.
+
+Every mutation requires a stable UUID `request_id`. A client reuses it only to retry the same intent. The dashboard binds it to one grant, computer and command. The daemon commits an execution intent before making any change, and commits a masked result with its outgoing event. A reconnect resends unresolved commands with the same id. Repeated requests return cached results. If a daemon restarted during execution, it reports an interrupted request and tells the caller to inspect status before making a new request. It never guesses that the interrupted command is safe to execute twice.
+
+Tool results include structured data, plain text and a job link where available. Supporting hosts can render the declared MCP Apps resource. The card receives results through the host bridge; it has no direct data fetch or write capability. Grok can use the text/link fallback.
+
+## Verification
+
+Typecheck and the complete 436-test suite passed: protocol 55, daemon 314 and dashboard 67. This includes revoked-command redelivery protection. Logs are `/tmp/pitwall-p14-tests-final.log` and `/tmp/pitwall-p14-typecheck-final.log`.
+
+The real local live check passed with the isolated `pitwall-p13-check` container. OAuth consent and PKCE issued a connector credential, MCP started one real Codex job, repeating its UUID returned the same job, the job completed with `MCP-LIVE-OK`, and it appeared on the floor. Log: `/tmp/pitwall-p14-live.log`. No worker credential file was read or copied.
+
+Browser review covered connector management and consent at 1280px and 390px, light and dark. The phone document had no horizontal overflow. Screenshots are here. The Apps resource MIME/contract and its script syntax were checked; rendering in an actual MCP Apps host is not verified.
+
+A Wrangler dry run built the review Worker successfully. Prepared deployment configuration is `/tmp/pitwall-p14-review-config.json`. The existing admin secret remains in `/tmp/pitwall-p11-secrets.json`, mode 0600. Never print or commit it. Build log: `/tmp/pitwall-p14-build.log`.
+
+The local review is http://127.0.0.1:64421/connectors. Private one-time sign-in metadata is `/tmp/pitwall-p14-review.json`, mode 0600. No public endpoint was changed.
+
+The remaining required check is an owner-approved update of the isolated public review Worker, then adding its `/mcp` endpoint to Grok and starting a tiny job. Do not land P14 or start P15 before that check passes.
+
+Sources used for interoperability:
+
+- [MCP authorization](https://modelcontextprotocol.io/specification/2025-11-25/basic/authorization)
+- [MCP transport](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports)
+- [MCP Apps](https://github.com/modelcontextprotocol/ext-apps/blob/main/specification/2026-01-26/apps.mdx)
+- [Grok connectors](https://docs.grok.com/grok/connectors)

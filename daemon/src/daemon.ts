@@ -1,3 +1,4 @@
+import { RemoteCommands } from "./remote.ts";
 import { remoteJobs, type CommandHandler } from "./stream.ts";
 import { existsSync, mkdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:net";
@@ -133,7 +134,7 @@ function holdLock(path: string): DatabaseSync | undefined {
 }
 
 /** Connects the already-built tailer and paired dashboard to the daemon's durable store. */
-export function startServices(paths: Paths, store: Store, log: (line: string) => void, jobs?: Jobs, loadout?: LoadoutService, logins?: Logins): () => Promise<void> {
+export function startServices(paths: Paths, store: Store, log: (line: string) => void, jobs?: Jobs, loadout?: LoadoutService, logins?: Logins, commands?: RemoteCommands): () => Promise<void> {
   const report = (error: unknown) => log(`background service: ${error instanceof Error ? error.message : String(error)}`);
   const stopTailer = startTailer({
     store, dbPath: paths.store, roots: defaultRoots(),
@@ -144,7 +145,7 @@ export function startServices(paths: Paths, store: Store, log: (line: string) =>
   let origin: string | undefined;
   const remote = jobs ? remoteJobs({ store, jobs }) : undefined;
   const onCommand: CommandHandler = (message, send, signal) =>
-    loadout?.handle(message) || logins?.handle(message) ? undefined : remote?.(message, send, signal);
+    loadout?.handle(message) || logins?.handle(message) || commands?.handle(message) ? undefined : remote?.(message, send, signal);
   const connect = () => {
     try {
       const paired = existsSync(join(paths.home, "link.db")) ? pairedDashboard(paths.home) : undefined;
@@ -208,7 +209,11 @@ export async function runDaemon(paths: Paths, log = (line: string) => console.lo
   log(`daemon ${process.pid} listening on ${paths.socket}`);
   loadout.start();
   logins.start();
-  const stopServices = startServices(paths, store, log, jobs, loadout, logins);
+  const commands = new RemoteCommands({ store, execute: (command, agent, request) => {
+    const payload = { ...command, agent, wait: false, ...(command.op === "reply" ? { messageId: request } : {}) };
+    return answer(jobs, JSON.stringify(payload), new AbortController().signal, log, roots, bridge);
+  } });
+  const stopServices = startServices(paths, store, log, jobs, loadout, logins, commands);
   let stopping = false;
   const shutdown = async (signal: NodeJS.Signals) => {
     if (stopping) return;
@@ -218,6 +223,7 @@ export async function runDaemon(paths: Paths, log = (line: string) => console.lo
     rmSync(paths.socket, { force: true });
     rmSync(paths.pid, { force: true });
     await bridge.close();
+    await commands.close();
     await jobs.close();
     await loadout.close();
     await logins.close();

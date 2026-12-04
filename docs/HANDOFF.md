@@ -27,7 +27,7 @@ Typecheck and all 422 tests pass on the source now on `main` (protocol 53, daemo
 
 ## In flight
 
-Nothing. P13 landed on main on 2026-12-04 after owner approval. The merge was a fast-forward of the verified review branch. No deployment or push was performed.
+P14 remote MCP is in progress on `codex/p14-remote-mcp`. OAuth consent and revocation, computer-bound commands, retry handling and MCP tool results are implemented locally. Read `docs/reviews/p14/README.md`. Typecheck, all 436 tests, browser checks and the real-worker local check pass. The suite includes the revoked-command redelivery regression. OAuth started a real Codex job; retrying returned the same job, which completed and appeared on the floor. The prepared Worker build passed a dry run. The remaining public Grok check requires an owner-approved update to the existing isolated review Worker. Local review is http://127.0.0.1:64421/connectors. Its private metadata is `/tmp/pitwall-p14-review.json`; deployment config is `/tmp/pitwall-p14-review-config.json`. Nothing is merged, pushed or deployed.
 
 P13 checks login evidence at startup, periodically and after refused turns. `/logins` supports Codex device sign-in and explains Claude Code's terminal login. The owner confirmed successful iPhone sign-in, the next Codex job returned SIGNIN-OK, and a scan found no known token patterns in Pitwall-owned records or logs. An OpenAI session-ended loop was reported before the successful attempt; its cause was not established. Evidence is in `docs/reviews/p13/`.
 

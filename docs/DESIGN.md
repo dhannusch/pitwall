@@ -245,6 +245,16 @@ The "Worker sign-in expired" push fires when a worker's login turns `expired`. A
 
 Grok Bot doesn't render MCP Apps cards for custom connectors. Tack's server never received the request for its card. So in chat, the agent gives the owner a plain-text update with a link to the job. MCP results still include a card for clients that render one.
 
+## Remote connector
+
+The dashboard serves an OAuth-protected MCP endpoint at `/mcp`. A connector gets access to one paired computer after the signed-in owner chooses it and approves its permissions. Read access, job operations and folder management are separate scopes. A connection always includes read access because the operations return job data. Folder management is unchecked by default. The owner can revoke a connection from `/connectors`. Revoking prevents new requests and redelivery of unresolved commands; requests already accepted may finish and running jobs keep working.
+
+The tools offer the CLI's run, status, reply, stop, usage, inbox, thread, roots, allow and disallow operations. The internal worker bridge and dashboard configuration are not connector tools. Run and reply return without waiting for the job. The agent checks status or reads the thread to continue. Results contain a job link and plain text, plus an optional MCP Apps resource for hosts that render it.
+
+Every mutation needs a stable UUID request id. The dashboard binds it to the grant, computer and command. The daemon stores an intent before executing it and stores the masked result with its outgoing notice. A reconnect repeats unresolved ids. Completed ids return their saved result. If a daemon crashed during execution, that id returns interrupted and tells the caller to inspect status before making another request. The daemon does not silently execute an uncertain mutation twice.
+
+OAuth uses public-client registration, exact redirect matching, PKCE S256 and resource binding to this dashboard's MCP URL. Consent is one-time and tied to the owner's session. Access tokens expire after one hour. Refresh tokens rotate and expire after thirty days; reuse revokes the grant. Only hashes of Pitwall-issued codes and tokens are stored. This does not read or copy the tools' own login credentials. This implementation supports the 2025 MCP transport versions through 2025-11-25. Client ID metadata documents are not fetched; Grok compatibility must pass the P14 live check before landing.
+
 ## Tack
 
 Optional. An agent can post the shift report to a Tack board. Pitwall copies patterns from Tack, such as sign-in and webhook signing, but imports nothing from it.
