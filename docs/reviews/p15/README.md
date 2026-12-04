@@ -1,6 +1,6 @@
 # P15 review evidence
 
-Status: release candidate in [draft PR #6](https://github.com/dhannusch/pitwall/pull/6). The owner agreed to the shared first-time onboarding flow. Final install wording review and fresh-container acceptance remain open. The owner approved a new isolated Worker in the existing Cloudflare account instead of a clean account. Hosted Node 22 and 24 checks must pass on the final PR revision before merge. Nothing in P15 has been merged or published.
+Status: release candidate in [draft PR #6](https://github.com/dhannusch/pitwall/pull/6). The owner agreed to the shared first-time onboarding flow. Fresh-container acceptance passed; final owner review of the install wording remains open. The owner approved a new isolated Worker in the existing Cloudflare account instead of a clean account. Hosted Node 22 and 24 checks must pass on the final PR revision before merge. Nothing in P15 has been merged or published.
 
 ## Implemented
 
@@ -20,10 +20,19 @@ Typecheck, documentation checks, seven release checks and the standard tests pas
 
 Private temporary logs: `/tmp/pitwall-p15-typecheck.log`, `/tmp/pitwall-p15-tests-final.log`, `/tmp/pitwall-p15-release-tests-final.log`, `/tmp/pitwall-p15-onboarding-live.log`. Do not publish raw login output or private account configuration. A source export secret scan found only the same five reviewed deterministic fixtures documented in `docs/OPEN_SOURCE_READINESS.md`.
 
+## Public acceptance
+
+The owner approved a new isolated Worker in the existing Cloudflare account instead of a clean account. `pitwall-p15-check` was created without mounted volumes. Codex initially reported signed out. The owner paired the computer and signed Codex in through its device flow. The installed package then completed init, including Loadout synchronization, one Codex scratch turn, result delivery and the agent skill. Repeating init returned the same completed job, `job-0a8df4e8`, with `PITWALL-READY` and no changed files. Sanitized evidence is `onboarding-container.json`.
+
+The Cloudflare connector became available during review. The bundled installer ran through its authenticated API adapter in one execute call and updated `pitwall-install-ebc23b`. The Owner namespace remained `954bcfcd26f34863b8c99f268a228ab8`. The original admin secret still authenticated, and the completed job remained in the dashboard after the update. A second execute call exercised the fresh-install branch, creating `pitwall-connector-55f03b`, its SQLite Owner namespace and secret. Its owner-link endpoint answered successfully.
+
+The first Worker was initially created with Wrangler; the independent fresh connector call verifies the portable installer path too. Both use the same built dashboard artifact. No CLI login token was copied, read or logged by Pitwall. Private deployment metadata remains in protected temporary files, not in this review directory.
+
+The owner caught phone-specific Codex sign-in wording while testing on a computer. The live page now says to open the sign-in page on any computer or phone. The start button is “Sign in to Codex”. Typecheck, all 450 standard tests, the seven release checks and documentation checks passed. The live page was fetched after deployment to verify the new copy and the preserved setup result.
+
 ## Still required
 
 - The owner confirmed `@dhannusch/pitwall`. Authenticate npm and verify scope ownership; no npm login is configured here.
 - Configure npm trusted publishing for the reviewed package and release workflow.
-- Complete the fresh-container first job against `pitwall-install-ebc23b`, a new sign-in-protected Worker in the existing account, as the owner approved. The built dashboard was deployed with authenticated Wrangler because no Cloudflare connector or API token is available. This verifies the CLI deployment path, not a real connector invocation of the portable installer. The container `pitwall-p15-check` has no mounted volumes and Codex initially reported signed out. It is waiting for owner pairing and device sign-in.
 - Obtain owner approval of `docs/INSTALLATION.md` and the install checklist before merging P15.
 - Verify remote MCP card rendering in Grok Bot during P16. The owner's report of support is recorded, not treated as completed integration evidence.

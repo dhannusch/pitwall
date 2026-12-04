@@ -1,6 +1,6 @@
 # First-time setup
 
-Status: P15 release candidate. The setup code is available for testing from source. A public npm release, clean-account acceptance check and owner sign-off are still required before recommending this as a released installation path.
+Status: P15 release candidate. The setup code is available for testing from source. A public npm release and owner sign-off are still required before recommending this as a released installation path.
 
 ## What the person does
 
@@ -81,4 +81,4 @@ Run the dashboard installer against the same recognized Worker. It keeps the Own
 
 ## Remaining release checks
 
-Before advertising the full flow, verify the approved isolated Cloudflare Worker and a fresh container, then obtain owner review of the install wording. The owner explicitly chose a new Worker in the existing account instead of a clean account. Local and simulated checks alone do not establish that acceptance result. See [RELEASING.md](RELEASING.md).
+The live checks passed with a fresh container, one-call connector installation and an update that preserved data. The owner explicitly chose a new Worker in the existing account instead of a clean account. Obtain final owner review of the install wording before advertising the released flow. See [the evidence](reviews/p15/README.md). Local and simulated checks alone do not establish that acceptance result. See [RELEASING.md](RELEASING.md).

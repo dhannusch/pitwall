@@ -1,0 +1,19 @@
+{
+  "check": "fresh-container-and-connector-update",
+  "container": "pitwall-p15-check",
+  "noMountedLoginVolumes": true,
+  "ownerDeviceSignInCompleted": true,
+  "dashboard": "https://pitwall-install-ebc23b.dhannusch.workers.dev",
+  "worker": "codex",
+  "job": "job-0a8df4e8",
+  "completed": true,
+  "summary": "PITWALL-READY",
+  "filesChanged": 0,
+  "oldAdminSecretStillWorks": true,
+  "resultSurvivedConnectorUpdate": true,
+  "deviceNeutralSignInCopy": true,
+  "sameJobOnRerun": true,
+  "freshConnectorInstall": true,
+  "freshConnectorDashboard": "https://pitwall-connector-55f03b.dhannusch.workers.dev",
+  "freshConnectorOwnerStoreInitialized": true
+}

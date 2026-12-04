@@ -39,7 +39,7 @@ Pitwall is open source and self-hosted. The workers run on your computer. The da
 
 ## Try it from source
 
-**Pre-release:** the worker, dashboard and remote MCP flows are implemented and have live review evidence. The guided installer is a P15 release candidate. Clean-account verification, owner sign-off, package publication and the final smoke test on the real agent computer are still pending. There is no published installation command yet. See the [build plan](docs/PLAN.md) and [known limitations](docs/GETTING_STARTED.md#current-limitations).
+**Pre-release:** the worker, dashboard and remote MCP flows are implemented and have live review evidence. The guided installer is a P15 release candidate with live install checks. Owner sign-off, package publication and the final smoke test on the real agent computer are still pending. There is no published installation command yet. See the [build plan](docs/PLAN.md) and [known limitations](docs/GETTING_STARTED.md#current-limitations).
 
 Use **Node.js 22.18 or later**, npm and Git. Development targets macOS and Linux. Native Windows is not verified.
 
