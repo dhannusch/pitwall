@@ -44,7 +44,15 @@ The owner specifically approved pairing `pitwall-p13-check` and its signed-in Co
 
 The owner approved the final Grok read/job grant. The first browser submission exposed a CSP issue: Chrome applied the consent page's same-origin form policy to the redirect back to Grok. The fix permits only the registered callback origin on that consent page; other forms retain their same-origin policy. Typecheck, all 436 tests and the callback regression passed. The fix was deployed to the approved review Worker. The incomplete grant was revoked, then a fresh OAuth flow completed. Grok now shows **Pitwall review** as **Connected**. Evidence is `grok-connected.jpg`.
 
-The final Grok chat/job check is still pending. Automatic approval review blocked further browser control of `https://grok.com` because the signed-in origin itself needs explicit authorization. The owner has been asked to allow a new Grok test chat and one tiny Pitwall/Codex job, or to run that chat step themselves. Do not bypass the browser-origin block through another surface or API. P14 remains unmerged, and P15 has not started.
+The owner explicitly approved control of signed-in `grok.com` for a new test chat and one tiny Pitwall/Codex job. The required public Grok check passed on 2026-12-04:
+
+- Grok used the connected Pitwall review connector and the stable mutation id `b67c8a25-7db8-4c3b-9209-13f96d7c2d84`.
+- It started `job-28e797c1` on the approved container and polled it to completion.
+- Codex returned exactly `GROK-PITWALL-OK` with no changed files.
+- The public Pitwall floor showed the same completed job and summary, hired by the connector.
+- A read-only check of Pitwall's own database found exactly one tracked connector job and a cached request result.
+
+Evidence: `grok-job-success.jpg` and `grok-live.json`. The chat is [Pitwall Live Integration Check](https://grok.com/c/6e6ebdfa-aff8-472f-b590-3c6a4e73cd74). The [completed job](https://pitwall-review-5c5d05.dhannusch.workers.dev/job?daemon=a43a5085-60fd-476d-84de-ed40d1cba678&job=job-28e797c1) remains in the isolated review dashboard. P14's checks are complete. The text/link fallback was verified in Grok; rendering in a separate MCP Apps host remains unverified.
 
 Current public source is `1fc400f`, version `65d26376-4ea7-4cea-af13-64e8ab9565aa`. Callback test logs: `/tmp/pitwall-p14-callback-typecheck.log`, `/tmp/pitwall-p14-callback-tests.log`, `/tmp/pitwall-p14-callback-full-tests.log`. Deployment log: `/tmp/pitwall-p14-callback-deploy.log`.
 

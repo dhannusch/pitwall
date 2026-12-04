@@ -5,9 +5,11 @@
   "source": "1fc400f",
   "version": "65d26376-4ea7-4cea-af13-64e8ab9565aa",
   "ownerApprovedDeployment": true,
-  "grokCheck": "pending-browser-origin-authorization",
+  "grokCheck": "passed",
   "pairingOwnerApproved": true,
   "pairing": "passed",
   "grokConnection": "connected",
-  "oauthGrantOwnerApproved": true
+  "oauthGrantOwnerApproved": true,
+  "grokBrowserOwnerApproved": true,
+  "grokJob": "job-28e797c1"
 }
