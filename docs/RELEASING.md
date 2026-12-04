@@ -4,8 +4,8 @@ P15 requires owner approval before landing or publishing. No release is publishe
 
 ## Before the first release
 
-1. Confirm control of the scoped npm name in `scripts/release-config.json`. It is currently provisional.
-2. Complete the clean-account dashboard install and fresh-container first-job check in `docs/PLAN.md`.
+1. The owner confirmed `@dhannusch/pitwall`. Authenticate the matching npm account and verify scope ownership before publication.
+2. Complete the dashboard install and fresh-container first-job check. The owner approved a new isolated Worker in the existing Cloudflare account instead of the clean account named in the original plan.
 3. Obtain the owner's approval of the onboarding checklist and install wording.
 4. The GitHub `release` environment is configured with required review by `dhannusch`, protected-branch access and no administrator bypass. Verify those settings before publishing; the workflow's environment name alone does not create protection.
 5. Configure an npm trusted publisher for `dhannusch/pitwall`, workflow `release.yml`, environment `release`. Follow npm's current first-publish and two-factor steps. Do not create a long-lived npm token for the workflow.

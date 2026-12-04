@@ -1,6 +1,6 @@
 # P15 review evidence
 
-Status: release candidate in [draft PR #6](https://github.com/dhannusch/pitwall/pull/6). The owner agreed to the shared first-time onboarding flow. Final install wording review and clean-account acceptance remain open. Hosted Node 22 and 24 checks must pass on the final PR revision before merge. Nothing in P15 has been merged or published.
+Status: release candidate in [draft PR #6](https://github.com/dhannusch/pitwall/pull/6). The owner agreed to the shared first-time onboarding flow. Final install wording review and fresh-container acceptance remain open. The owner approved a new isolated Worker in the existing Cloudflare account instead of a clean account. Hosted Node 22 and 24 checks must pass on the final PR revision before merge. Nothing in P15 has been merged or published.
 
 ## Implemented
 
@@ -14,7 +14,7 @@ Status: release candidate in [draft PR #6](https://github.com/dhannusch/pitwall/
 
 ## Local evidence
 
-Typecheck, documentation checks, seven release checks and the standard tests pass locally. The full suite before the final two concurrency and Loadout gate tests had 448 passing tests: protocol 57, daemon 323 and dashboard 68. The two final tests are verified separately before commit; the final suite contains 450 standard tests. The release suite has seven checks, including an isolated npm installation that starts the daemon through both bundled entry points.
+Typecheck, documentation checks, seven release checks and the standard tests pass locally. Hosted CI passed on Node 22 and Node 24 for `0c041f0`, including 450 standard tests (protocol 57, daemon 325, dashboard 68), seven release checks, typecheck, docs checks, the build and npm audit. The history secret scan also passed. Run: https://github.com/dhannusch/pitwall/actions/runs/47424145954. The release suite has seven checks, including an isolated npm installation that starts the daemon through both bundled entry points.
 
 `onboarding-local.json` records the real Codex test. The built tarball was installed outside the source checkout. Its init command paired with a fresh local Worker, fetched Loadout, completed one no-tools scratch turn, synchronized its result to the dashboard and wrote the skill. Repeating init returned the same job. No files were changed by the job.
 
@@ -22,8 +22,8 @@ Private temporary logs: `/tmp/pitwall-p15-typecheck.log`, `/tmp/pitwall-p15-test
 
 ## Still required
 
-- Confirm the npm account and package scope. The current name is provisional and no npm login is configured here.
+- The owner confirmed `@dhannusch/pitwall`. Authenticate npm and verify scope ownership; no npm login is configured here.
 - Configure npm trusted publishing for the reviewed package and release workflow.
-- Install against a clean Cloudflare account and a fresh container, then complete its first real job. Local workerd and existing host logins do not substitute for this.
+- Complete the fresh-container first job against `pitwall-install-ebc23b`, a new sign-in-protected Worker in the existing account, as the owner approved. The built dashboard was deployed with authenticated Wrangler because no Cloudflare connector or API token is available. This verifies the CLI deployment path, not a real connector invocation of the portable installer. The container `pitwall-p15-check` has no mounted volumes and Codex initially reported signed out. It is waiting for owner pairing and device sign-in.
 - Obtain owner approval of `docs/INSTALLATION.md` and the install checklist before merging P15.
 - Verify remote MCP card rendering in Grok Bot during P16. The owner's report of support is recorded, not treated as completed integration evidence.

@@ -67,7 +67,7 @@ Install that tarball using npm's normal local or global installation method, the
 pitwall init https://your-pitwall.example.workers.dev --worker auto
 ```
 
-The provisional package identity is `@dhannusch/pitwall`. The owner must confirm the npm scope before publication. The command remains `pitwall` regardless of package scope.
+The owner confirmed the package identity `@dhannusch/pitwall`. npm account authentication and trusted publisher setup are still required before publication. The command remains `pitwall` regardless of package scope.
 
 `init` returns JSON. It may return `needs-login`, `needs-loadout-review`, `test-running`, `test-needs-review`, `waiting-for-dashboard`, `needs-skill-review` or `ready`. Read `next` and follow the existing job rather than starting another one. A nonzero exit returns the usual coded error. Rerunning setup reuses its pairing and test job. It refuses a different dashboard for the same state directory. Use another `PITWALL_HOME` for a separate installation.
 
@@ -81,4 +81,4 @@ Run the dashboard installer against the same recognized Worker. It keeps the Own
 
 ## Remaining release checks
 
-Before advertising the full flow, verify a clean Cloudflare account and a fresh container, then obtain owner review of the install wording. Local and simulated checks alone do not establish that acceptance result. See [RELEASING.md](RELEASING.md).
+Before advertising the full flow, verify the approved isolated Cloudflare Worker and a fresh container, then obtain owner review of the install wording. The owner explicitly chose a new Worker in the existing account instead of a clean account. Local and simulated checks alone do not establish that acceptance result. See [RELEASING.md](RELEASING.md).
