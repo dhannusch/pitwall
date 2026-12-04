@@ -61,3 +61,7 @@ P11 remains unmerged until the required phone check and owner review pass. Only 
 - [RFC 8292: application server authentication](https://www.rfc-editor.org/rfc/rfc8292.html)
 - [Cloudflare Web Crypto](https://developers.cloudflare.com/workers/runtime-apis/web-crypto/)
 - [Durable Object alarms](https://developers.cloudflare.com/durable-objects/api/alarms/)
+
+## Phone test sent
+
+On 2026-12-03 the owner confirmed the Home Screen app was installed with notifications allowed. The helper ran successfully against the public review installation and triggered all four categories. Receipt and final notification approval remain pending the owner's reply. No real worker login or CLI job was changed.

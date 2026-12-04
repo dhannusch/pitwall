@@ -14,5 +14,6 @@
     "browserSignIn": true,
     "notificationSettings": true
   },
-  "phoneDelivery": "pending"
+  "phoneDelivery": "four events triggered; awaiting owner receipt confirmation and approval",
+  "phoneSetup": "owner confirmed Home Screen installation and notification permission"
 }
