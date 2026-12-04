@@ -24,15 +24,15 @@ Updated 2026-12-04. Whoever picks this up next, Claude Code or Codex, starts her
 | P13 | 261ea31 | Login health, Codex device sign-in and Claude terminal guidance. Owner approved after successful iPhone recovery and a real Codex job. Evidence in `docs/reviews/p13/`. |
 | P14 | 0eab81e, 1fc400f | OAuth remote MCP, scoped computer access, safe retries and the passed public Grok-to-Codex check. Evidence in `docs/reviews/p14/`. |
 
-Typecheck and all 436 tests pass on the source now on `main` (protocol 55, daemon 314, dashboard 67). Nothing is pushed to GitHub.
+Typecheck and all 436 tests pass on the source now on `main` (protocol 55, daemon 314, dashboard 67). The source is published at https://github.com/dhannusch/pitwall with owner approval.
 
 ## In flight
 
-Open-source preparation is complete on `codex/open-source-readiness`, based on main at `e606862`. The owner requested public-release best practices and a README with screenshots and the logo, and selected MIT. This branch adds those documents, contributor and security guidance, third-party notices, source setup instructions, issue and PR templates, Dependabot, pinned CI actions, a history secret scan and documentation checks. Wrangler is patched to 4.171.0; npm audit reports zero vulnerabilities. No remote, push, deployment or publication was created by this work. P15 and P16 remain pending.
+Open-source preparation landed on `main` at `2bb7621`, based on `e606862`. The owner requested public-release best practices and a README with screenshots and the logo, and selected MIT. This branch adds those documents, contributor and security guidance, third-party notices, source setup instructions, issue and PR templates, Dependabot, pinned CI actions, a history secret scan and documentation checks. Wrangler is patched to 4.171.0; npm audit reports zero vulnerabilities. The owner then approved creating a public repository. Source is pushed to https://github.com/dhannusch/pitwall. Private vulnerability reporting, dependency alerts, secret scanning and push protection are enabled. Hosted CI and branch protection are being verified. No npm package or dashboard release was published. P15 and P16 remain pending.
 
-Validation on Node 24.4.1: typecheck and all 436 tests passed (protocol 55, daemon 314, dashboard 67). `npm run check:docs` passed for eight public documents and their local links. The local dashboard reconnect check passed with 435 events, none missing or duplicated, ordered delivery and secret masking intact. Full all-branch Gitleaks history scanning passed with five exact historical fixture exceptions. A source export scan including new files found only the same five reviewed fixtures. The README logo and theme-aware screenshots were inspected in a local rendered preview. GitHub-hosted Node 22/24 CI has not run because no remote is configured. Evidence logs are `/tmp/pitwall-open-source-{typecheck,tests-final,live,audit-final,history-final}.log`.
+Validation on Node 24.4.1: typecheck and all 436 tests passed (protocol 55, daemon 314, dashboard 67). `npm run check:docs` passed for eight public documents and their local links. The local dashboard reconnect check passed with 435 events, none missing or duplicated, ordered delivery and secret masking intact. Full all-branch Gitleaks history scanning passed with five exact historical fixture exceptions. A source export scan including new files found only the same five reviewed fixtures. The README logo and theme-aware screenshots were inspected in a local rendered preview. The initial GitHub-hosted Node 22/24 CI run is in progress; local results do not substitute for its outcome. Evidence logs are `/tmp/pitwall-open-source-{typecheck,tests-final,live,audit-final,history-final}.log`.
 
-Before publication, the owner must choose a remote, review historical development metadata and enable private vulnerability reporting and repository protections. See `docs/OPEN_SOURCE_READINESS.md`. This preparation does not implement or approve the P15 installer or publishing workflow.
+The owner authorized source publication after the readiness review. Historical development metadata remains in the repository. See `docs/OPEN_SOURCE_READINESS.md`. This preparation does not implement or approve the P15 installer or publishing workflow.
 
 P14 landed on main on 2026-12-04 after typecheck, all 436 tests, the local real-worker check and the required public Grok check passed. No Git push was performed.
 
@@ -56,7 +56,7 @@ Open from P12:
 
 ## Next, in order
 
-1. P15 install and release. Agree on the onboarding design, then build and verify per PLAN.md. Owner review is required before landing. No remote or publishing destination is configured yet.
+1. P15 install and release. Agree on the onboarding design, then build and verify per PLAN.md. Owner review is required before landing. The GitHub source remote is configured; npm and dashboard release publishing are not configured.
 2. P16 smoke test on the real Grok Bot computer.
 
 ## Running things and where they are
@@ -78,7 +78,7 @@ Open from P12:
 
 ## Owed checks
 
-- Run CI on Node 22.18 or later once there is a remote.
+- Verify hosted CI on Node 22 and 24 for each change.
 - Keep the Mac awake during `npm test` (`caffeinate -i`). Sleep mid-run makes tests time out.
 
 ## Things learned the hard way

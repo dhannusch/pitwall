@@ -35,13 +35,13 @@ A separate directory scan of the intended source export, including new files, fo
 
 A clean scan is evidence from a detector, not a guarantee that every form of sensitive information is absent. Historical development records include local user paths, review deployment addresses and test container names. These are context, not login credentials. No history rewrite has been performed. Review this metadata before choosing a public destination.
 
-## Before public publication
+## Publication and release checklist
 
-These steps need a hosting destination and repository owner access. No remote is configured and nothing has been pushed or published as part of this preparation.
+The owner approved source publication at https://github.com/dhannusch/pitwall on 2026-12-04. Private vulnerability reporting, dependency alerts, secret scanning and push protection are enabled. Hosted CI and branch protection are being verified. No npm package or dashboard release has been published.
 
-- Choose and approve the public repository destination and review historical development metadata.
-- Enable private vulnerability reporting before launch. The security policy points to GitHub's private reporting UI and provides a fallback request for a private channel.
-- Enable dependency alerts and secret scanning or push protection where supported. Consider CodeQL for supported code paths.
+- Source publication is authorized. Historical development metadata remains in the repository.
+- Private vulnerability reporting is enabled. The security policy points to GitHub's private reporting UI and provides a fallback request for a private channel.
+- Dependency alerts, secret scanning and push protection are enabled. CodeQL remains optional future work.
 - Protect `main` with review and required checks: Node 22, Node 24 and Secret scan. Limit bypass and force-push access.
 - Run the hosted CI on the first pull request. Local checks do not establish that a GitHub runner has passed.
 - Complete P15's onboarding design, installer, publishing configuration and clean-account live check before advertising an installable release. Publishing requires owner approval.

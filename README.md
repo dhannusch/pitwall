@@ -43,9 +43,11 @@ Pitwall is open source and self-hosted. The workers run on your computer. The da
 
 Use **Node.js 22.18 or later**, npm and Git. Development targets macOS and Linux. Native Windows is not verified.
 
-From a checkout of this repository:
+Clone the source and check it locally:
 
 ```sh
+git clone https://github.com/dhannusch/pitwall.git
+cd pitwall
 npm ci
 npm run typecheck
 npm test

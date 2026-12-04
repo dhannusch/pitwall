@@ -16,7 +16,7 @@ Read these before changing anything:
 - Workers drive the installed, unmodified `claude` and `codex` binaries. Never use the Claude Agent SDK, and never read, store or log a login token.
 - Parse external data at the boundary with the `protocol/` schemas. Model state as tables and state machines, not scattered conditionals. Keep every write idempotent.
 - Commit messages are `type(scope): subject` with a body that says why. The commit author is the GitHub no-reply address already in the repo's git config. Never mention tools that inspired the look of the UI in the repo or in commits.
-- Do not push, deploy or publish without the owner's yes. The repo has no remote yet.
+- Do not push, deploy or publish without the owner's yes. The public remote is `https://github.com/dhannusch/pitwall`.
 - Write prose in short, plain sentences. No em dashes.
 
 ## Commands
