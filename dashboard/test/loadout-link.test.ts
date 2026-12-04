@@ -120,6 +120,57 @@ describe("resolving a skill", () => {
 
     const { daemonId: other } = await pairDaemon(origin, cookie);
     expect((await resolution(other, request)).status).toBe(404);
+
+    const added = await post("/api/loadout/view", { daemon: daemonId, edit: { op: "add-skill", request } });
+    expect(added.status).toBe(200);
+    const html = await added.text();
+    expect(html).toMatch(/<article class="item pending" data-row="skill:pdf"/);
+    expect(html).toContain("Will install");
+    expect(html).toContain("pinned aaaaaaa");
+    expect((await post("/api/loadout/view", { daemon: other, edit: { op: "add-skill", request } })).status).toBe(422);
+    await link.close();
+  });
+});
+
+const unescape = (text: string) =>
+  text.replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&");
+
+describe("the Loadout page", () => {
+  it("shows what the computer reported, and renders edits to the page's draft", async () => {
+    const { daemonId, key } = await pairDaemon(origin, cookie);
+    const link = await openLink(origin, key);
+    await link.next();
+    await save(daemonId, 0);
+    await link.next();
+    link.send({ type: "loadout.status", seq: 1, status });
+    await link.next();
+
+    const page = await fetch(`${origin}/loadout?daemon=${daemonId}`, { headers: { cookie } });
+    expect(page.status).toBe(200);
+    const html = await page.text();
+    expect(html).toContain("Edited here");
+    expect(html).toContain("~/.pitwall/loadout/codex/AGENTS.md");
+    expect(html).toContain('<span class="m" aria-hidden="true">+</span><span class="t"><span class="sr-only">Added: </span>Be brief.</span>');
+    expect(html).toContain("2.1.104");
+    expect(html).toContain("Keep for both tools");
+    expect(html).toContain("Applies to new jobs. No jobs are running.");
+
+    const draft: unknown = JSON.parse(unescape(html.match(/data-draft="([^"]*)"/)![1]!));
+    expect(draft).toEqual({ base: 1, loadout: body, restore: [] });
+    const kept = await post("/api/loadout/view", { daemon: daemonId, draft, edit: { op: "keep", tool: "codex" } });
+    expect(kept.status).toBe(200);
+    const after = await kept.text();
+    expect(after).not.toContain("Keep for both tools");
+    expect(after).toMatch(/<article class="item pending" data-row="instructions"/);
+
+    const invalid = await post("/api/loadout/view", { daemon: daemonId, draft, edit: { op: "add-server", name: "two words", command: "npx", args: "" } });
+    expect(invalid.status).toBe(422);
+    expect(await invalid.json()).toEqual({ error: "Use letters, digits, dashes and underscores." });
+    const stale = await post("/api/loadout/view", { daemon: daemonId, draft: { ...(draft as object), base: 0 } });
+    expect(stale.status).toBe(409);
+
+    expect((await fetch(`${origin}/loadout?daemon=no-such-computer`, { headers: { cookie } })).status).toBe(404);
+    expect((await fetch(`${origin}/loadout?daemon=${daemonId}`)).status).toBe(401);
     await link.close();
   });
 });

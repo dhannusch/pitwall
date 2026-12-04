@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { PushLookup, PushRegistration } from "@pitwall/protocol";
+import { PushLookup, PushRegistration, Resolution } from "@pitwall/protocol";
 import { notificationPage, pwaAsset } from "./ui/pwa/index.ts";
 import { fontAsset } from "./ui/material/shell.ts";
 import { Owner, type Approval, type Env } from "./owner.ts";
@@ -7,8 +7,8 @@ import { expiredLinkPage, messagePage, pairPage, signInPage, signedOutPage } fro
 import { bearer, json, safeEqual } from "./util.ts";
 import { jobResponse } from "./ui/job/index.ts";
 import { floorResponse } from "./ui/floor/index.ts";
-import { loadoutPage } from "./ui/loadout/index.ts";
-import { ResolveRequest, SaveRequest } from "./ui/loadout/model.ts";
+import { loadoutFragment, loadoutPage } from "./ui/loadout/index.ts";
+import { ResolveRequest, SaveRequest, ViewRequest } from "./ui/loadout/model.ts";
 
 export { Owner };
 
@@ -133,7 +133,11 @@ async function route(request: Request, env: Env, adminKey: string): Promise<Resp
     return json({ error: "Method not allowed" }, 405);
   }
   if (path === "/notifications" && method === "GET") return signedIn ? notificationPage() : signedOutPage();
-  if (path === "/loadout" && method === "GET") return signedIn ? loadoutPage() : signedOutPage();
+  if (path === "/loadout" && method === "GET") {
+    if (!signedIn) return signedOutPage();
+    const state = await owner.loadoutState(url.searchParams.get("daemon"));
+    return state ? loadoutPage(state) : messagePage("Computer not found", "No paired computer has that id.", 404);
+  }
   if (path.startsWith("/api/loadout/")) return signedIn ? loadoutApi(request, url, owner) : json({ error: "Sign in first." }, 401);
   if (path.startsWith("/api/push/")) {
     if (!signedIn) return json({ error: "Sign in first." }, 401);
@@ -194,6 +198,18 @@ async function loadoutApi(request: Request, url: URL, owner: DurableObjectStub<O
   if (!sameOrigin(request)) return json({ error: "Bad origin" }, 403);
   const body = await readJson(request, LOADOUT_BODY_LIMIT);
   if ("refused" in body) return body.refused;
+  if (path === "/api/loadout/view") {
+    const parsed = ViewRequest.safeParse(body.raw);
+    if (!parsed.success) return json({ error: firstIssue(parsed.error) }, 400);
+    const { daemon, draft, edit } = parsed.data;
+    const state = await owner.loadoutState(daemon);
+    if (!state) return json({ error: "No computer with that id." }, 404);
+    if (edit?.op !== "add-skill") return loadoutFragment(state, draft, edit);
+    const found = await owner.resolution(daemon, edit.request);
+    const result = found?.state === "done" ? Resolution.safeParse(found.result) : undefined;
+    if (!result?.success || !result.data.ok) return json({ error: "That skill isn't pinned yet. Try again." }, 422);
+    return loadoutFragment(state, draft, edit, result.data.skill);
+  }
   if (path === "/api/loadout/save") {
     const parsed = SaveRequest.safeParse(body.raw);
     if (!parsed.success) return json({ error: firstIssue(parsed.error) }, 400);

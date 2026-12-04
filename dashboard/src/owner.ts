@@ -1,7 +1,7 @@
 import { PushStore } from "./push/store.ts";
 import { z } from "zod";
 import { DurableObject } from "cloudflare:workers";
-import { parseDaemonMessage, parseTranscriptFrame, type DashboardMessage, type ItemKey, type Loadout, type Worker } from "@pitwall/protocol";
+import { parseDaemonMessage, parseTranscriptFrame, type DashboardMessage, type ItemKey, type Loadout, type Resolution, type Worker } from "@pitwall/protocol";
 import { bearer, json, normalizeCode, randomCode, randomToken, sha256Hex } from "./util.ts";
 
 export interface Env {
@@ -69,7 +69,7 @@ export type Claim = { status: "waiting" } | { status: "paired"; daemonId: string
 export type SavedLoadout = { loadout: Loadout; restore: ItemKey[]; savedAt: number };
 export type LoadoutSave = { status: 200; revision: number } | { status: 404 | 409 | 503; error: string };
 export type ResolveStart = { status: 202; request: string } | { status: 404 | 503; error: string };
-export type ResolutionState = { state: "pending" } | { state: "done"; result: unknown };
+export type ResolutionState = { state: "pending" } | { state: "done"; result: Resolution };
 
 export type DaemonView = {
   id: string;
@@ -554,7 +554,7 @@ export class Owner extends DurableObject<Env> {
       daemon,
     );
     if (row === null) return null;
-    return row.result === null ? { state: "pending" } : { state: "done", result: JSON.parse(row.result) };
+    return row.result === null ? { state: "pending" } : { state: "done", result: JSON.parse(row.result) as Resolution };
   }
 
   // ---- reads for the owner --------------------------------------------------------
