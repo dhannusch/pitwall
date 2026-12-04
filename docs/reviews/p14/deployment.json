@@ -5,5 +5,7 @@
   "source": "0eab81e",
   "version": "dbe2c84d-8e1a-4f43-a8b8-d6180e734ed5",
   "ownerApprovedDeployment": true,
-  "grokCheck": "pending-computer-pairing-approval"
+  "grokCheck": "pending-final-oauth-consent",
+  "pairingOwnerApproved": true,
+  "pairing": "passed"
 }

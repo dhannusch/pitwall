@@ -40,7 +40,9 @@ The local review is http://127.0.0.1:64421/connectors. Private one-time sign-in 
 
 Public health and OAuth discovery returned 200. Unauthenticated MCP returned 401; the advertised resource and issuer match the review origin, with PKCE S256.
 
-The remaining required check is pairing the isolated signed-in test container, then adding the public `/mcp` endpoint to Grok and starting a tiny job. Automatic approval review blocked pairing because it requires the specific computer, recipient and access scope to be authorized. The owner has been asked to approve `pitwall-p13-check` pairing with the isolated review dashboard for tiny Codex test jobs. Do not bypass that block. Do not land P14 or start P15 before that check passes.
+The owner specifically approved pairing `pitwall-p13-check` and its signed-in Codex worker to the public review dashboard for tiny Grok test jobs. Pairing succeeded and Codex reported ready. Grok's real custom connector registered an OAuth client and opened the correct Pitwall consent screen, with callback origin `https://grok.com` and read/job permissions. No folder-management permission was requested.
+
+The final browser access-grant confirmation is pending. The owner was asked whether to click Connect on that exact consent. The current Chrome tabs are preserved for handoff, and the screen is recorded in `grok-consent-public.jpg`. After confirmation, finish the OAuth callback, have Grok start one tiny Codex job, and verify it appears on the floor. Private review metadata is `/tmp/pitwall-p14-public.json`, mode 0600. Never print or commit its one-time sign-in link. Do not land P14 or start P15 before that check passes.
 
 Sources used for interoperability:
 
