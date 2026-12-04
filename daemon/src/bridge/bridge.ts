@@ -48,7 +48,7 @@ export class Bridge {
   servers(job: Job): readonly McpServer[] {
     this.store.database.prepare("INSERT OR IGNORE INTO bridge_runs (job, key) VALUES (?, ?)").run(job.id, randomUUID());
     const { key } = z.object({ key: z.string() }).parse(this.store.database.prepare("SELECT key FROM bridge_runs WHERE job = ?").get(job.id));
-    return [{ name: "pitwall", command: process.execPath, args: ["--disable-warning=ExperimentalWarning", fileURLToPath(new URL("./mcp.ts", import.meta.url))],
+    return [{ name: "pitwall", command: process.execPath, args: ["--disable-warning=ExperimentalWarning", fileURLToPath(new URL(import.meta.url.endsWith(".ts") ? "./mcp.ts" : "../bridge/mcp.js", import.meta.url))],
       env: { PITWALL_HOME: this.paths.home, PITWALL_BRIDGE_JOB: job.id, PITWALL_BRIDGE_KEY: key } }];
   }
 

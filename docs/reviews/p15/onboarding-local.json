@@ -1,0 +1,9 @@
+{
+  "check": "local-built-package-first-run",
+  "worker": "codex",
+  "ready": true,
+  "sameJobOnRerun": true,
+  "dashboardReceivedResult": true,
+  "filesChanged": 0,
+  "skillWritten": true
+}

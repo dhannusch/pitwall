@@ -1,0 +1,100 @@
+name: Release
+
+# Publishing stays manual. The release environment must require owner review.
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing main-branch release tag, matching scripts/release-config.json
+        required: true
+        type: string
+      publish:
+        description: Publish to npm and create a draft GitHub release after owner review
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ inputs.tag }}
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          ref: ${{ inputs.tag }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        with:
+          node-version: 24
+          cache: npm
+      - name: Verify tag and source
+        env:
+          RELEASE_TAG: ${{ inputs.tag }}
+        run: |
+          node --input-type=module -e 'import fs from "node:fs"; const c=JSON.parse(fs.readFileSync("scripts/release-config.json")); if(process.env.RELEASE_TAG!==`v${c.version}`)throw Error("Tag does not match release version")'
+          test "$(git rev-parse "refs/tags/$RELEASE_TAG^{commit}")" = "$(git rev-parse HEAD)"
+          git merge-base --is-ancestor HEAD origin/main
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm run check:docs
+      - run: npm audit --audit-level=high
+      - run: npm run build:release
+      - run: npm run test:release
+      - name: Pack exact tested CLI
+        working-directory: dist/release/package
+        run: npm pack --ignore-scripts --pack-destination ..
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: release
+          path: |
+            dist/release/*.tgz
+            dist/release/pitwall.js
+            dist/release/manifest.json
+            dist/release/publish-npm.mjs
+            dist/release/install.cjs
+            dist/release/LICENSES.txt
+            dist/release/THIRD_PARTY_NOTICES.md
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    if: ${{ inputs.publish }}
+    needs: verify
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: release
+    permissions:
+      contents: write
+      id-token: write
+    steps:
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        with:
+          node-version: 24
+          registry-url: https://registry.npmjs.org
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: release
+          path: release
+      - name: Publish CLI with npm trusted publishing
+        run: node release/publish-npm.mjs release
+      - name: Create draft dashboard release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ inputs.tag }}
+        run: |
+          if gh release view "$RELEASE_TAG" --json isDraft > release-status.json; then
+            node -e 'if(!JSON.parse(require("node:fs").readFileSync("release-status.json")).isDraft)throw Error("Refusing to replace a published release")'
+            gh release upload "$RELEASE_TAG" release/*.tgz release/pitwall.js release/manifest.json release/install.cjs release/LICENSES.txt release/THIRD_PARTY_NOTICES.md --clobber
+          else
+            gh release create "$RELEASE_TAG" release/*.tgz release/pitwall.js release/manifest.json release/install.cjs release/LICENSES.txt release/THIRD_PARTY_NOTICES.md \
+              --draft --verify-tag --title "Pitwall $RELEASE_TAG" --generate-notes
+          fi

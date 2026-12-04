@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import type { DashboardMessage, ItemStatus, JobState, LoadoutSkill, LoadoutStatus, Resolution, Tool, ToolProbe } from "@pitwall/protocol";
@@ -53,6 +54,21 @@ export class LoadoutService {
   #progress: LoadoutStatus["progress"];
   #error: string | undefined;
   #sent = "";
+  readonly #syncs = new Map<string, { resolve: () => void; reject: (error: Error) => void }>();
+
+  /** Fetch and apply the dashboard's current revision before starting the setup test. */
+  async sync(): Promise<void> {
+    const request = randomUUID();
+    let timer: NodeJS.Timeout | undefined;
+    try {
+      await new Promise<void>((resolve, reject) => {
+        this.#syncs.set(request, { resolve, reject });
+        timer = setTimeout(() => reject(new Error("The dashboard did not answer. Reconnect and run init again.")), 30000);
+        this.#o.store.publish({ type: "loadout.request", request });
+      });
+      await this.idle();
+    } finally { if (timer) clearTimeout(timer); this.#syncs.delete(request); }
+  }
 
   constructor({ store, home, jobsDir, fetch = globalThis.fetch, probe = probeTools, log = () => {}, now = () => new Date(), checkMs = 15_000, probeMs = 3_600_000 }: LoadoutOptions) {
     this.#o = { store, home, jobsDir, fetch, probe, log, now, checkMs, probeMs };
@@ -70,6 +86,20 @@ export class LoadoutService {
 
   /** Handles a loadout message from the dashboard. Returns false for any other message. */
   handle(message: DashboardMessage): boolean {
+    if (message.type === "loadout.snapshot") {
+      const pending = this.#syncs.get(message.request);
+      if (pending) {
+        if (message.loadout.revision < this.#applier.desired().loadout.revision) {
+          pending.reject(new Error("The dashboard holds an older Loadout revision. Review the saved setup before continuing."));
+          return true;
+        }
+        this.#enqueue(async () => {
+          if (this.#applier.accept(message.loadout, [])) await this.#apply();
+          pending.resolve();
+        });
+      }
+      return true;
+    }
     if (message.type === "loadout.apply") {
       this.#enqueue(async () => {
         if (this.#applier.accept(message.loadout, message.restore)) await this.#apply();
@@ -90,6 +120,14 @@ export class LoadoutService {
     return pinSetup(this.#root, jobDir, tool, this.#applier.desired().loadout);
   }
 
+  /** Current setup without changing the desired revision or restoring edited files. */
+  status(): LoadoutStatus {
+    const desired = this.#applier.desired();
+    return { revision: desired.loadout.revision, applied: desired.applied, tools: this.#tools,
+      items: this.#applier.inspect(), checkedAt: this.#o.now(),
+      ...(this.#error ? { error: this.#error } : {}), ...(this.#progress ? { progress: this.#progress } : {}) };
+  }
+
   /** Resolves once everything queued so far has run. */
   idle(): Promise<void> {
     return this.#queue;
@@ -99,6 +137,7 @@ export class LoadoutService {
   async close(): Promise<void> {
     for (const timer of this.#timers) clearInterval(timer);
     this.#stop.abort();
+    for (const pending of this.#syncs.values()) pending.reject(new Error("The daemon stopped during setup."));
     await Promise.race([this.#queue, sleep(CLOSE_GRACE_MS)]);
   }
 

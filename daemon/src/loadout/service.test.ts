@@ -118,3 +118,38 @@ describe("loadout service", () => {
     expect(last.items[0]).toMatchObject({ state: "failed", detail: expect.stringMatching(/not the one shown/) });
   });
 });
+
+describe("setup synchronization", () => {
+  it("waits for the matching dashboard snapshot and applies it before setup continues", async () => {
+    const d = daemon();
+    const syncing = d.service.sync();
+    const message = d.store.changesAfter(0).map(c => c.message).find(m => m.type === "loadout.request");
+    if (!message || message.type !== "loadout.request") throw new Error("No snapshot request");
+    d.service.handle({ type: "loadout.snapshot", seq: 1, request: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb", loadout: { ...emptyLoadout, revision: 1, instructions: "wrong" } });
+    await d.service.idle();
+    expect(d.service.status().revision).toBe(0);
+    d.service.handle({ type: "loadout.snapshot", seq: 1, request: message.request, loadout: { ...emptyLoadout, revision: 1, instructions: "Use the saved setup." } });
+    await syncing;
+    expect(d.service.status()).toMatchObject({ revision: 1, applied: 1 });
+    expect(d.service.status().items.every(item => item.state === "synced")).toBe(true);
+  });
+
+  it("never restores hand edits during setup and refuses an older dashboard revision", async () => {
+    const d = daemon();
+    await d.apply({ ...emptyLoadout, revision: 2, instructions: "saved" });
+    const file = join(d.home, "loadout/codex/AGENTS.md");
+    writeFileSync(file, "owner edit");
+    const syncing = d.service.sync();
+    const requests = d.store.changesAfter(0).map(c => c.message).filter(m => m.type === "loadout.request");
+    const message = requests.at(-1)!;
+    if (message.type !== "loadout.request") throw new Error("No snapshot request");
+    d.service.handle({ type: "loadout.snapshot", seq: 1, request: message.request, loadout: { ...emptyLoadout, revision: 2, instructions: "saved" } });
+    await syncing;
+    expect(d.service.status().items.find(item => item.tool === "codex")?.state).toBe("edited");
+    const older = d.service.sync();
+    const next = d.store.changesAfter(0).map(c => c.message).filter(m => m.type === "loadout.request").at(-1)!;
+    if (next.type !== "loadout.request") throw new Error("No snapshot request");
+    d.service.handle({ type: "loadout.snapshot", seq: 1, request: next.request, loadout: emptyLoadout });
+    await expect(older).rejects.toThrow(/older Loadout/);
+  });
+});

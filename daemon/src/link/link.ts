@@ -34,7 +34,7 @@ export function backoffMs(attempt: number, random: () => number = Math.random): 
 
 const { version } = z
   .object({ version: z.string() })
-  .parse(JSON.parse(readFileSync(new URL("../../package.json", import.meta.url), "utf8")));
+  .parse(JSON.parse(readFileSync(new URL(import.meta.url.endsWith(".ts") ? "../../package.json" : "../package.json", import.meta.url), "utf8")));
 
 function parseFrame(data: unknown): DashboardMessage | undefined {
   if (typeof data !== "string") return undefined;
