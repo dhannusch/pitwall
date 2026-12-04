@@ -1,0 +1,65 @@
+
+== versions on this computer
+Darwin arm64
+2.1.104 (Claude Code)
+codex-cli 0.172.0
+v24.4.1
+
+== pair the container's daemon
+paired 2eb9f7c9-fe50-4381-ba77-e3c4ca318c84
+{"claude":{"version":"2.1.104","model":{"value":"Sonnet 4.6","from":"Claude Code default"},"effort":{"value":"High","from":"Claude Code default"},"models":[{"id":"sonnet[1m]","label":"Sonnet 4.6 with 1M context","efforts":["low","medium","high","max"]},{"id":"opus","label":"Opus 4.6","efforts":["low","medium","high","max"]},{"id":"opus[1m]","label":"Opus 4.6 with 1M context","efforts":["low","medium","high","max"]},{"id":"haiku","label":"Haiku 4.5","efforts":[]}]},"codex":{"version":"0.172.0","model":{"value":"gpt-6.1-sol","from":"~/.codex/config.toml"},"effort":{"value":"Medium","from":"~/.codex/config.toml"},"models":[{"id":"gpt-6.2-sol","label":"GPT-6.2-Sol","efforts":["low","medium","high","xhigh","max","ultra"]},{"id":"gpt-6.2-astra","label":"GPT-6.2-Astra","efforts":["low","medium","high","xhigh","max","ultra"]},{"id":"gpt-6.1-terra","label":"GPT-6.1 Terra","efforts":["low","medium","high","xhigh","max","ultra"]},{"id":"gpt-6.1-sol","label":"GPT-6.1-Sol","efforts":["low","medium","high","xhigh","max","ultra"]},{"id":"gpt-6-astra","label":"GPT-6-Astra","efforts":["low","medium","high","xhigh","max","ultra"]},{"id":"gpt-6-sol","label":"GPT-6-Sol","efforts":["low","medium","high","xhigh","max","ultra"]},{"id":"gpt-6-luna","label":"GPT-6-Luna","efforts":["low","medium","high","xhigh","max"]},{"id":"gpt-5.6-luna","label":"GPT-5.6-Luna","efforts":["low","medium","high","xhigh","max"]}]}}
+
+== pin the MCP server's package so its first start is quick
+@modelcontextprotocol/server-everything@2.4.0
+
+== resolve two skills through the daemon
+PASS https://github.com/anthropics/skills/tree/main/skills/brand-guidelines -> brand-guidelines@6e83444 2 files digest 904d2fed5c05
+PASS https://github.com/anthropics/skills/tree/main/skills/internal-comms -> internal-comms@6e83444 6 files digest 9f5c855cd3ce
+
+== save and apply
+PASS save answered 200 {"revision":1}
+instructions             claude  synced   /var/folders/d1/9r8sfj9j7v1_npf5hhbrfbq80000gn/T/pw-loadout-home-EPqIKI/pitwall/loadout/claude/CLAUDE.md
+instructions             codex   synced   /var/folders/d1/9r8sfj9j7v1_npf5hhbrfbq80000gn/T/pw-loadout-home-EPqIKI/pitwall/loadout/codex/AGENTS.md
+skill:brand-guidelines   claude  synced   /var/folders/d1/9r8sfj9j7v1_npf5hhbrfbq80000gn/T/pw-loadout-home-EPqIKI/pitwall/loadout/skills/brand-guidelines-6e83444-904d2fed
+skill:brand-guidelines   codex   synced   /var/folders/d1/9r8sfj9j7v1_npf5hhbrfbq80000gn/T/pw-loadout-home-EPqIKI/pitwall/loadout/skills/brand-guidelines-6e83444-904d2fed
+skill:internal-comms     claude  synced   /var/folders/d1/9r8sfj9j7v1_npf5hhbrfbq80000gn/T/pw-loadout-home-EPqIKI/pitwall/loadout/skills/internal-comms-6e83444-9f5c855c
+skill:internal-comms     codex   synced   /var/folders/d1/9r8sfj9j7v1_npf5hhbrfbq80000gn/T/pw-loadout-home-EPqIKI/pitwall/loadout/skills/internal-comms-6e83444-9f5c855c
+PASS every item is in sync for both tools
+/var/folders/d1/9r8sfj9j7v1_npf5hhbrfbq80000gn/T/pw-loadout-home-EPqIKI/pitwall/loadout
+/var/folders/d1/9r8sfj9j7v1_npf5hhbrfbq80000gn/T/pw-loadout-home-EPqIKI/pitwall/loadout/claude
+/var/folders/d1/9r8sfj9j7v1_npf5hhbrfbq80000gn/T/pw-loadout-home-EPqIKI/pitwall/loadout/claude/CLAUDE.md
+/var/folders/d1/9r8sfj9j7v1_npf5hhbrfbq80000gn/T/pw-loadout-home-EPqIKI/pitwall/loadout/codex
+/var/folders/d1/9r8sfj9j7v1_npf5hhbrfbq80000gn/T/pw-loadout-home-EPqIKI/pitwall/loadout/codex/AGENTS.md
+/var/folders/d1/9r8sfj9j7v1_npf5hhbrfbq80000gn/T/pw-loadout-home-EPqIKI/pitwall/loadout/skills
+/var/folders/d1/9r8sfj9j7v1_npf5hhbrfbq80000gn/T/pw-loadout-home-EPqIKI/pitwall/loadout/skills/brand-guidelines-6e83444-904d2fed
+/var/folders/d1/9r8sfj9j7v1_npf5hhbrfbq80000gn/T/pw-loadout-home-EPqIKI/pitwall/loadout/skills/brand-guidelines-6e83444-904d2fed/LICENSE.txt
+/var/folders/d1/9r8sfj9j7v1_npf5hhbrfbq80000gn/T/pw-loadout-home-EPqIKI/pitwall/loadout/skills/brand-guidelines-6e83444-904d2fed/SKILL.md
+/var/folders/d1/9r8sfj9j7v1_npf5hhbrfbq80000gn/T/pw-loadout-home-EPqIKI/pitwall/loadout/skills/internal-comms-6e83444-9f5c855c
+/var/folders/d1/9r8sfj9j7v1_npf5hhbrfbq80000gn/T/pw-loadout-home-EPqIKI/pitwall/loadout/skills/internal-comms-6e83444-9f5c855c/LICENSE.txt
+/var/folders/d1/9r8sfj9j7v1_npf5hhbrfbq80000gn/T/pw-loadout-home-EPqIKI/pitwall/loadout/skills/internal-comms-6e83444-9f5c855c/SKILL.md
+/var/folders/d1/9r8sfj9j7v1_npf5hhbrfbq80000gn/T/pw-loadout-home-EPqIKI/pitwall/loadout/skills/internal-comms-6e83444-9f5c855c/examples
+
+== a second save of the same loadout writes nothing
+paths and times before 16 3a5e5616c1af351dc1ddae635fe969995981d4712ab20b1e8c19064010f8a861, after 16 3a5e5616c1af351dc1ddae635fe969995981d4712ab20b1e8c19064010f8a861
+PASS no file or folder under the loadout folder changed
+
+== a tiny claude job
+  message init session=d7750df4-2467-4aae-93cc-0143b997613b model=claude-haiku-4-5-20251001 mcp=pitwall:connected,everything:connected
+  tool Skill {"skill":"pitwall:internal-comms","args":"help"}
+  tool Skill {"skill":"pitwall:brand-guidelines","args":"help"}
+  tool mcp__everything__echo {"message":"loadout-live"}
+  result: **pitwall:internal-comms**: "A set of resources to help me write all kinds of internal communications, using the formats that my company likes to use." |  | **pitwall:brand-guidelines**: "Applies Anthropic's official brand colors and typography to any sort of artifact that may benefit from having Anthropic's look-and-feel." |  | Echo returned: `Echo: loadout-live` |  | LOADOUT-LIVE-OK
+PASS claude job job-2c9baee0 completed
+PASS claude used the brand-guidelines skill
+PASS claude used the internal-comms skill
+PASS claude called the everything server's echo tool
+PASS claude followed the shared instructions (reply ends with LOADOUT-LIVE-OK)
+PASS claude ran on the loadout's model, haiku
+PASS claude job pinned both packages in its own folder
+
+== edit the managed AGENTS.md by hand
+[{"item":"instructions","state":"synced","path":"/var/folders/d1/9r8sfj9j7v1_npf5hhbrfbq80000gn/T/pw-loadout-home-EPqIKI/pitwall/loadout/claude/CLAUDE.md","tool":"claude"},{"item":"instructions","state":"edited","path":"/var/folders/d1/9r8sfj9j7v1_npf5hhbrfbq80000gn/T/pw-loadout-home-EPqIKI/pitwall/loadout/codex/AGENTS.md","tool":"codex","text":"Pitwall loadout live check.\nEnd every reply with the line LOADOUT-LIVE-OK.\nKeep replies to the hiring agent under 200 words.\n"}]
+PASS the dashboard shows AGENTS.md as edited here, with the added line in the diff
+PASS the dashboard offers keep and restore
+
+ALL CHECKS PASSED. The dashboard stays up for review. Ctrl-C to stop.

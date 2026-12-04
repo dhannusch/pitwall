@@ -1,6 +1,6 @@
 # Handoff
 
-Updated 2026-12-03. Whoever picks this up next, Claude Code or Codex, starts here. Keep this file to the current state. History lives in git and in `docs/reviews/`.
+Updated 2026-12-04. Whoever picks this up next, Claude Code or Codex, starts here. Keep this file to the current state. History lives in git and in `docs/reviews/`.
 
 ## Landed on main
 
@@ -24,16 +24,23 @@ Typecheck and all 274 tests pass on `main` (protocol 25, daemon 216, dashboard 3
 
 ## In flight: P12 Loadout
 
-Branch `codex/p12-loadout`. Only a design exists so far: an interactive preview at `http://127.0.0.1:4173/loadout/` (source `docs/mockups/floor/loadout/`) and a behavior proposal in its README. Nothing that writes files is built.
+Branch `claude/p12`, built by Claude Code on 2026-12-04 from `codex/p12-loadout`. It is complete and waits for owner review. Nothing is pushed or merged.
 
-Status: Claude Code took over from Codex on 2026-12-03 at the owner's request. The owner found the first preview generic. Claude proposed a redesign that shows Loadout as a mirror of the computer: one grid of items by tool, each cell showing in sync, edited here, missing or will install, with drift shown as a real diff. The owner approved that layout.
+**Where the loadout lives.** Settled by tiny runs and recorded in DESIGN.md's Loadout section. Pitwall writes only `~/.pitwall/loadout/` and passes it to each job through the drivers. It never writes the owner's `~/.claude` or `~/.codex`, which a Claude worker ignores anyway under `--setting-sources project,local`. Claude gets `--append-system-prompt-file`, `--plugin-dir`, `--model`, `--effort` and `--permission-mode`. Codex gets `skills/extraRoots/set` on its own app-server, then `developerInstructions`, `model`, the reasoning effort and the sandbox on `thread/start` and `thread/resume`.
 
-**New material, approved 2026-12-03.** The owner found the existing colors and components too basic and picked a new material from Claude's design canvas (https://claude.ai/artifact/Vf9qhYgYusw4fJguLcZiLa, artboards "Loadout · new material" and "Component kit"). Light theme is **Frost**, dark theme is **Night**. It replaces the lavender light theme and the flat charcoal dark theme across the whole app, not only Loadout. Key traits: light from above, raised tiles in recessed wells, a dark icon rail, light 300-weight numerals, pill buttons with inner highlights, status lights with soft halos, small keycap chips, fine diagonal hatching for pending items, Geist and Geist Mono text, the approved Sora wordmark and mark.
+**What is built.**
 
-- Frost: ground #D5DDE5, frame #E6EBF0, well #DCE3EA, raised #F5F7F9, text #141C2B, muted #5B6778, ink #141B2D, ok #22A565, warn #D8891F, miss #D6454A, pending #3E63F5.
-- Night, Frost after dark with the same cool accent (owner's choice): ground #0B0E12, frame #141921, well #0F1318, raised #1C222B, text #E8EDF3, muted #95A1B2, ink #E8EDF3, ok #5FD39A, warn #F0B14E, miss #F27A7A, accent and pending #8FA8FF, active rail tile #A9BEFF. The behavior proposal (convergence contract, skill revisions, drift handling) is sound and should carry over.
+- `protocol/src/loadout.ts`: the Loadout, its status per item and tool, and the four link messages (`loadout.apply`, `loadout.resolve`, `loadout.status`, `loadout.resolved`).
+- `daemon/src/loadout/`: GitHub folder URLs resolved to a commit and read from that commit's tarball, with package checks (`github.ts`, `tar.ts`, `package.ts`); convergence with recorded hashes, temp files, staging folders, renames, backups and paused hand edits (`apply.ts`); each job's pinned setup in `jobs/<id>/loadout/` (`setup.ts`); CLI probes without a turn (`probe.ts`); and the service that applies saves, re-checks every 15 s and reports status through the store's change feed (`service.ts`).
+- `dashboard/`: saved loadouts, statuses and skill lookups in the Durable Object, the `/api/loadout/*` routes, and the Loadout page in `dashboard/src/ui/loadout/`. Review evidence is in `docs/reviews/p12/`.
 
-To finish P12 after the design is agreed: build per PLAN.md, pass the repeated-apply and interrupted-apply tests, and the fresh-container check with two skills and one MCP server used by both tools. Then ask for owner review.
+**Checks.** Typecheck and all tests pass: protocol 33, daemon 247, dashboard 56. The unit tests cover a repeated apply writing nothing, a crash at every step of an install and an update, drift with keep and restore, and package checks. The live check is `node dashboard/scripts/loadout-live.ts --container pitwall-p12` (or `--local`). See `docs/reviews/p12/README.md` for its results.
+
+**Open.**
+
+- The Claude login in the `pitwall-live-claude` volume is revoked ("OAuth access token has been revoked"), in `pitwall-live` too. Codex passed every check in a fresh container. The Claude half ran on this Mac instead, with a real daemon and `--local`, and passed every check. The owner needs to log in again with `docker exec -it pitwall-live claude`, then run the check with `--workers claude`.
+- A dashboard that loses its data restarts revisions at 1, and the daemon ignores revisions below the one it holds. Pairing again would need to reset the daemon's loadout revision. Not built.
+- Safari and the iPhone app are not checked for this page.
 
 ## Next, in order
 
@@ -47,6 +54,7 @@ To finish P12 after the design is agreed: build per PLAN.md, pass the repeated-a
   - `docker exec pitwall-live npm run cli-live -w @pitwall/daemon` (add `-- --workers claude` or `codex` for one)
   - `docker exec pitwall-live node daemon/scripts/integration-live.ts`
   - `docker exec pitwall-live node daemon/scripts/bridge-live.ts`
+- **Linux container `pitwall-p12`** (stopped), from image `pitwall-p12` built from `claude/p12`, with the same login volumes. `docker start pitwall-p12`, or remove it and run a fresh one as `dashboard/scripts/loadout-live.ts` shows.
 - **Local preview server** on port 4173: `python3 scripts/preview-floor.py`.
 - **Design history.** Rejected floor options are in `docs/mockups/floor/` (v2, v3, independent A to E). The approved direction is E. Brand files are in `docs/brand/pitwall/`. Review evidence for P9 to P11 is in `docs/reviews/`.
 

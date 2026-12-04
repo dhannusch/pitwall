@@ -44,11 +44,33 @@ All checks ran in Chromium through Playwright against the sample dashboard.
 - With reduced motion, the Installing light does not pulse.
 - No console errors on the Loadout page.
 
-## Known gap
+An MCP server row reads In sync as soon as the computer holds the saved revision, since a server has no files and new jobs get it from then on. A Claude model without effort levels, such as Haiku 4.5, shows an effort of None.
 
-During an apply, an MCP server row reads Installing even when the save did not change it. The dashboard keeps only the newest saved loadout, so it cannot tell which servers the last applied revision already had.
+## Live check with the real daemon
+
+`dashboard/scripts/loadout-live.ts` runs the local dashboard and pairs a real daemon to it. With `--container pitwall-p12`, the daemon runs in a fresh container from `scripts/container/Dockerfile` with the login volumes `pitwall-live-claude` and `pitwall-live-codex`. With `--local`, it runs on this Mac with its own `PITWALL_HOME` in a temporary folder. The script then:
+
+1. resolves `brand-guidelines` and `internal-comms` from `anthropics/skills` through the daemon,
+2. saves them with the `everything` MCP server (`npx -y @modelcontextprotocol/server-everything@2.4.0`), two lines of instructions that ask every reply to end with `LOADOUT-LIVE-OK`, Haiku for Claude Code and low effort for Codex,
+3. waits for every item to read in sync, saves the same loadout again, and compares every path and modification time under the loadout folder,
+4. runs one tiny job per tool that names both skills and calls the server's `echo` tool, and checks the job's events and reply,
+5. appends a line to the managed `AGENTS.md` and waits for the dashboard page to show it as edited, with the line in the diff.
+
+| Run | Log | Result |
+| --- | --- | --- |
+| Fresh Linux container, Codex | [live-container-codex.txt](live-container-codex.txt) | All checks pass. Codex read both `SKILL.md` files from the job's pinned skills folder, called `everything.echo`, ran at effort low, and ended with the marker. |
+| This Mac, Claude Code | [live-local-claude.txt](live-local-claude.txt) | All checks pass. Claude called `Skill` for `pitwall:brand-guidelines` and `pitwall:internal-comms`, called `mcp__everything__echo`, ran on `claude-haiku-4-5`, and ended with the marker. |
+
+| File | What it shows |
+| --- | --- |
+| [live-container-drift-frost.jpg](live-container-drift-frost.jpg) | The real page for the container's computer after the hand edit, at 1440 px in Frost. The full-page capture leaves the floating bar mid-page. |
+| [live-container-drift-phone-night.jpg](live-container-drift-phone-night.jpg) | The same edit at 390 px in Night. No horizontal overflow. |
+
+Claude Code did not run in the container. Its login in the `pitwall-live-claude` volume answers "OAuth access token has been revoked", in the old `pitwall-live` container too. The owner logs in again with `docker exec -it pitwall-live claude`, then reruns the script with `--workers claude`.
+
+The first container run found two faults, both fixed before the runs above. A second save removed an empty `.staging` folder the first save left, so it changed the loadout folder. And the check missed Codex reading both skills with one shell brace, `{brand-guidelines,internal-comms}/SKILL.md`.
 
 ## Not checked
 
 - Safari and the iPhone Home Screen app.
-- The real daemon. The fake daemon follows the protocol in `protocol/src/loadout.ts`, and the daemon side lands separately.
+- Claude Code in the container, as above.

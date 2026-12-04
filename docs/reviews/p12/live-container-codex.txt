@@ -1,0 +1,69 @@
+
+== versions in the container
+Linux aarch64
+2.1.104 (Claude Code)
+codex-cli 0.172.0
+v24.23.0
+
+== pair the daemon
+paired e7ba2fdc-de18-431f-ac08-bfef85675ba2
+{"claude":{"version":"2.1.104","model":{"value":"Sonnet 4.6","from":"Claude Code default"},"effort":{"value":"High","from":"Claude Code default"},"models":[{"id":"opus","label":"Opus 4.6","efforts":["low","medium","high","max"]},{"id":"haiku","label":"Haiku 4.5","efforts":[]}]},"codex":{"version":"0.172.0","model":{"value":"gpt-6.2-sol","from":"Codex default"},"effort":{"value":"Low","from":"Codex default"},"models":[{"id":"gpt-6.2-sol","label":"GPT-6.2-Sol","efforts":["low","medium","high","xhigh","max","ultra"]},{"id":"gpt-6.2-astra","label":"GPT-6.2-Astra","efforts":["low","medium","high","xhigh","max","ultra"]},{"id":"gpt-6.1-terra","label":"GPT-6.1 Terra","efforts":["low","medium","high","xhigh","max","ultra"]},{"id":"gpt-6.1-sol","label":"GPT-6.1-Sol","efforts":["low","medium","high","xhigh","max","ultra"]},{"id":"gpt-6-astra","label":"GPT-6-Astra","efforts":["low","medium","high","xhigh","max","ultra"]},{"id":"gpt-6-sol","label":"GPT-6-Sol","efforts":["low","medium","high","xhigh","max","ultra"]},{"id":"gpt-6-luna","label":"GPT-6-Luna","efforts":["low","medium","high","xhigh","max"]},{"id":"gpt-5.6-luna","label":"GPT-5.6-Luna","efforts":["low","medium","high","xhigh","max"]}]}}
+
+== pin the MCP server's package so its first start is quick
+@modelcontextprotocol/server-everything@2.4.0
+
+== resolve two skills through the daemon
+PASS https://github.com/anthropics/skills/tree/main/skills/brand-guidelines -> brand-guidelines@6e83444 2 files digest 904d2fed5c05
+PASS https://github.com/anthropics/skills/tree/main/skills/internal-comms -> internal-comms@6e83444 6 files digest 9f5c855cd3ce
+
+== save and apply
+PASS save answered 200 {"revision":1}
+instructions             claude  synced   ~/.pitwall/loadout/claude/CLAUDE.md
+instructions             codex   synced   ~/.pitwall/loadout/codex/AGENTS.md
+skill:brand-guidelines   claude  synced   ~/.pitwall/loadout/skills/brand-guidelines-6e83444-904d2fed
+skill:brand-guidelines   codex   synced   ~/.pitwall/loadout/skills/brand-guidelines-6e83444-904d2fed
+skill:internal-comms     claude  synced   ~/.pitwall/loadout/skills/internal-comms-6e83444-9f5c855c
+skill:internal-comms     codex   synced   ~/.pitwall/loadout/skills/internal-comms-6e83444-9f5c855c
+PASS every item is in sync for both tools
+/home/node/.pitwall/loadout
+/home/node/.pitwall/loadout/claude
+/home/node/.pitwall/loadout/claude/CLAUDE.md
+/home/node/.pitwall/loadout/codex
+/home/node/.pitwall/loadout/codex/AGENTS.md
+/home/node/.pitwall/loadout/skills
+/home/node/.pitwall/loadout/skills/brand-guidelines-6e83444-904d2fed
+/home/node/.pitwall/loadout/skills/brand-guidelines-6e83444-904d2fed/LICENSE.txt
+/home/node/.pitwall/loadout/skills/brand-guidelines-6e83444-904d2fed/SKILL.md
+/home/node/.pitwall/loadout/skills/internal-comms-6e83444-9f5c855c
+/home/node/.pitwall/loadout/skills/internal-comms-6e83444-9f5c855c/LICENSE.txt
+/home/node/.pitwall/loadout/skills/internal-comms-6e83444-9f5c855c/SKILL.md
+/home/node/.pitwall/loadout/skills/internal-comms-6e83444-9f5c855c/examples
+
+== a second save of the same loadout writes nothing
+paths and times before 16 3da611502a708a4c8ff01d1b32c15f05986d16120747a1a3526e03273654fc1f, after 16 3da611502a708a4c8ff01d1b32c15f05986d16120747a1a3526e03273654fc1f
+PASS no file or folder under the loadout folder changed
+
+== a tiny codex job
+  message thread 01a24183-d1db-75c1-8050-ccd0a05fe72a model=gpt-6.2-sol effort=low
+  message I’ll read both skill files and check the Everything echo response.
+
+LOADOUT-LIVE-OK
+  tool $ /bin/bash -lc 'head -n 8 /home/node/.pitwall/jobs/job-f31b5ee8/loadout/plugin/skills/{brand-guidelines,internal-comms}/SKILL.md'
+  tool exit 0 $ /bin/bash -lc 'head -n 8 /home/node/.pitwall/jobs/job-f31b5ee8/loadout/plugin/skills/{brand-guidelines,internal-comms}/SKILL.md'
+  tool mcp everything.echo {"message":"loadout-live"}
+  tool mcp everything.echo done [{"type":"text","text":"Echo: loadout-live"}]
+  result: - **brand-guidelines** — “Applies Anthropic's official brand colors and typography to any sort of artifact that may benefit from having Anthropic's look-and-feel.” | - **internal-comms** — “A set of resources to help me write all kinds of internal communications, using the formats that my company likes to use.” |  | Everything returned “Echo: loadout-live”. |  | LOADOUT-LIVE-OK
+PASS codex job job-f31b5ee8 completed
+PASS codex used the brand-guidelines skill
+PASS codex used the internal-comms skill
+PASS codex called the everything server's echo tool
+PASS codex followed the shared instructions (reply ends with LOADOUT-LIVE-OK)
+PASS codex ran with the loadout's effort, low
+PASS codex job pinned both packages in its own folder
+
+== edit the managed AGENTS.md by hand
+[{"item":"instructions","state":"synced","path":"~/.pitwall/loadout/claude/CLAUDE.md","tool":"claude"},{"item":"instructions","state":"edited","path":"~/.pitwall/loadout/codex/AGENTS.md","tool":"codex","text":"Pitwall loadout live check.\nEnd every reply with the line LOADOUT-LIVE-OK.\nKeep replies to the hiring agent under 200 words.\n"}]
+PASS the dashboard shows AGENTS.md as edited here, with the added line in the diff
+PASS the dashboard offers keep and restore
+
+ALL CHECKS PASSED. The dashboard stays up for review. Ctrl-C to stop.
