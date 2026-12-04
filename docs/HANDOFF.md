@@ -18,6 +18,7 @@ Updated 2026-12-03. Whoever picks this up next, Claude Code or Codex, starts her
 | P9 | 0ee477d | Floor: job rows, shared plan meters, computer switching, approved identity |
 | P10 | 9e910a0 | Job page: replay, thread, streamed transcript, stop, charcoal dark mode |
 | P11 | ddbbbb7 | Opt-in push notifications and Home Screen app, verified on iPhone |
+| Material | fc57ae1 | Every page restyled in Frost and Night: one shell and stylesheet (`dashboard/src/ui/material/`), dark icon rail, bundled Geist fonts. Evidence in `docs/reviews/material/`. Safari and the iPhone app are not yet checked. |
 
 Typecheck and all 274 tests pass on `main` (protocol 25, daemon 216, dashboard 33). Nothing is pushed to GitHub.
 
