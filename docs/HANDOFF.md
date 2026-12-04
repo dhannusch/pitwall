@@ -28,11 +28,11 @@ P9 landed on main at `0ee477d` after owner approval. Typecheck, the complete 258
 
 P10 landed on main at `9e910a0` after owner approval and the neutral-charcoal dark-mode correction. Typecheck and the complete 266-test suite passed again. The real phone stop check was 174 ms. The original blue dark surfaces are replaced in both real pages and the selected preview.
 
-P11 passed owner review and is landing on main. The owner installed the HTTPS review app on the iPhone Home Screen and allowed notifications. The first delivery attempt failed because the Workers runtime rejects `Request.redirect = "error"`. The fix uses manual redirects, treats redirect responses as failures, and adds secret-free delivery diagnostics plus an actual workerd regression. All four alerts were resent; Apple returned 201, and the owner confirmed all four arrived and approved them.
+P11 passed owner review and landed on main. The owner installed the HTTPS review app on the iPhone Home Screen and allowed notifications. The first delivery attempt failed because the Workers runtime rejects `Request.redirect = "error"`. The fix uses manual redirects, treats redirect responses as failures, and adds secret-free delivery diagnostics plus an actual workerd regression. All four alerts were resent; Apple returned 201, and the owner confirmed all four arrived and approved them.
 
 Typecheck and the complete 274-test suite pass: protocol 25, daemon 216, dashboard 33. The isolated review installation is [pitwall-review-5c5d05](https://pitwall-review-5c5d05.dhannusch.workers.dev), version `9b26b940-bee2-4d45-a8ae-a9cf514ffb75`. No other Worker was changed and no local history was imported. Source and delivery evidence are in `docs/reviews/p11/`.
 
-Next is P12 Loadout on `codex/p12-loadout`. Read its section in PLAN.md and the Loadout design in DESIGN.md. Keep the approved visual style. P12 must pass idempotence/crash recovery checks and the fresh-container two-skill/one-MCP check before owner review.
+P12 Loadout is on `codex/p12-loadout`. A local [interactive design preview](http://127.0.0.1:4173/loadout/) and [behavior proposal](mockups/floor/loadout/README.md) are ready for owner design review. It keeps the approved style and covers shared instructions, skills, MCP and defaults. No daemon configuration or file-writing feature has been implemented. Read its section in PLAN.md and the Loadout design in DESIGN.md. Keep the approved visual style. P12 must pass idempotence/crash recovery checks and the fresh-container two-skill/one-MCP check before owner review.
 
 Private review admin secret: `/tmp/pitwall-p11-secrets.json`, mode 0600. Do not print or commit it. Deployment config: `/tmp/pitwall-p11-review-config.json`. Old one-time sign-in links may be expired; generate a fresh link through the authenticated API if needed.
 
@@ -138,7 +138,7 @@ The normal CLI regression passed Claude's cases before a Codex resume stalled. T
 ## Next, in order
 
 1. Build and verify P12 Loadout, then obtain owner review before landing.
-2. P10 to P16 per PLAN.md.
+2. P13 to P16 per PLAN.md.
 
 ## Owed checks
 
