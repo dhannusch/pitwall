@@ -10,7 +10,7 @@ const form=(path:string,body:Record<string,string>,headers:Record<string,string>
 async function authorize(daemon:string,scope='pitwall:read pitwall:jobs',folder=false){
   const registration=await fetch(origin+'/oauth/register',{method:'POST',body:JSON.stringify({client_name:'Test connector',redirect_uris:[callback],token_endpoint_auth_method:'none'}),headers:{'content-type':'application/json'}}).then(r=>r.json()) as {client_id:string};
   const params=new URLSearchParams({client_id:registration.client_id,redirect_uri:callback,response_type:'code',code_challenge:challenge,code_challenge_method:'S256',resource:origin+'/mcp',scope,state:'client-state'});
-  const consent=await fetch(origin+'/oauth/authorize?'+params,{headers:{cookie}});expect(consent.status).toBe(200);
+  const consent=await fetch(origin+'/oauth/authorize?'+params,{headers:{cookie}});expect(consent.status).toBe(200);expect(consent.headers.get('content-security-policy')).toContain("form-action 'self' https://client.example;");
   const html=await consent.text();const csrf=/name="consent" value="([^"]+)"/.exec(html)![1]!;
   const approval=await form('/oauth/authorize',{consent:csrf,daemon,decision:'allow','pitwall:read':'yes','pitwall:jobs':'yes',...(folder?{'pitwall:folders':'yes'}:{})},{cookie,origin});
   expect(approval.status).toBe(303);const url=new URL(approval.headers.get('location')!);expect(url.searchParams.get('state')).toBe('client-state');
@@ -66,7 +66,8 @@ describe('OAuth connector boundary',()=>{
     expect(tools.result.tools.some(t=>t.name==='pitwall_run')).toBe(true);expect(tools.result.tools.some(t=>t.name==='pitwall_allow')).toBe(false);
     expect((await rpc(tokens.access_token,'tools/call',{name:'pitwall_allow',arguments:{path:'/tmp',request_id:crypto.randomUUID()}})).status).toBe(403);
     expect((await fetch(origin+'/oauth/authorize?client_id=unregistered',{headers:{cookie}})).status).toBe(400);
-    expect((await fetch(origin+'/oauth/authorize?client_id=unregistered')).status).toBe(401);
+    const signedOut=await fetch(origin+'/oauth/authorize?client_id=unregistered');expect(signedOut.status).toBe(401);expect(signedOut.headers.get('content-security-policy')).toContain("form-action 'self';");
+    const normal=await fetch(origin+'/connectors',{headers:{cookie}});expect(normal.headers.get('content-security-policy')).toContain("form-action 'self';");
   });
 });
 

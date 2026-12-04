@@ -57,12 +57,19 @@ type Page = {
   script?: string;
   head?: string;
   mainClass?: string;
+  /** OAuth consent may redirect a submitted form to this validated client origin. */
+  formActionOrigins?: readonly string[];
   status?: number;
 };
 
 /** One HTML document in the material. Signed-out pages render as a single tile without the rail. */
-export function page({ title, body, current, aside = "", style = "", script = "", head = "", mainClass = "", status = 200 }: Page): Response {
+export function page({ title, body, current, aside = "", style = "", script = "", head = "", mainClass = "", formActionOrigins = [], status = 200 }: Page): Response {
   const nonce = crypto.randomUUID();
+  const formActions = formActionOrigins.map(value => {
+    const origin = new URL(value).origin;
+    if (!/^https?:\/\//.test(origin) || /[\s;']/.test(origin)) throw new Error("Invalid form callback origin");
+    return origin;
+  });
   const brand = `<a href="/" class="brand" aria-label="Pitwall home">${symbol}<span class="wordmark">Pitwall</span></a>`;
   const content = current === undefined
     ? `<main class="solo"><div class="solo-card">${brand}${body}</div></main>`
@@ -73,7 +80,7 @@ export function page({ title, body, current, aside = "", style = "", script = ""
 <body>${content}<script nonce="${nonce}">${current === undefined ? "" : themeToggle}${localTimes}${script}</script></body></html>`;
   return new Response(html, { status, headers: {
     "content-type": "text/html; charset=utf-8", "cache-control": "no-store",
-    "content-security-policy": `default-src 'none'; script-src 'nonce-${nonce}'; style-src 'unsafe-inline'; font-src 'self'; img-src 'self' data:; connect-src 'self'; worker-src 'self'; manifest-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'`,
+    "content-security-policy": `default-src 'none'; script-src 'nonce-${nonce}'; style-src 'unsafe-inline'; font-src 'self'; img-src 'self' data:; connect-src 'self'; worker-src 'self'; manifest-src 'self'; form-action 'self'${formActions.length ? ' ' + formActions.join(' ') : ''}; frame-ancestors 'none'; base-uri 'none'`,
     "referrer-policy": "same-origin", "x-content-type-options": "nosniff",
   } });
 }
