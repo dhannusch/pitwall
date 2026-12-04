@@ -1,0 +1,18 @@
+{
+  "worker": "pitwall-review-5c5d05",
+  "origin": "https://pitwall-review-5c5d05.dhannusch.workers.dev",
+  "version": "1729b22b-5782-4769-98ea-50f98d3aa5be",
+  "sourceCommit": "b02ceae",
+  "date": "2026-12-03",
+  "checks": {
+    "health": 200,
+    "signedOutHome": 401,
+    "privateState": 401,
+    "privatePushKey": 401,
+    "manifest": 200,
+    "appleTouchIcon": 200,
+    "browserSignIn": true,
+    "notificationSettings": true
+  },
+  "phoneDelivery": "pending"
+}

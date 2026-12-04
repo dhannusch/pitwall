@@ -1,6 +1,6 @@
 # P11 review: notifications and Home Screen app
 
-Status: implemented locally on `codex/p11-push`. The real iPhone delivery check and owner review are still required. Do not merge P11 or start P12 yet.
+Status: implemented on `codex/p11-push` and published to an isolated review installation after owner approval on 2026-12-03. The real iPhone delivery check and owner review are still required. Do not merge P11 or start P12 yet.
 
 Open [notification settings](http://127.0.0.1:4174/notifications). The floor and job-page headers have a notification bell. Phone navigation keeps pairing and sign-out accessible with labeled icons. The neutral charcoal theme requested by the owner is shared across every page.
 
@@ -44,9 +44,15 @@ Screenshots: [desktop dark](desktop-dark.jpg), [desktop light](desktop-light.jpg
 
 The owner chose iPhone with Safari. Add a real HTTPS installation to the Home Screen, open it from there, then enable notifications through the button. Send a test notification, then run `dashboard/scripts/push-live.ts` against the review installation. It publishes synthetic completion, failure, expired-login and high-usage states through the real authenticated daemon link. It does not change a real worker login or run a CLI job. Confirm all four arrive on the iPhone and each click opens the expected page. This helper reports triggered events, not claimed receipt.
 
-Cloudflare sign-in is expired. No public address or deployment is authorized yet. An isolated review deployment named `pitwall-review-5c5d05` is prepared in `/tmp/pitwall-p11-review-config.json`; its dry-run bundle is in `/tmp/pitwall-p11-bundle`. Once the owner approves publication, refresh Cloudflare login, confirm the account, deploy that isolated review Worker, and set a fresh admin secret without logging it. Do not reuse or overwrite an existing installation. The phone review needs a fresh sign-in link for that installation. No local review database or transcript history should be imported.
+The owner approved publishing the isolated review installation on 2026-12-03. Cloudflare login was refreshed using account/user read and Worker write permissions. [Open the public review installation](https://pitwall-review-5c5d05.dhannusch.workers.dev). The Worker name is `pitwall-review-5c5d05`, version `1729b22b-5782-4769-98ea-50f98d3aa5be`. A new admin secret protects it. No existing Worker or local review data was imported or overwritten.
 
-P11 remains unmerged until the required phone check and owner review pass. Nothing was pushed, deployed or published. CI is still owed once there is a remote.
+Checks against the real HTTPS installation passed: health and install assets return 200; unauthenticated owner pages, state and push key return 401; browser sign-in and notification settings work. See [deployment evidence](deployment.json) and [the published page](published-settings.jpg).
+
+The owner has been given a separate unused one-time sign-in link and asked to install the app on the iPhone Home Screen and allow notifications. Receipt has not been claimed. Wait for the owner to confirm readiness before running the four-event helper. The phone link and its creation time are in `/tmp/pitwall-p11-public-review.json`. Regenerate it through the authenticated sign-in-link API if it expires; do not reuse the agent browser link or commit sign-in links.
+
+The local private admin secret is in `/tmp/pitwall-p11-secrets.json` with mode 0600. Read it only into the helper process environment, without logging its value. The deployment config and log are `/tmp/pitwall-p11-review-config.json` and `/tmp/pitwall-p11-deploy.log`.
+
+P11 remains unmerged until the required phone check and owner review pass. Only the owner-approved isolated review Worker is published. Nothing was pushed. CI is still owed once there is a remote.
 
 ## Primary references
 

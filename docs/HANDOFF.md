@@ -1,6 +1,6 @@
 # Handoff
 
-Updated 2026-12-01. Whoever picks this up next, Claude Code or Codex, starts here.
+Updated 2026-12-03. Whoever picks this up next, Claude Code or Codex, starts here.
 
 ## Landed on main
 
@@ -31,7 +31,13 @@ P11 is implemented locally on `codex/p11-push`. Open [notification settings](htt
 
 Typecheck and all 273 tests pass: protocol 25, daemon 216 and dashboard 32. The published encryption vector matches exactly. Browser review covered desktop/phone and both themes, with no horizontal overflow. The deployment dry run passed without publishing.
 
-The owner chose iPhone with Safari. The required P11 phone check is still pending: install from a real HTTPS address, enable notifications and confirm all four events. Cloudflare sign-in is expired, and public deployment has not been authorized. A separate review Worker `pitwall-review-5c5d05` is prepared in `/tmp/pitwall-p11-review-config.json`; bundle: `/tmp/pitwall-p11-bundle`. Ask for approval before refreshing sign-in and publishing this isolated installation. Do not overwrite another Worker or import the local review data. `dashboard/scripts/push-live.ts` triggers the four synthetic review events after the device opts in.
+The owner approved refreshing Cloudflare sign-in and publishing an isolated review installation on 2026-12-03. Login was refreshed with account/user read and Worker write permissions. `pitwall-review-5c5d05` is deployed at [the HTTPS review address](https://pitwall-review-5c5d05.dhannusch.workers.dev), version `1729b22b-5782-4769-98ea-50f98d3aa5be`. It has a fresh admin secret and an empty separate Durable Object. No local history was imported and no other Worker was overwritten.
+
+Public health, manifest and icon requests pass. Signed-out owner pages and private state/key endpoints return 401. Browser sign-in and notification settings work on the public installation. Deployment evidence is in `docs/reviews/p11/deployment.json` and `published-settings.jpg`.
+
+The owner chose iPhone with Safari. Phone installation and permission are now pending owner action: open the separate one-time phone sign-in link, sign in through Safari, add to Home Screen, then open the app and enable notifications. A pending question asks the owner to confirm readiness. Do not trigger the four test events before that reply. Do not consume the phone sign-in link in the agent browser.
+
+Private local deployment metadata is in `/tmp/pitwall-p11-public-review.json`, including the unused phone link and creation time. Links expire after 30 minutes. The admin secret is in `/tmp/pitwall-p11-secrets.json` with mode 0600; never print or commit it. Deployment config is `/tmp/pitwall-p11-review-config.json`. After the owner confirms installation and permission, run `dashboard/scripts/push-live.ts` against the HTTPS review URL with the admin secret passed privately. It triggers four synthetic events without touching real worker logins. Confirm all four arrived and obtain owner review before landing P11.
 
 P11 remains unmerged. Do not start P12 until the phone check and owner review pass.
 
@@ -136,7 +142,7 @@ The normal CLI regression passed Claude's cases before a Codex resume stalled. T
 
 ## Next, in order
 
-1. Obtain publication approval, refresh Cloudflare sign-in, and deploy the isolated P11 review installation. Complete the real iPhone push check and owner review before landing.
+1. Wait for the owner to install the HTTPS P11 review app and allow notifications. Send the four synthetic test alerts, confirm iPhone receipt, then obtain owner review before landing.
 2. P10 to P16 per PLAN.md.
 
 ## Owed checks
