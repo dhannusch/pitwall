@@ -65,3 +65,11 @@ P11 remains unmerged until the required phone check and owner review pass. Only 
 ## Phone test sent
 
 On 2026-12-03 the owner confirmed the Home Screen app was installed with notifications allowed. The helper ran successfully against the public review installation and triggered all four categories. Receipt and final notification approval remain pending the owner's reply. No real worker login or CLI job was changed.
+
+## Delivery failure fixed and phone approved
+
+The owner reported no alerts from the first attempt. The saved subscription existed, but attempts failed before any HTTP response. A local reproduction in the actual Workers runtime identified the cause: `Request` rejects `redirect: "error"`. Encryption and signing had succeeded; request construction failed. Delivery now uses `manual` and never follows a redirect. Redirect responses are treated as failures.
+
+A new workerd regression builds a full encrypted request, including authorization, and verifies manual redirect mode. Safe, owner-only delivery health exposes counts, stages and status codes without endpoint URLs or keys. Typecheck and all 274 tests pass: protocol 25, daemon 216 and dashboard 33.
+
+The corrected version `9b26b940-bee2-4d45-a8ae-a9cf514ffb75` was deployed to the same approved review Worker. Four alerts were resent. Apple returned 201 and the queue cleared. The owner then confirmed all four arrived on the iPhone and approved the notifications. The required phone check and owner review are complete. P11 is approved for landing on main.

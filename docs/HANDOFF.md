@@ -18,6 +18,7 @@ Updated 2026-12-03. Whoever picks this up next, Claude Code or Codex, starts her
 | P8 | 38bdcd0 | Dashboard base: sign-in, pairing, daemon link, secret masking |
 | P9 | 5238df0 | Job monitor, shared plan meters and approved Pitwall identity |
 | P10 | e155060, 9e910a0 | Replay, thread, transient transcript, stop and neutral dark mode |
+| P11 | 4edb9b0 | Opt-in push notifications, Home Screen app and verified iPhone delivery |
 
 `main` passes typecheck and all tests. Nothing is pushed.
 
@@ -27,19 +28,13 @@ P9 landed on main at `0ee477d` after owner approval. Typecheck, the complete 258
 
 P10 landed on main at `9e910a0` after owner approval and the neutral-charcoal dark-mode correction. Typecheck and the complete 266-test suite passed again. The real phone stop check was 174 ms. The original blue dark surfaces are replaced in both real pages and the selected preview.
 
-P11 is implemented locally on `codex/p11-push`. Open [notification settings](http://127.0.0.1:4174/notifications) or use the bell in the floor/job header. It has per-device opt-in, four preference switches, encrypted Web Push, durable delivery retries, a manifest and Home Screen icons. [Review notes](reviews/p11/README.md) record exact behavior and checks.
+P11 passed owner review and is landing on main. The owner installed the HTTPS review app on the iPhone Home Screen and allowed notifications. The first delivery attempt failed because the Workers runtime rejects `Request.redirect = "error"`. The fix uses manual redirects, treats redirect responses as failures, and adds secret-free delivery diagnostics plus an actual workerd regression. All four alerts were resent; Apple returned 201, and the owner confirmed all four arrived and approved them.
 
-Typecheck and all 273 tests pass: protocol 25, daemon 216 and dashboard 32. The published encryption vector matches exactly. Browser review covered desktop/phone and both themes, with no horizontal overflow. The deployment dry run passed without publishing.
+Typecheck and the complete 274-test suite pass: protocol 25, daemon 216, dashboard 33. The isolated review installation is [pitwall-review-5c5d05](https://pitwall-review-5c5d05.dhannusch.workers.dev), version `9b26b940-bee2-4d45-a8ae-a9cf514ffb75`. No other Worker was changed and no local history was imported. Source and delivery evidence are in `docs/reviews/p11/`.
 
-The owner approved refreshing Cloudflare sign-in and publishing an isolated review installation on 2026-12-03. Login was refreshed with account/user read and Worker write permissions. `pitwall-review-5c5d05` is deployed at [the HTTPS review address](https://pitwall-review-5c5d05.dhannusch.workers.dev), version `1729b22b-5782-4769-98ea-50f98d3aa5be`. It has a fresh admin secret and an empty separate Durable Object. No local history was imported and no other Worker was overwritten.
+Next is P12 Loadout on `codex/p12-loadout`. Read its section in PLAN.md and the Loadout design in DESIGN.md. Keep the approved visual style. P12 must pass idempotence/crash recovery checks and the fresh-container two-skill/one-MCP check before owner review.
 
-Public health, manifest and icon requests pass. Signed-out owner pages and private state/key endpoints return 401. Browser sign-in and notification settings work on the public installation. Deployment evidence is in `docs/reviews/p11/deployment.json` and `published-settings.jpg`.
-
-The owner confirmed Home Screen installation and notification permission on the iPhone. The four-event helper ran successfully against the public review installation on 2026-12-03. Completion, failure, expired-login and usage-above-80% events were triggered through the real daemon link. A pending question asks whether all four arrived and whether the owner approves them. Do not claim receipt or land P11 until that reply.
-
-Private local deployment metadata is in `/tmp/pitwall-p11-public-review.json`, including the unused phone link and creation time. Links expire after 30 minutes. The admin secret is in `/tmp/pitwall-p11-secrets.json` with mode 0600; never print or commit it. Deployment config is `/tmp/pitwall-p11-review-config.json`. The four-event helper has already run with the admin secret passed privately. It did not touch real worker logins. Await receipt confirmation and owner approval before landing P11.
-
-P11 remains unmerged. Do not start P12 until the phone check and owner review pass.
+Private review admin secret: `/tmp/pitwall-p11-secrets.json`, mode 0600. Do not print or commit it. Deployment config: `/tmp/pitwall-p11-review-config.json`. Old one-time sign-in links may be expired; generate a fresh link through the authenticated API if needed.
 
 Open the local [floor preview](http://127.0.0.1:4173/) or see [the source and review notes](mockups/floor/README.md). The choices are **Control room** (worker cards), **Ledger** (task rows), and **Focus** (worker rail and selected job). Each has light and dark modes, phone and desktop layouts, job/thread inspection, and sample state changes. All data is fictional. Nothing is published.
 
@@ -142,7 +137,7 @@ The normal CLI regression passed Claude's cases before a Codex resume stalled. T
 
 ## Next, in order
 
-1. Wait for the owner to install the HTTPS P11 review app and allow notifications. Send the four synthetic test alerts, confirm iPhone receipt, then obtain owner review before landing.
+1. Build and verify P12 Loadout, then obtain owner review before landing.
 2. P10 to P16 per PLAN.md.
 
 ## Owed checks

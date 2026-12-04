@@ -1,8 +1,8 @@
 {
   "worker": "pitwall-review-5c5d05",
   "origin": "https://pitwall-review-5c5d05.dhannusch.workers.dev",
-  "version": "1729b22b-5782-4769-98ea-50f98d3aa5be",
-  "sourceCommit": "b02ceae",
+  "version": "9b26b940-bee2-4d45-a8ae-a9cf514ffb75",
+  "sourceCommit": "4edb9b0",
   "date": "2026-12-03",
   "checks": {
     "health": 200,
@@ -14,6 +14,9 @@
     "browserSignIn": true,
     "notificationSettings": true
   },
-  "phoneDelivery": "four events triggered; awaiting owner receipt confirmation and approval",
-  "phoneSetup": "owner confirmed Home Screen installation and notification permission"
+  "phoneDelivery": "all four received; owner approved",
+  "phoneSetup": "owner confirmed Home Screen installation and notification permission",
+  "deliveryStatus": 201,
+  "phoneApproved": true,
+  "failureFixed": "Workers Request does not support redirect:error; changed to manual and added native runtime regression"
 }
