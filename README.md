@@ -39,7 +39,7 @@ Pitwall is open source and self-hosted. The workers run on your computer. The da
 
 ## Get started
 
-[Version 0.1.0](https://github.com/dhannusch/pitwall/releases/tag/v0.1.0) is available on [npm](https://www.npmjs.com/package/@dhannusch/pitwall).
+Get the latest published version from [npm](https://www.npmjs.com/package/@dhannusch/pitwall) and its matching dashboard from [GitHub Releases](https://github.com/dhannusch/pitwall/releases/latest).
 
 ```sh
 npm install --global @dhannusch/pitwall
@@ -55,7 +55,7 @@ Use **Node.js 22.18 or later**, npm and Git on macOS or Linux. Native Windows is
 
 **Early preview:** installation passed live checks with a fresh container and the owner's Cloudflare account. The final smoke test on the real Grok Bot computer is still pending P16. See the [build plan](docs/PLAN.md) and [known limitations](docs/GETTING_STARTED.md#current-limitations).
 
-Owner device sign-in and recovery are being improved for the next dashboard release. See the [upcoming device-access flow](docs/INSTALLATION.md#owner-device-access-in-the-next-dashboard-release). The published 0.1.0 dashboard still uses its original sign-in flow.
+Dashboard 0.2.0 adds approved device sign-in, session renewal and Cloudflare recovery. See [owner device access](docs/INSTALLATION.md#owner-device-access). When upgrading from 0.1.0, re-enable notifications on each device.
 
 ## Develop from source
 

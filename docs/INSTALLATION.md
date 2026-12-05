@@ -1,6 +1,6 @@
 # First-time setup
 
-Status: v0.1.0 is published on [npm](https://www.npmjs.com/package/@dhannusch/pitwall) and [GitHub Releases](https://github.com/dhannusch/pitwall/releases/tag/v0.1.0). The owner approved this setup flow and wording after live checks. The final real-agent-computer test is P16.
+Get matching CLI and dashboard versions from [npm](https://www.npmjs.com/package/@dhannusch/pitwall) and [GitHub Releases](https://github.com/dhannusch/pitwall/releases/latest). The owner approved this setup flow and wording after live checks. The final real-agent-computer test is P16.
 
 ## What the person does
 
@@ -48,7 +48,7 @@ Hash verification detects mismatched release files. It does not authenticate an 
 
 A developer can instead run [scripts/install-node.mjs](../scripts/install-node.mjs) with `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_API_TOKEN` supplied privately in the environment. It saves the admin key before making changes, under `~/.pitwall/install/<account>/<worker>.json`, mode 0600. It prints the state-file location rather than the admin key or owner sign-in link. `PITWALL_WORKER_NAME` and `PITWALL_RELEASE_BASE` select a name and approved release.
 
-The default release URL is `https://github.com/dhannusch/pitwall/releases/latest/download`. For a pinned installation, use `https://github.com/dhannusch/pitwall/releases/download/v0.1.0`. No account is modified simply by downloading or building artifacts.
+The default release URL is `https://github.com/dhannusch/pitwall/releases/latest/download`. For a pinned installation, use `https://github.com/dhannusch/pitwall/releases/download/v0.2.0`. No account is modified simply by downloading or building artifacts.
 
 ### Set up the worker computer
 
@@ -89,15 +89,15 @@ Run the dashboard installer against the same recognized Worker. It keeps the Own
 
 The live checks passed with a fresh container, one-call connector installation and an update that preserved data. The owner explicitly chose a new Worker in the existing account instead of a clean account. The owner approved the final install wording before release. See [the evidence](reviews/p15/README.md). Local and simulated checks alone do not establish that acceptance result. See [RELEASING.md](RELEASING.md).
 
-## Owner device access in the next dashboard release
+## Owner device access
 
-This flow is being implemented after 0.1.0. The published 0.1.0 dashboard does not yet include Devices, code-based owner sign-in, or the recovery page below.
+This flow requires dashboard 0.2.0 or later. Dashboard 0.1.0 does not include Devices, code-based owner sign-in or the recovery page below.
 
 The installing agent gives the owner the first private, one-use link. It expires after five minutes. After first sign-in, the installation key cannot create another owner link. The hiring agent keeps computer credentials only and does not need the owner recovery key.
 
-For an iPhone, open the dashboard in Safari and use Share → Add to Home Screen. Open the installed app. Choose Sign in with a device. On a signed-in device, open Devices → Approve a device, enter the code and check it matches before approving. Safari on the same phone can approve the Home Screen app. Enable notifications inside the signed-in app. Safari sign-in alone does not sign in the installed app.
+For an iPhone, open the dashboard in Safari and use Share → Add to Home Screen. Open the installed app. Choose Sign in with a device. On a signed-in device, open Settings → Devices → Approve a device, enter the code and check it matches before approving. Safari on the same phone can approve the Home Screen app. Enable notifications inside the signed-in app. Safari sign-in alone does not sign in the installed app.
 
-For another browser, open Devices on a signed-in device and create a private link or scan its QR code. Links work once and expire after five minutes. Never post one publicly.
+For another browser, open Settings → Devices on a signed-in device and create a private link or scan its QR code. Links work once and expire after five minutes. Never post one publicly.
 
 Use the app at least every 30 days. Opening it from a notification counts. Pitwall warns three days before idle expiry and two weeks before its hard deadline. Renew before that deadline with approval from another signed-in device. Each period is at most 180 days, with exact deadlines staggered so same-day setups do not all expire together.
 

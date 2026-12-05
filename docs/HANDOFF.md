@@ -29,6 +29,15 @@ Typecheck, 450 standard tests (protocol 57, daemon 325, dashboard 68) and seven 
 
 ## In flight
 
+### Version 0.2.0 release
+
+The owner authorized continuing through upgrade verification, release publication, production deployment and the remaining Grok Bot checks on 2026-12-05. Do not ask again for those already-authorized steps unless an external approval gate requires it. This release does not change worker login credentials or approved project roots.
+
+The real workerd 0.1.0-to-current upgrade check passed. It preserved the owner session, computer, job and VAPID identity, retired the bootstrap key, displayed the notification re-enable prompt, and rebound the exact same browser subscription to the surviving session. Run dashboard/scripts/migration-live.ts with a directory containing the verified 0.1.0 Worker and manifest. Evidence is docs/reviews/owner-access/migration.json. There were no Cloudflare writes or worker model turns in this check.
+
+Preparing release 0.2.0 through a reviewed version PR and the protected Release workflow. The version tag must be created only on main and never moved. Both npm and GitHub publication are authorized. The production upgrade must preserve the Owner namespace and currently deployed secrets. Existing production notifications must be re-enabled after migration. Remaining P16 work is a real Claude job, ask/reply and phone stop, plus routine-webhook/body and reconnect evidence where available.
+
+
 ### Owner access release follow-up
 
 Current branch: codex/owner-device-access, based on main e7e9655. The owner approved the design and requested implementation with renewal, expiry reminders, the Frost/Night shell, browser-generated recovery keys and corrected context-sensitive sign-out/expired screens. See DESIGN.md and PLAN.md P15a. The implementation is tracked in https://github.com/dhannusch/pitwall/pull/9. Check that PR for its current merge state. The owner subsequently approved deployment of an isolated pitwall-access-review dashboard. The owner explicitly approved pushing the branch, opening PR #9 and merging after checks pass. Production deployment and a new publication still require approval.
