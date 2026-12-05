@@ -1,10 +1,14 @@
+import { settingsPage } from './ui/material/settings.ts';
+import { AccessStart, AccessClaim, AccessReview, AccessApprove, AccessRecover, AccessLink, AccessRevoke } from '@pitwall/protocol';
+import * as accessUi from './ui/access/index.ts';
+import { IDLE } from './access/store.ts';
 import { loginPage, loginFragment, LoginCommand } from "./ui/logins/index.ts";
 import { z } from "zod";
 import { PushLookup, PushRegistration, Resolution } from "@pitwall/protocol";
 import { notificationPage, pwaAsset } from "./ui/pwa/index.ts";
 import { fontAsset } from "./ui/material/shell.ts";
 import { Owner, type Approval, type Env } from "./owner.ts";
-import { expiredLinkPage, messagePage, pairPage, signInPage, signedOutPage } from "./pages.ts";
+import { messagePage, pairPage } from "./pages.ts";
 import { bearer, json, safeEqual } from "./util.ts";
 import { jobResponse } from "./ui/job/index.ts";
 import { floorResponse } from "./ui/floor/index.ts";
@@ -17,7 +21,7 @@ const PairStart = z.object({ name: z.string().trim().min(1).transform((name) => 
 const PairClaim = z.object({ claim: z.string().min(1).max(100) });
 
 const approvalNotice: Record<Extract<Approval, { ok: false }>["reason"], string> = {
-  unknown: "No computer is waiting with that code. Check it and try again.",
+  unknown: "No worker computer is waiting with that code. For a phone or browser sign-in, open Devices → Approve a device.",
   expired: "That code has expired. Start pairing again on the computer.",
   used: "That code was already used.",
 };
@@ -81,20 +85,25 @@ async function route(request: Request, env: Env, adminKey: string): Promise<Resp
     const key = bearer(request);
     if (key === null || !safeEqual(key, adminKey)) return json({ error: "Send the admin key as Authorization: Bearer <key>." }, 401);
     const token = await owner.createSignInLink();
-    return json({ url: `${url.origin}/auth/${token}`, expiresInMinutes: 30 });
+    if(!token)return json({error:'Installation access is disabled. Use Devices or /recover.',code:'bootstrap-disabled'},403);
+    return json({ url: `${url.origin}/auth/${token}`, expiresInMinutes: 5 });
   }
 
   // Sign-in: GET shows a button, and only the POST spends the link.
   const link = path.match(/^\/auth\/([A-Za-z0-9_-]{20,})$/);
   if (link?.[1] !== undefined && method === "GET") {
-    return (await owner.signInLinkLive(link[1])) ? signInPage() : expiredLinkPage();
+    return (await owner.signInLinkLive(link[1])) ? accessUi.signIn() : accessUi.expired();
   }
   if (link?.[1] !== undefined && method === "POST") {
     if (!sameOrigin(request)) return messagePage("This request didn't come from Pitwall", "Open your sign-in link again and press Sign in.", 403);
-    const session = await owner.redeemSignInLink(link[1]);
-    if (session === null) return expiredLinkPage();
-    return new Response(null, { status: 303, headers: { location: "/", "set-cookie": sessionCookie(url, session), "cache-control": "no-store" } });
+    const signed = await owner.redeemSignInLink(link[1], deviceName(request));
+    if (signed === null) return accessUi.expired();
+    return new Response(null, { status: 303, headers: { location: signed.recovered ? "/devices?recovered=1" : "/", "set-cookie": sessionCookie(url, signed.session), "cache-control": "no-store" } });
   }
+  if (method === 'GET' && path === '/recover') return accessUi.recoveryPage();
+  if (method === 'GET' && path === '/device-sign-in') return accessUi.deviceSignIn();
+  if (method === 'GET' && path === '/sign-in-expired') return accessUi.expired();
+  if (path.startsWith('/api/access/')) return accessApi(request,url,owner,adminKey);
   if (path === "/auth/sign-out" && method === "POST") {
     if (!sameOrigin(request)) return json({ error: "Bad origin" }, 403);
     const session = readSession(request, url);
@@ -106,15 +115,24 @@ async function route(request: Request, env: Env, adminKey: string): Promise<Resp
   const session = readSession(request, url);
   const signedIn = session !== null && (await owner.sessionValid(session));
 
+  if (path === '/settings' && method === 'GET') return signedIn ? settingsPage() : accessUi.signedOut();
+  if (method === 'GET' && ['/devices','/devices/approve','/renew','/sign-out'].includes(path)) {
+    if(!signedIn||!session)return accessUi.signedOut();
+    const state=await owner.accessState(session);if(!state)return accessUi.signedOut();
+    if(path==='/devices')return accessUi.devices(state,url.searchParams.get('recovered')==='1');
+    if(path==='/devices/approve')return accessUi.approvePage();
+    if(path==='/renew')return accessUi.deviceSignIn(true);
+    return accessUi.signOutPage(state.devices.length===1);
+  }
   if (path === "/api/state" && method === "GET") {
     return signedIn ? json(await owner.state()) : json({ error: "Sign in first." }, 401);
   }
   if ((path === "/" || path === "/api/floor") && method === "GET") {
-    if (!signedIn) return path === "/" ? signedOutPage() : json({ error: "Sign in first." }, 401);
+    if (!signedIn) return path === "/" ? accessUi.signedOut() : json({ error: "Sign in first." }, 401);
     return floorResponse(await owner.floorState(), path === "/api/floor");
   }
   if (["/job", "/api/job/view", "/api/job/stop", "/api/job/transcript"].includes(path)) {
-    if (!signedIn || session === null) return path === "/job" ? signedOutPage() : json({ error: "Sign in first." }, 401);
+    if (!signedIn || session === null) return path === "/job" ? accessUi.signedOut() : json({ error: "Sign in first." }, 401);
     const daemon = url.searchParams.get("daemon");
     const job = url.searchParams.get("job");
     if (!daemon || !job) return json({ error: "Pass daemon and job." }, 400);
@@ -135,7 +153,7 @@ async function route(request: Request, env: Env, adminKey: string): Promise<Resp
     return json({ error: "Method not allowed" }, 405);
   }
   if ((path === "/logins" || path === "/api/logins/view") && method === "GET") {
-    if (!signedIn) return path === "/logins" ? signedOutPage() : json({ error: "Sign in first." }, 401);
+    if (!signedIn) return path === "/logins" ? accessUi.signedOut() : json({ error: "Sign in first." }, 401);
     const state = await owner.loginState(url.searchParams.get("daemon"));
     if (!state) return json({ error: "Computer not found." }, 404);
     return path === "/logins" ? loginPage(state) : loginFragment(state);
@@ -152,9 +170,9 @@ async function route(request: Request, env: Env, adminKey: string): Promise<Resp
     const result = await owner.loginCommand(daemon, tool, action, flow);
     return json(result.error ? { error: result.error } : { ok: true }, result.status);
   }
-  if (path === "/notifications" && method === "GET") return signedIn ? notificationPage() : signedOutPage();
+  if (path === "/notifications" && method === "GET") return signedIn ? notificationPage() : accessUi.signedOut();
   if (path === "/loadout" && method === "GET") {
-    if (!signedIn) return signedOutPage();
+    if (!signedIn) return accessUi.signedOut();
     const state = await owner.loadoutState(url.searchParams.get("daemon"));
     return state ? loadoutPage(state) : messagePage("Computer not found", "No paired computer has that id.", 404);
   }
@@ -170,7 +188,7 @@ async function route(request: Request, env: Env, adminKey: string): Promise<Resp
     if (path === "/api/push/subscribe") {
       const parsed = PushRegistration.safeParse(raw);
       if (!parsed.success) return json({ error: "Send a valid browser notification subscription and preferences." }, 400);
-      try { await owner.pushRegister(parsed.data, url.origin); } catch { return json({ error: "Could not save this device. Its subscription may have expired or the device limit was reached." }, 400); }
+      try { await owner.pushRegister(parsed.data, url.origin, session!); } catch { return json({ error: "Could not save this device. Its subscription may have expired or the device limit was reached." }, 400); }
       return json({ ok: true });
     }
     const parsed = PushLookup.safeParse(raw);
@@ -187,9 +205,9 @@ async function route(request: Request, env: Env, adminKey: string): Promise<Resp
     if (!daemon || !job) return json({ error: "Pass daemon and job." }, 400);
     return json(await owner.events(daemon, job));
   }
-  if (path === "/pair" && method === "GET") return signedIn ? pairPage() : signedOutPage();
+  if (path === "/pair" && method === "GET") return signedIn ? pairPage() : accessUi.signedOut();
   if (path === "/pair" && method === "POST") {
-    if (!signedIn) return signedOutPage();
+    if (!signedIn) return accessUi.signedOut();
     if (!sameOrigin(request)) return messagePage("This request didn't come from Pitwall", "Type the code again.", 403);
     const code = String((await request.formData().catch(() => null))?.get("code") ?? "");
     const approval = await owner.approvePairing(code);
@@ -250,8 +268,10 @@ async function loadoutApi(request: Request, url: URL, owner: DurableObjectStub<O
 async function readJson(request: Request, limit: number): Promise<{ raw: unknown } | { refused: Response }> {
   const tooLarge = { refused: json({ error: "Request too large" }, 413) };
   if (Number(request.headers.get("content-length")) > limit) return tooLarge;
-  const bytes = await request.arrayBuffer();
-  if (bytes.byteLength > limit) return tooLarge;
+  const reader=request.body?.getReader();
+  const parts: Uint8Array[]=[];let size=0;
+  if(reader)try {while(true){const {done,value}=await reader.read();if(done)break;size+=value.byteLength;if(size>limit){await reader.cancel();return tooLarge}parts.push(value)}}catch{return {raw:undefined}}
+  const bytes=new Uint8Array(size);let offset=0;for(const part of parts){bytes.set(part,offset);offset+=part.byteLength}
   try {
     return { raw: JSON.parse(new TextDecoder().decode(bytes)) as unknown };
   } catch {
@@ -264,7 +284,7 @@ async function readJson(request: Request, limit: number): Promise<{ raw: unknown
 const cookieName = (url: URL) => (url.protocol === "https:" ? "__Host-pitwall" : "pitwall_session");
 
 const sessionCookie = (url: URL, session: string) =>
-  `${cookieName(url)}=${session}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${90 * 86400}${url.protocol === "https:" ? "; Secure" : ""}`;
+  `${cookieName(url)}=${session}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${IDLE / 1000}${url.protocol === "https:" ? "; Secure" : ""}`;
 
 const clearCookie = (url: URL) =>
   `${cookieName(url)}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0${url.protocol === "https:" ? "; Secure" : ""}`;
@@ -282,4 +302,65 @@ function readSession(request: Request, url: URL): string | null {
 function sameOrigin(request: Request): boolean {
   const origin = request.headers.get("origin");
   return origin !== null && origin === new URL(request.url).origin;
+}
+
+function deviceName(request: Request, standalone=false): string {
+  const ua=request.headers.get('user-agent')??'';
+  const platform=/iPhone/.test(ua)?'iPhone':/iPad/.test(ua)?'iPad':/Android/.test(ua)?'Android':/Macintosh/.test(ua)?'Mac':/Windows/.test(ua)?'Windows':'Linux / other';
+  const browser=standalone?'Home Screen app':/Edg\//.test(ua)?'Edge':/Firefox\//.test(ua)?'Firefox':/Chrome\//.test(ua)?'Chrome':/Safari\//.test(ua)?'Safari':'Browser';
+  return `${platform} · ${browser}`;
+}
+async function accessApi(request: Request,url: URL,owner: DurableObjectStub<Owner>,adminKey: string): Promise<Response> {
+  const session=readSession(request,url), signedIn=session!==null&&await owner.sessionValid(session);
+  const path=url.pathname.slice('/api/access/'.length);
+  if(path==='state'&&request.method==='GET')return signedIn?json(await owner.accessState(session!)):json({error:'Sign in first.'},401);
+  if(request.method!=='POST')return json({error:'Method not allowed'},405);
+  if(!sameOrigin(request))return json({error:'Bad origin'},403);
+  const body=await readJson(request,2048);if('refused' in body)return body.refused;
+  if(['start','claim','recover'].includes(path)){
+    const { sha256Hex }=await import('./util.ts');
+    // CF-Connecting-IP is set by Cloudflare. Local callers share a bounded test bucket.
+    if(!await owner.accessLimit(path+':'+await sha256Hex(request.headers.get('cf-connecting-ip')??'local')))return json({error:'Too many attempts. Try again in a minute.'},429);
+  }
+  if(path==='recover'){
+    const parsed=AccessRecover.safeParse(body.raw);
+    if(!parsed.success||!safeEqual(parsed.data.key,adminKey))return json({error:'Recovery was not authorized. Deploy a newly generated key and try again.'},403);
+    const token=await owner.accessRecover(parsed.data.key,parsed.data.request);
+    return token?json({url:`${url.origin}/auth/${token.token}`,expiresAt:token.expiresAt}):json({error:'Recovery was not authorized. Deploy a newly generated key and try again.'},403);
+  }
+  if(path==='start'){
+    const parsed=AccessStart.safeParse(body.raw);if(!parsed.success)return json({error:'Invalid device request.'},400);
+    if(parsed.data.renew&&!signedIn)return json({error:'Sign in before renewing.'},401);
+    const result=await owner.accessStart(parsed.data.request,deviceName(request,parsed.data.standalone),parsed.data.renew?session:null);
+    return result?json(result,201):json({error:'Start a new request or try again in a minute.'},429);
+  }
+  if(path==='claim'){
+    const parsed=AccessClaim.safeParse(body.raw);if(!parsed.success)return json({error:'Invalid claim.'},400);
+    const result=await owner.accessClaim(parsed.data.claim,session);
+    const headers: Record<string,string>=result.state==='done'&&result.session?{'set-cookie':sessionCookie(url,result.session)}:{};
+    return json({state:result.state,...(result.state==='done'?{renewed:result.renewed}:{})},200,headers);
+  }
+  if(!signedIn||!session)return json({error:'Sign in first.'},401);
+  if(path==='touch'){
+    const until=await owner.accessTouch(session);return until?json({ok:true},200,{'set-cookie':sessionCookie(url,session)}):json({error:'Sign in again.'},401);
+  }
+  if(path==='link'){
+    const parsed=AccessLink.safeParse(body.raw);if(!parsed.success)return json({error:'Invalid request.'},400);
+    const token=await owner.accessLink(session,parsed.data.request);if(!token)return json({error:'Create a new link or try again in a minute.'},429);
+    const target=`${url.origin}/auth/${token.token}`;return json({url:target,qr:accessUi.qrSvg(target),expiresAt:token.expiresAt});
+  }
+  if(path==='review'){
+    const parsed=AccessReview.safeParse(body.raw);if(!parsed.success)return json({error:'Enter a valid code.'},400);
+    const result=await owner.accessReview(session,parsed.data.code);return result?json(result):json({error:'No matching request. Check the code, expiry, and use a different signed-in device for renewal.'},400);
+  }
+  if(path==='approve'){
+    const parsed=AccessApprove.safeParse(body.raw);if(!parsed.success)return json({error:'Invalid request.'},400);
+    return await owner.accessApprove(session,parsed.data.code,parsed.data.deny)?json({ok:true}):json({error:'This request cannot be approved. Start again.'},409);
+  }
+  if(path==='revoke'){
+    const parsed=AccessRevoke.safeParse(body.raw);if(!parsed.success)return json({error:'Invalid device.'},400);
+    await owner.accessRevoke(session,parsed.data.id);return json({ok:true});
+  }
+  if(path==='everywhere'){await owner.accessRevokeAll(session);return json({ok:true},200,{'set-cookie':clearCookie(url)});}
+  return json({error:'Not found'},404);
 }

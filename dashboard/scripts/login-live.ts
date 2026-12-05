@@ -1,3 +1,4 @@
+import { ownerLink } from './dev.ts';
 // P13: a real daemon and a fresh container with no login volumes.
 // Run: node dashboard/scripts/login-live.ts --container pitwall-p13-check
 // The owner completes the device sign-in on a phone. Leave this running through the check.
@@ -40,7 +41,7 @@ const flow=await run('docker',['exec',container,'node','--input-type=module','-e
 await command('cancel',flow.stdout.trim());
 await until('cancel removes code',async()=>{const html=await (await api('/api/logins/view?daemon='+daemon)).text();return !html.includes('device-code')&&html.includes('canceled')?true:undefined});
 console.log('PASS cancel clears the device code');
-const browser=await fetch(origin+'/api/sign-in-link',{method:'POST',headers:{authorization:`Bearer ${admin}`}}).then(r=>r.json()) as {url:string};
+const browser=await ownerLink(origin,cookie);
 writeFileSync('/tmp/pitwall-p13-review.json',JSON.stringify({origin,browserLink:browser.url,daemon,container,dir}),{mode:0o600});
 console.log(`READY ${origin}/logins?daemon=${daemon}`);
 console.log('Use Sign in on phone in the review page, finish on the phone, and leave this check running.');

@@ -129,3 +129,10 @@ export async function approve(origin: string, cookie: string, code: string): Pro
 export function percentile(sorted: readonly number[], p: number): number {
   return sorted[Math.min(sorted.length - 1, Math.ceil((p / 100) * sorted.length) - 1)] ?? NaN;
 }
+
+/** A signed-in owner, rather than the retired installation key, grants another browser access. */
+export async function ownerLink(origin: string, cookie: string): Promise<{url:string}> {
+  const result=await fetch(origin+'/api/access/link',{method:'POST',headers:{origin,cookie,'content-type':'application/json'},body:JSON.stringify({request:crypto.randomUUID()})});
+  if(!result.ok)throw new Error('Could not create owner review link');
+  return await result.json() as {url:string};
+}

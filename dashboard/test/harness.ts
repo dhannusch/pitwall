@@ -19,13 +19,19 @@ export async function startDashboard(): Promise<Dashboard> {
 export const ownerStorage = (dashboard: Dashboard) =>
   dashboard.server.getWorker().getDurableObjectStorage("OWNER", { name: "owner" });
 
+const sessions = new Map<string,string>();
+
 /** Signs in the way a browser does and returns the session cookie. */
 export async function signIn(origin: string): Promise<string> {
-  const made = await fetch(`${origin}/api/sign-in-link`, { method: "POST", headers: { authorization: `Bearer ${ADMIN_KEY}` } });
+  const existing=sessions.get(origin);
+  const made = existing
+    ? await fetch(`${origin}/api/access/link`, {method:'POST',headers:{origin,cookie:existing,'content-type':'application/json'},body:JSON.stringify({request:crypto.randomUUID()})})
+    : await fetch(`${origin}/api/sign-in-link`, { method: "POST", headers: { authorization: `Bearer ${ADMIN_KEY}` } });
   const { url } = (await made.json()) as { url: string };
   const res = await fetch(url, { method: "POST", headers: { origin }, redirect: "manual" });
   const cookie = res.headers.getSetCookie()[0]?.split(";")[0];
   if (res.status !== 303 || cookie === undefined) throw new Error(`sign-in failed with ${res.status}`);
+  if(!existing)sessions.set(origin,cookie);
   return cookie;
 }
 
@@ -58,7 +64,7 @@ export function upgradeStatus(origin: string, headers: Record<string, string>): 
         connection: "Upgrade",
         upgrade: "websocket",
         "sec-websocket-version": "13",
-        "sec-websocket-key": "dGhlIHNhbXBsZSBub25jZQ==",
+        "sec-websocket-key": Buffer.from(crypto.getRandomValues(new Uint8Array(16))).toString("base64"),
         ...headers,
       },
     });

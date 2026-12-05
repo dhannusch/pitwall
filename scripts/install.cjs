@@ -74,6 +74,7 @@ async function installPitwall({ accountId, request, workerName = 'pitwall', rele
   // After upload, errors become a recoverable result. Never lose the saved admin key on retry.
   let signInUrl = null;
   let pending = null;
+  let bootstrapClosed = false;
   try {
     result(await request('POST', `${base}/scripts/${workerName}/subdomain`, { enabled: true, previews_enabled: false }), 'Enabled dashboard address');
     if (adminKey) {
@@ -82,6 +83,7 @@ async function installPitwall({ accountId, request, workerName = 'pitwall', rele
         try {
           const response = await fetch(`${origin}/api/sign-in-link`, { method: 'POST', redirect: 'error',
             headers: { authorization: `Bearer ${adminKey}` }, signal: AbortSignal.timeout(Math.min(10000, Math.max(1, until - Date.now()))) });
+          if (response.status === 403 && (await response.json()).code === 'bootstrap-disabled') { bootstrapClosed = true; break; }
           if (response.ok) {
             const data = await response.json();
             const url = new URL(data.url);
@@ -92,7 +94,7 @@ async function installPitwall({ accountId, request, workerName = 'pitwall', rele
         if (Date.now() < until) await new Promise(resolve => setTimeout(resolve, Math.min(3000, until - Date.now())));
       }
     }
-    if (!signInUrl && adminKey) pending = 'The Worker is installed. Retry with the same saved admin key when the address is ready.';
+    if (!signInUrl && adminKey && !bootstrapClosed) pending = 'The Worker is installed. Retry with the same saved admin key when the address is ready.';
   } catch { pending = 'The Worker was uploaded. Retry with the same name and saved admin key to finish enabling its address.'; }
   return { fresh: !existing, dashboard_url: origin, mcp_url: `${origin}/mcp`, version: manifest.version,
     sign_in_url: signInUrl, pending, steps };

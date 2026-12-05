@@ -1,17 +1,16 @@
+import { AccessStore } from "./access/store.ts";
 import { Mcp } from "./mcp/index.ts";
 import { PushStore } from "./push/store.ts";
 import { z } from "zod";
 import { DurableObject } from "cloudflare:workers";
-import { emptyLoadout, parseDaemonMessage, parseTranscriptFrame, type LoginFlow, type Tool, type DashboardMessage, type ItemKey, type Loadout, type Resolution, type Worker } from "@pitwall/protocol";
-import { bearer, json, normalizeCode, randomCode, randomToken, sha256Hex } from "./util.ts";
+import { PushRegistration, emptyLoadout, parseDaemonMessage, parseTranscriptFrame, type LoginFlow, type Tool, type DashboardMessage, type ItemKey, type Loadout, type Resolution, type Worker } from "@pitwall/protocol";
+import { safeEqual, bearer, json, normalizeCode, randomCode, randomToken, sha256Hex } from "./util.ts";
 
 export interface Env {
   OWNER: DurableObjectNamespace<Owner>;
   PITWALL_ADMIN_KEY?: string;
 }
 
-const SIGN_IN_TTL_MS = 30 * 60_000;
-const SESSION_TTL_MS = 90 * 24 * 3600_000;
 const PAIRING_TTL_MS = 10 * 60_000;
 const OPEN_PAIRINGS = 10;
 const DAY_MS = 24 * 3600_000;
@@ -115,12 +114,17 @@ export class Owner extends DurableObject<Env> {
   readonly #sql: SqlStorage;
   readonly #push: PushStore;
   readonly #mcp: Mcp;
+  #access!: AccessStore;
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
     this.#sql = ctx.storage.sql;
     this.#sql.exec(SCHEMA);
     this.#push = new PushStore(this.#sql);
+    ctx.blockConcurrencyWhile(async () => {
+      this.#access = new AccessStore(this.#sql, fn => ctx.storage.transactionSync(fn), await sha256Hex(env.PITWALL_ADMIN_KEY ?? ''));
+      await this.#schedulePush();
+    });
     this.#mcp = new Mcp({sql:this.#sql, session:async request=>{
       const url=new URL(request.url),name=url.protocol==='https:'?'__Host-pitwall':'pitwall_session';
       const token=(request.headers.get('cookie')??'').split(';').map(part=>part.trim().split('=')).find(part=>part[0]===name)?.[1];
@@ -139,50 +143,32 @@ export class Owner extends DurableObject<Env> {
 
   // ---- sign-in ----------------------------------------------------------------
 
-  async createSignInLink(): Promise<string> {
-    const token = randomToken(24);
-    this.#sql.exec(
-      "INSERT INTO sign_in_links (token_hash, expires_at) VALUES (?, ?)",
-      await sha256Hex(token),
-      Date.now() + SIGN_IN_TTL_MS,
-    );
-    return token;
+  async createSignInLink(): Promise<string | null> { return this.#access.bootstrap(this.env.PITWALL_ADMIN_KEY ?? ''); }
+  async signInLinkLive(token: string): Promise<boolean> { return this.#access.linkLive(await sha256Hex(token)); }
+  async redeemSignInLink(token: string, name = 'Browser') {
+    const kind=this.#access.one<{kind:string}>('SELECT kind FROM access_links WHERE hash = ?',await sha256Hex(token))?.kind;
+    const session = await this.#access.redeem(token, name);
+    await this.#schedulePush(); return session ? {session,recovered:kind==='recovery'} : null;
   }
-
-  #signInLinkLive(hash: string): boolean {
-    const link = this.#one<{ expires_at: number; used_at: number | null }>(
-      "SELECT expires_at, used_at FROM sign_in_links WHERE token_hash = ?",
-      hash,
-    );
-    return link !== null && link.used_at === null && link.expires_at > Date.now();
+  async sessionValid(session: string): Promise<boolean> { return !!this.#access.live(await sha256Hex(session)); }
+  async endSession(session: string): Promise<void> { this.#access.revoke(await sha256Hex(session)); this.#closeExpiredViewers(); }
+  async accessLimit(id: string): Promise<boolean> { return this.#access.limit(id, id.startsWith('claim:')?120:10, 60_000); }
+  async accessState(session: string) {
+    const hash = await sha256Hex(session); if (!this.#access.live(hash)) return null;
+    this.#access.warnings(); await this.#schedulePush();
+    return { devices: this.#access.devices(hash), notices: this.#access.notices(hash) };
   }
-
-  /** Whether a link would still sign in, without spending it. */
-  async signInLinkLive(token: string): Promise<boolean> {
-    return this.#signInLinkLive(await sha256Hex(token));
-  }
-
-  /** Spends a one-time link and returns a new session token, or null. */
-  async redeemSignInLink(token: string): Promise<string | null> {
-    const hash = await sha256Hex(token);
-    const session = randomToken(32);
-    const sessionHash = await sha256Hex(session);
-    if (!this.#signInLinkLive(hash)) return null;
-    const now = Date.now();
-    this.#sql.exec("UPDATE sign_in_links SET used_at = ? WHERE token_hash = ?", now, hash);
-    this.#sql.exec("INSERT INTO sessions (id_hash, expires_at) VALUES (?, ?)", sessionHash, now + SESSION_TTL_MS);
-    this.#sql.exec("DELETE FROM sign_in_links WHERE expires_at < ?", now - DAY_MS);
-    this.#sql.exec("DELETE FROM sessions WHERE expires_at < ?", now);
-    return session;
-  }
-
-  async sessionValid(session: string): Promise<boolean> {
-    const row = this.#one<{ expires_at: number }>("SELECT expires_at FROM sessions WHERE id_hash = ?", await sha256Hex(session));
-    return row !== null && row.expires_at > Date.now();
-  }
-
-  async endSession(session: string): Promise<void> {
-    this.#sql.exec("DELETE FROM sessions WHERE id_hash = ?", await sha256Hex(session));
+  async accessTouch(session: string) { const until=this.#access.touch(await sha256Hex(session)); await this.#schedulePush(); return until; }
+  async accessLink(session: string, request: string) { const token=await this.#access.makeLink(session,request);return token?{token,expiresAt:this.#access.one<{expires_at:number}>('SELECT expires_at FROM sign_in_links WHERE token_hash = ?',await sha256Hex(token))!.expires_at}:null; }
+  async accessRecover(key: string, request: string) { if(!safeEqual(key,this.env.PITWALL_ADMIN_KEY??''))return null; const token=await this.#access.recover(key,request); this.#closeExpiredViewers(); await this.#schedulePush(); return token?{token,expiresAt:this.#access.one<{expires_at:number}>('SELECT expires_at FROM sign_in_links WHERE token_hash = ?',await sha256Hex(token))!.expires_at}:null; }
+  async accessStart(request: string, name: string, target: string|null) { return this.#access.start(request,name,target); }
+  async accessReview(session: string, code: string) { return this.#access.review(session,code); }
+  async accessApprove(session: string, code: string, deny: boolean) { return this.#access.approve(session,code,deny); }
+  async accessClaim(claim: string, session: string|null) { const result=await this.#access.claim(claim,session); await this.#schedulePush(); return result; }
+  async accessRevoke(session: string, id: string) { if (!await this.sessionValid(session)) return false; this.#access.revoke(id); this.#closeExpiredViewers(); return true; }
+  async accessRevokeAll(session: string) { if (!await this.sessionValid(session)) return false; this.#access.revokeAll(); this.#closeExpiredViewers(); return true; }
+  #closeExpiredViewers(): void {
+    for (const ws of this.ctx.getWebSockets('viewer')) { const view=this.#viewer(ws); if(view&&!this.#access.live(view.sessionHash)){this.#closeReader(view);ws.close(1008,'Signed out');} }
   }
 
   // ---- pairing ----------------------------------------------------------------
@@ -310,7 +296,7 @@ export class Owner extends DurableObject<Env> {
   }
 
   #viewerLive(view: Viewer): boolean {
-    return (this.#one<{ expires_at: number }>("SELECT expires_at FROM sessions WHERE id_hash = ?", view.sessionHash)?.expires_at ?? 0) > Date.now();
+    return !!this.#access.live(view.sessionHash);
   }
 
   #closeReader(view: Viewer): void {
@@ -501,7 +487,13 @@ export class Owner extends DurableObject<Env> {
   }
 
   async pushKey(origin: string) { return { publicKey: (await this.#push.key(origin)).publicKey }; }
-  async pushRegister(raw: unknown, origin: string) { await this.#push.register(raw, origin); }
+  async pushRegister(raw: unknown, origin: string, session: string) {
+    const hash=await sha256Hex(session); if(!this.#access.live(hash))throw new Error('Signed out');
+    await this.#push.register(raw, origin);
+    const id=await sha256Hex(PushRegistration.parse(raw).subscription.endpoint);
+    if(!this.#access.live(hash)){await this.#push.removeId(id);throw new Error('Signed out');}
+    this.#sql.exec('INSERT INTO access_push VALUES (?,?) ON CONFLICT(subscription) DO UPDATE SET session = excluded.session',id,hash);
+  }
   pushHealth() { return this.#push.health(); }
   async pushStatus(endpoint: string) { return this.#push.status(endpoint); }
   async pushRemove(endpoint: string) { await this.#push.remove(endpoint); }
@@ -512,10 +504,20 @@ export class Owner extends DurableObject<Env> {
   }
 
   async #schedulePush(): Promise<void> {
+    if(!this.#access)return;
+    this.#access.warnings();
+    for(const notice of this.#access.pendingNotices()) {
+      for(const target of this.#access.all<{subscription:string;session:string}>('SELECT * FROM access_push')) {
+        if(this.#access.live(target.session) && (!notice.target || notice.target===target.session) && notice.exclude!==target.session) this.#push.security(notice,target.subscription);
+      }
+      this.#sql.exec('UPDATE access_notices SET queued = 1 WHERE id = ?',notice.id);
+    }
     const deadlines = this.#all<{ data: string }>("SELECT data FROM login_flows").flatMap(row => {
       const flow = JSON.parse(row.data) as LoginFlow;
       return flow.state === "waiting" ? [new Date(flow.expiresAt).getTime()] : flow.state === "starting" ? [new Date(flow.at).getTime() + 35_000] : [];
     });
+    const accessDeadline=this.#access.next();
+    if(accessDeadline!==undefined)deadlines.push(accessDeadline);
     const push = this.#push.next();
     if (push !== undefined) deadlines.push(push);
     if (!deadlines.length) return;
@@ -525,6 +527,9 @@ export class Owner extends DurableObject<Env> {
   }
 
   override async alarm(): Promise<void> {
+    this.#access.warnings();
+    this.#closeExpiredViewers();
+    await this.#schedulePush();
     for (const row of this.#all<{ daemon: string }>("SELECT DISTINCT daemon FROM login_flows")) this.#expireLoginFlows(row.daemon);
     await this.#push.deliver();
     await this.#schedulePush();

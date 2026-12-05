@@ -33,7 +33,7 @@ describe("sign-in", () => {
     const page = await get("/", { cookie });
     expect(page.status).toBe(200);
     expect(page.headers.get("content-security-policy")).toContain("script-src 'nonce-");
-    expect(page.headers.get("referrer-policy")).toBe("same-origin");
+    expect(page.headers.get("referrer-policy")).toBe("strict-origin");
     expect(await page.text()).toContain("Job monitor");
     const fragment = await get("/api/floor", { cookie });
     expect(fragment.headers.get("cache-control")).toBe("no-store");
@@ -43,11 +43,11 @@ describe("sign-in", () => {
     const asked = (key: string) => fetch(`${origin}/api/sign-in-link`, { method: "POST", headers: { authorization: `Bearer ${key}` } });
     expect((await asked("not-the-admin-key-at-all-0000")).status).toBe(401);
     expect((await fetch(`${origin}/api/sign-in-link`, { method: "POST" })).status).toBe(401);
-    expect((await asked(ADMIN_KEY)).status).toBe(200);
+    expect((await asked(ADMIN_KEY)).status).toBe(403);
   });
 
   it("spends a link once, only on a press from Pitwall's own page", async () => {
-    const made = await fetch(`${origin}/api/sign-in-link`, { method: "POST", headers: { authorization: `Bearer ${ADMIN_KEY}` } });
+    const made = await fetch(`${origin}/api/access/link`, { method: "POST", headers: { origin, cookie, "content-type": "application/json" }, body: JSON.stringify({request:crypto.randomUUID()}) });
     const { url } = (await made.json()) as { url: string };
     const press = (headers: Record<string, string>) => fetch(url, { method: "POST", headers, redirect: "manual" });
 
@@ -107,7 +107,7 @@ describe("pairing", () => {
   it("refuses a code no daemon asked for", async () => {
     const res = await approve(origin, cookie, "ZZZZ-ZZZZ");
     expect(res.status).toBe(400);
-    expect(await res.text()).toContain("No computer is waiting");
+    expect(await res.text()).toContain("No worker computer is waiting");
   });
 });
 

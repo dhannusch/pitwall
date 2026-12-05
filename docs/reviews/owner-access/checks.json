@@ -1,0 +1,40 @@
+{
+  "date": "2026-12-05",
+  "node": "24.4.1",
+  "typecheck": "passed",
+  "standardTests": {
+    "protocol": 57,
+    "daemon": 325,
+    "dashboard": 90,
+    "total": 472
+  },
+  "followUpNonceChecks": 14,
+  "releaseChecks": 7,
+  "docs": "passed",
+  "build": "passed",
+  "changedFileSecretScan": "passed",
+  "browser": [
+    "one-use sign-in",
+    "Devices shell",
+    "QR link creation",
+    "renewal code creation",
+    "Frost and Night",
+    "phone layout",
+    "centered button labels and matching padding"
+  ],
+  "cloudflareSteps": "verified read-only in live dashboard",
+  "pending": [
+    "owner review of final navigation and recovery copy",
+    "migration notification re-enable acceptance",
+    "authorized push and PR",
+    "owner-approved merge and new release"
+  ],
+  "productionChanged": false,
+  "phoneAcceptance": {
+    "homeScreenSignIn": "owner confirmed",
+    "threeSecurityAlerts": "owner confirmed receipt",
+    "notificationOpenRefresh": "verified idle extended, hard unchanged",
+    "renewal": "owner confirmed; server verified 179-day staggered period",
+    "cloudflareRecovery": "owner completed; server verified redeemed recovery link and old sessions/subscriptions revoked"
+  }
+}

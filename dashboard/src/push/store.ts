@@ -99,6 +99,15 @@ export class PushStore {
     }
   }
 
+  security(notification: PushNotification, subscription: string): void {
+    const id=JSON.stringify([subscription,notification.id]); const now=Date.now();
+    this.sql.exec("INSERT INTO push_deliveries (id,subscription,data,next_at,expires_at) VALUES (?,?,?,?,?) ON CONFLICT DO NOTHING",id,subscription,JSON.stringify({category:'security',notification}),now,now+3600_000);
+  }
+  async removeId(id: string): Promise<void> {
+    this.sql.exec('DELETE FROM push_deliveries WHERE subscription = ?',id);
+    this.sql.exec('DELETE FROM push_subscriptions WHERE id = ?',id);
+  }
+
   async test(endpoint: string): Promise<boolean> {
     const id = await sha256Hex(endpoint);
     if (!this.#one("SELECT id FROM push_subscriptions WHERE id = ?", id)) return false;

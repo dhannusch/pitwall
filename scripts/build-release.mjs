@@ -18,7 +18,7 @@ await build({
   packages: 'bundle', legalComments: 'eof',
 });
 await chmod(`${out}/package/cli/main.js`, 0o755);
-const workerLicenses = (await Promise.all(['LICENSE', 'dashboard/src/ui/floor/assets/sora-LICENSE.txt', 'dashboard/src/ui/floor/assets/geist-LICENSE.txt', 'node_modules/zod/LICENSE'].map(path => readFile(path, 'utf8')))).join('\n\n');
+const workerLicenses = (await Promise.all(['LICENSE', 'dashboard/src/ui/floor/assets/sora-LICENSE.txt', 'dashboard/src/ui/floor/assets/geist-LICENSE.txt', 'node_modules/zod/LICENSE', 'third_party/licenses/qrcode-generator-MIT.txt', 'third_party/licenses/heroicons-MIT.txt'].map(path => readFile(path, 'utf8')))).join('\n\n');
 await writeFile(`${out}/LICENSES.txt`, workerLicenses);
 await copyFile('THIRD_PARTY_NOTICES.md', `${out}/THIRD_PARTY_NOTICES.md`);
 await build({ banner: { js: `/*! Bundled project, font and dependency licenses:\n${workerLicenses.replaceAll('*/', '* /')}\n*/` }, entryPoints: ['dashboard/src/index.ts'], outfile: `${out}/pitwall.js`, bundle: true,

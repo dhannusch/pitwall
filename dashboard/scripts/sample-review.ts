@@ -1,3 +1,4 @@
+import { ownerLink } from './dev.ts';
 // Runs the real dashboard locally with sample data for browser review. No CLI runs and nothing is deployed.
 // One paired computer streams sample jobs, a thread and a transcript, and answers Loadout saves.
 // A second paired computer stays offline.
@@ -182,7 +183,7 @@ const saved = await fetch(`${origin}/api/loadout/save`, { method: "POST", header
   body: JSON.stringify({ daemon: online.daemonId, base: 0, loadout, restore: [] }) });
 if (!saved.ok) throw new Error(`saving the sample loadout failed with ${saved.status}`);
 
-const { url } = await (await fetch(origin + "/api/sign-in-link", { method: "POST", headers: { authorization: `Bearer ${adminKey}` } })).json() as { url: string };
+const { url } = await ownerLink(origin,cookie);
 console.log(JSON.stringify({ origin, signIn: url, job: `${origin}/job?daemon=${encodeURIComponent(online.daemonId)}&job=job-188`, loadout: `${origin}/loadout?daemon=${encodeURIComponent(online.daemonId)}` }));
 await new Promise<void>(resolve => { process.once("SIGINT", resolve); process.once("SIGTERM", resolve); });
 stopping = true;

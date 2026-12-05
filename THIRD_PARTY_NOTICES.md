@@ -19,3 +19,11 @@ The Claude Code and Codex PNGs identify the tools and come unchanged from their 
 Follow the applicable vendor guidelines when reusing product artwork: [Claude Code legal and compliance](https://code.claude.com/docs/en/legal-and-compliance) and [OpenAI brand guidelines](https://openai.com/brand/). Pitwall does not imply affiliation or endorsement.
 
 The Pitwall symbol is original project artwork. The README logo files and screenshots are described in [docs/images/README.md](docs/images/README.md).
+
+## QR codes
+
+The dashboard bundles qrcode-generator 2.0.4 by Kazuhiko Arase, licensed under MIT. Its [upstream MIT license](third_party/licenses/qrcode-generator-MIT.txt) is included in the dashboard release LICENSES.txt and bundle banner. Source: [qrcode-generator](https://github.com/kazuhikoarase/qrcode-generator).
+
+## Settings icon
+
+The settings gear is Heroicons cog-6-tooth by Tailwind Labs, Inc., under the [MIT license](third_party/licenses/heroicons-MIT.txt). Its upstream source is recorded in dashboard/src/ui/material/icons.ts. The dashboard release includes the license in LICENSES.txt and its bundle banner.

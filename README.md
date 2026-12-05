@@ -55,6 +55,8 @@ Use **Node.js 22.18 or later**, npm and Git on macOS or Linux. Native Windows is
 
 **Early preview:** installation passed live checks with a fresh container and the owner's Cloudflare account. The final smoke test on the real Grok Bot computer is still pending P16. See the [build plan](docs/PLAN.md) and [known limitations](docs/GETTING_STARTED.md#current-limitations).
 
+Owner device sign-in and recovery are being improved for the next dashboard release. See the [upcoming device-access flow](docs/INSTALLATION.md#owner-device-access-in-the-next-dashboard-release). The published 0.1.0 dashboard still uses its original sign-in flow.
+
 ## Develop from source
 
 Clone the source and check it locally:
