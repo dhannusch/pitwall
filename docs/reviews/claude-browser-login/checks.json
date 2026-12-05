@@ -42,7 +42,7 @@
     "publicEncryptionKeyLength": 87,
     "cancelAccepted": true,
     "anonymousRouteProtected": true,
-    "ownerSignIn": "pending",
+    "ownerSignIn": "passed and approved by owner",
     "installedCliMatchesCheckedBuild": true,
     "completionRouteRejectsAnonymousRequests": true,
     "deployedVersion": "eb4d8331-be28-4888-9a6b-f820fe4d8eac"
@@ -58,5 +58,23 @@
     "enabledWithText": true,
     "disabledAfterClearing": true,
     "verifiedInBrowser": true
+  },
+  "release": {
+    "version": "0.2.1",
+    "sourceCommit": "b90b683f43c6c1964f1fd6c983f4cbdb93db5756",
+    "workflow": "https://github.com/dhannusch/pitwall/actions/runs/47568663789",
+    "productionVersion": "4b83eb85-3146-4103-97ef-2edacb93840c",
+    "namespacePreserved": true,
+    "secretBindingPreserved": true,
+    "computers": 1,
+    "jobs": 5,
+    "sessions": 3,
+    "notificationSubscriptions": 1,
+    "anonymousRoutesProtected": true,
+    "registryIntegrityMatches": true,
+    "provenancePresent": true,
+    "realBotAcceptance": "pending package update and production sign-in",
+    "freshPublicInstallPassed": true,
+    "cliHelpPassed": true
   }
 }
