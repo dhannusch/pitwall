@@ -24,10 +24,8 @@
   ],
   "cloudflareSteps": "verified read-only in live dashboard",
   "pending": [
-    "owner review of final navigation and recovery copy",
-    "migration notification re-enable acceptance",
-    "authorized push and PR",
-    "owner-approved merge and new release"
+    "migration notification re-enable acceptance before production upgrade",
+    "separately approved new release and production deployment"
   ],
   "productionChanged": false,
   "phoneAcceptance": {
@@ -36,5 +34,11 @@
     "notificationOpenRefresh": "verified idle extended, hard unchanged",
     "renewal": "owner confirmed; server verified 179-day staggered period",
     "cloudflareRecovery": "owner completed; server verified redeemed recovery link and old sessions/subscriptions revoked"
+  },
+  "sourceDelivery": {
+    "pr": "https://github.com/dhannusch/pitwall/pull/9",
+    "pushApproved": true,
+    "mergeApproved": true,
+    "hostedChecks": "Node 22, Node 24 and Secret scan passed on 2035b6c; final revision tracked on PR"
   }
 }
