@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { mkdtemp, readFile, writeFile, mkdir, symlink, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 import { execFile, spawn } from 'node:child_process';
 import { promisify } from 'node:util';
 import { createRequire } from 'node:module';
@@ -131,7 +131,7 @@ test('publishing retries verify integrity and never hide registry failures', asy
   try {
     const bin = join(temp, 'bin'); await mkdir(bin);
     const fixtureNpm = join(bin, 'npm');
-    await writeFile(fixtureNpm, `#!${process.execPath}\nconst fs=require('node:fs'); if(process.argv[2]==='view'){ if(process.env.SYNTHETIC_REGISTRY_ERROR){console.log(JSON.stringify({error:{code:process.env.SYNTHETIC_REGISTRY_ERROR}}));process.exit(1)} console.log(JSON.stringify(process.env.SYNTHETIC_INTEGRITY))}else if(process.argv[2]==='publish'){fs.writeFileSync(process.env.SYNTHETIC_PUBLISH_MARKER,'published')}else{process.exit(2)}\n`, { mode: 0o755 });
+    await writeFile(fixtureNpm, `#!${process.execPath}\nconst fs=require('node:fs'); if(process.argv[2]==='view'){ if(process.env.SYNTHETIC_REGISTRY_ERROR){console.log(JSON.stringify({error:{code:process.env.SYNTHETIC_REGISTRY_ERROR}}));process.exit(1)} console.log(JSON.stringify(process.env.SYNTHETIC_INTEGRITY))}else if(process.argv[2]==='publish'){if(!require('node:path').isAbsolute(process.argv[3])){console.error('Expected an absolute tarball path');process.exit(42)}fs.writeFileSync(process.env.SYNTHETIC_PUBLISH_MARKER,'published')}else{process.exit(2)}\n`, { mode: 0o755 });
     const bytes = Buffer.from('synthetic tarball bytes, never a real package');
     await writeFile(join(temp, 'package.tgz'), bytes);
     await writeFile(join(temp, 'manifest.json'), JSON.stringify(manifest));
@@ -144,7 +144,7 @@ test('publishing retries verify integrity and never hide registry failures', asy
     await assert.rejects(exec(process.execPath, [script, temp], { env: { ...env, SYNTHETIC_INTEGRITY: 'sha512-different' } }), /different bytes/);
     await assert.rejects(exec(process.execPath, [script, temp], { env: { ...env, SYNTHETIC_REGISTRY_ERROR: 'E401' } }), /Publication was not attempted/);
     await assert.rejects(readFile(marker), { code: 'ENOENT' });
-    await exec(process.execPath, [script, temp], { env: { ...env, SYNTHETIC_REGISTRY_ERROR: 'E404' } });
+    await exec(process.execPath, [script, basename(temp)], { cwd: dirname(temp), env: { ...env, SYNTHETIC_REGISTRY_ERROR: 'E404' } });
     assert.equal(await readFile(marker, 'utf8'), 'published');
   } finally { await rm(temp, { recursive: true, force: true }); }
 });
