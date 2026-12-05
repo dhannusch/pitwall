@@ -1,0 +1,22 @@
+{
+  "version": "0.1.0",
+  "date": "2026-12-05",
+  "npm": "https://www.npmjs.com/package/@dhannusch/pitwall",
+  "githubRelease": "https://github.com/dhannusch/pitwall/releases/tag/v0.1.0",
+  "verifiedArtifactRun": "https://github.com/dhannusch/pitwall/actions/runs/47430536915",
+  "integrity": "sha512-H9sUEhxG2vaqahNcvs6OzbUvL3aBqEOH7UNqGtT6WQ7CTWchDc6cj3Hb450G3v2oiB1NtLpkFf+OxWCuNPEG5A==",
+  "publicRegistryInstallPassed": true,
+  "installedCliHelpPassed": true,
+  "initialPublishMethod": "maintainer npm CLI with browser 2FA",
+  "trustedPublisher": {
+    "configured": true,
+    "repository": "dhannusch/pitwall",
+    "workflow": "release.yml",
+    "environment": "release",
+    "permissions": [
+      "publish",
+      "stage publish"
+    ],
+    "firstAutomatedPublishVerified": false
+  }
+}

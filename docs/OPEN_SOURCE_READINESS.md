@@ -37,7 +37,7 @@ A clean scan is evidence from a detector, not a guarantee that every form of sen
 
 ## Publication and release checklist
 
-The owner approved source publication at https://github.com/dhannusch/pitwall on 2026-12-04. Private vulnerability reporting, dependency alerts, secret scanning and push protection are enabled. Hosted CI and branch protection are being verified. No npm package or dashboard release has been published.
+The owner approved source publication at https://github.com/dhannusch/pitwall on 2026-12-04. Private vulnerability reporting, dependency alerts, secret scanning and push protection are enabled. Hosted CI and branch protection are being verified. Version 0.1.0 was subsequently published on npm and GitHub Releases on 2026-12-05 with owner approval.
 
 - Source publication is authorized. Historical development metadata remains in the repository.
 - Private vulnerability reporting is enabled. The security policy points to GitHub's private reporting UI and provides a fallback request for a private channel.

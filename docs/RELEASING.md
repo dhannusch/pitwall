@@ -44,3 +44,11 @@ Run the **Release** workflow manually from `main`, supplying the tag. Leave `pub
 An already published npm version is accepted only if its integrity matches the tested tarball. Different bytes require a new version. A rerun may update the same draft's artifacts, but refuses to overwrite a published GitHub release. Review and explicitly publish the draft when ready. The `latest/download` installation URL is unavailable until then.
 
 Keep npm and GitHub release visibility in mind: a successfully published npm package is public even while the GitHub release is still a draft. Owner approval must cover both before the publishing job runs.
+
+## Initial release record
+
+Version 0.1.0 was published on 2026-12-05 with explicit owner approval. npm required the first package to exist before trusted publishing could be configured. The maintainer authenticated with the official npm CLI and browser 2FA, then uploaded the exact tarball produced by the verified GitHub release run. Its registry SHA-512 integrity matched the reviewed artifact. The GitHub dashboard release was then made public.
+
+Trusted publishing is configured for package `@dhannusch/pitwall`, repository `dhannusch/pitwall`, workflow `release.yml`, environment `release`, with publish and stage-publish permissions. The GitHub environment requires owner review and disallows administrator bypass. No npm credential was placed in GitHub Actions secrets.
+
+The first release was a manual authenticated bootstrap, so do not claim it has an OIDC provenance attestation. A successful automated publish through this trust configuration is still unverified. npm requires its first successful use within two days of configuration; if it expires, recreate the trust before the next approved release. Keep normal publication approval and the GitHub environment gate in place.

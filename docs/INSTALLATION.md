@@ -1,6 +1,6 @@
 # First-time setup
 
-Status: P15 release candidate. The setup code is available for testing from source. A public npm release and owner sign-off are still required before recommending this as a released installation path.
+Status: v0.1.0 is published on [npm](https://www.npmjs.com/package/@dhannusch/pitwall) and [GitHub Releases](https://github.com/dhannusch/pitwall/releases/tag/v0.1.0). The owner approved this setup flow and wording after live checks. The final real-agent-computer test is P16.
 
 ## What the person does
 
@@ -19,7 +19,7 @@ The owner approved this flow during P15 development. Setup does not overwrite yo
 
 ## What the installing agent does
 
-Read the [security model](../SECURITY.md#security-model). Never request, inspect or copy a coding tool's login token. Ask the person to use the tool's own sign-in flow. If a CLI is installed but signed out, setup pairs the computer and returns its dashboard sign-in page without starting a model turn. Codex can then use the existing device sign-in flow from the owner's phone. Claude may require its terminal login, as the dashboard explains. Rerun init after signing in. A successful check of Claude's local login is provisional; the test job verifies that its server actually accepts a turn.
+Read the [security model](../SECURITY.md#security-model). Never request, inspect or copy a coding tool's login token. Ask the person to use the tool's own sign-in flow. If a CLI is installed but signed out, setup pairs the computer and returns its dashboard sign-in page without starting a model turn. Codex can then use the existing device sign-in flow from any computer or phone. Claude may require its terminal login, as the dashboard explains. Rerun init after signing in. A successful check of Claude's local login is provisional; the test job verifies that its server actually accepts a turn.
 
 ### Deploy through a Cloudflare connector
 
@@ -48,11 +48,17 @@ Hash verification detects mismatched release files. It does not authenticate an 
 
 A developer can instead run [scripts/install-node.mjs](../scripts/install-node.mjs) with `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_API_TOKEN` supplied privately in the environment. It saves the admin key before making changes, under `~/.pitwall/install/<account>/<worker>.json`, mode 0600. It prints the state-file location rather than the admin key or owner sign-in link. `PITWALL_WORKER_NAME` and `PITWALL_RELEASE_BASE` select a name and approved release.
 
-The default release URL will work only after the first dashboard release is published. Until then, pass the locally built manifest and bundle to the portable installer in a controlled test environment. No account is modified simply by building the artifacts.
+The default release URL is `https://github.com/dhannusch/pitwall/releases/latest/download`. For a pinned installation, use `https://github.com/dhannusch/pitwall/releases/download/v0.1.0`. No account is modified simply by downloading or building artifacts.
 
 ### Set up the worker computer
 
-Install the tested npm tarball from the approved release. In a source checkout, build and pack it first:
+Install the published CLI:
+
+```sh
+npm install --global @dhannusch/pitwall
+```
+
+For source development only, build and pack the tested tarball:
 
 ```sh
 npm ci
@@ -67,7 +73,7 @@ Install that tarball using npm's normal local or global installation method, the
 pitwall init https://your-pitwall.example.workers.dev --worker auto
 ```
 
-The owner confirmed the package identity `@dhannusch/pitwall`. npm account authentication and trusted publisher setup are still required before publication. The command remains `pitwall` regardless of package scope.
+The package is `@dhannusch/pitwall`. Installation does not require an npm account. The command remains `pitwall` regardless of package scope.
 
 `init` returns JSON. It may return `needs-login`, `needs-loadout-review`, `test-running`, `test-needs-review`, `waiting-for-dashboard`, `needs-skill-review` or `ready`. Read `next` and follow the existing job rather than starting another one. A nonzero exit returns the usual coded error. Rerunning setup reuses its pairing and test job. It refuses a different dashboard for the same state directory. Use another `PITWALL_HOME` for a separate installation.
 
@@ -79,6 +85,6 @@ On `ready`, have the hiring agent read the returned skill path: `$PITWALL_HOME/s
 
 Run the dashboard installer against the same recognized Worker. It keeps the Owner namespace and all secret bindings. Update the CLI package through npm and restart the daemon to load the new code. Do not run two versions against the same state directory. Existing jobs and configuration are not deleted by the installer.
 
-## Remaining release checks
+## Verification
 
-The live checks passed with a fresh container, one-call connector installation and an update that preserved data. The owner explicitly chose a new Worker in the existing account instead of a clean account. Obtain final owner review of the install wording before advertising the released flow. See [the evidence](reviews/p15/README.md). Local and simulated checks alone do not establish that acceptance result. See [RELEASING.md](RELEASING.md).
+The live checks passed with a fresh container, one-call connector installation and an update that preserved data. The owner explicitly chose a new Worker in the existing account instead of a clean account. The owner approved the final install wording before release. See [the evidence](reviews/p15/README.md). Local and simulated checks alone do not establish that acceptance result. See [RELEASING.md](RELEASING.md).

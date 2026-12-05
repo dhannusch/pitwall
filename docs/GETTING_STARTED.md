@@ -1,6 +1,6 @@
 # Running Pitwall from source
 
-Pitwall is pre-release. These are developer instructions. The guided installer is a P15 release candidate; the public package and owner sign-off are still pending. The final test on the real agent computer is P16. The source includes `init`; no released npm installation command is available yet. See [the setup flow](INSTALLATION.md) for testing the built package.
+Pitwall v0.1.0 is published. These are developer instructions for running from a checkout. For normal installation, use [the setup flow](INSTALLATION.md). The final test on the real agent computer is P16.
 
 ## Requirements
 
@@ -89,7 +89,7 @@ Back up state privately and protect the computer's user account. Do not commit r
 
 ## Current limitations
 
-- The guided installer is a P15 release candidate. Live checks passed with a fresh container and an owner-approved isolated Worker. Owner sign-off and published artifacts are pending.
+- Installation passed live checks with a fresh container and an owner-approved isolated Worker. Version 0.1.0 is published; the final real-agent-computer check remains P16.
 - The final smoke test on the real Grok Bot computer is pending P16.
 - A dashboard data reset restarts Loadout revisions; recovery when the daemon holds a higher revision is not implemented.
 - A job pinning a skill package at the exact moment an apply removes it is not verified.

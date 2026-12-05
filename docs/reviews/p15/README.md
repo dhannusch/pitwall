@@ -1,6 +1,6 @@
 # P15 review evidence
 
-Status: implementation merged with owner approval in [PR #6](https://github.com/dhannusch/pitwall/pull/6). The owner agreed to the shared first-time onboarding flow. Fresh-container acceptance and final owner review of the install wording passed. The owner approved a new isolated Worker in the existing Cloudflare account instead of a clean account. Hosted Node 22 and 24 checks must pass on the final PR revision before merge. The code is merged; npm and GitHub release publication remain pending.
+Status: implementation merged with owner approval in [PR #6](https://github.com/dhannusch/pitwall/pull/6). The owner agreed to the shared first-time onboarding flow. Fresh-container acceptance and final owner review of the install wording passed. The owner approved a new isolated Worker in the existing Cloudflare account instead of a clean account. Hosted Node 22 and 24 checks must pass on the final PR revision before merge. The code is merged and version 0.1.0 is published on npm and GitHub Releases. Public installation passed.
 
 ## Implemented
 
@@ -32,10 +32,13 @@ The owner caught phone-specific Codex sign-in wording while testing on a compute
 
 ## Still required
 
-- The owner confirmed `@dhannusch/pitwall`. Authenticate npm and verify scope ownership; no npm login is configured here.
-- Configure npm trusted publishing for the reviewed package and release workflow.
+- Verify a successful automated publication through the configured trusted publisher before its first-use window expires. The initial manual bootstrap is not an OIDC provenance check.
 - Verify remote MCP card rendering in Grok Bot during P16. The owner's report of support is recorded, not treated as completed integration evidence.
 
 ## Release verification
 
 The owner approved PR #6, which merged as `c3d782f`. Source tag `v0.1.0` points to that commit. The [Release verification run](https://github.com/dhannusch/pitwall/actions/runs/47430536915) passed with publishing disabled. The produced manifest hashes and tarball package identity were checked locally. This does not mean an npm package or dashboard release has been published.
+
+## Publication
+
+With explicit owner approval, `@dhannusch/pitwall@0.1.0` was uploaded through the official npm CLI using browser 2FA, then the matching GitHub release was made public. The registry integrity matched the reviewed artifact. npm initially served metadata before the tarball; after propagation, a fresh install from the public registry and the installed CLI help both passed. The owner completed the separate 2FA confirmation for GitHub trusted publishing. `release.json` records the public links and exact configuration.

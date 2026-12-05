@@ -37,11 +37,25 @@ Pitwall is open source and self-hosted. The workers run on your computer. The da
 
 </details>
 
-## Try it from source
+## Get started
 
-**Pre-release:** the worker, dashboard and remote MCP flows are implemented and have live review evidence. The guided installer is a P15 release candidate with live install checks. Owner sign-off, package publication and the final smoke test on the real agent computer are still pending. There is no published installation command yet. See the [build plan](docs/PLAN.md) and [known limitations](docs/GETTING_STARTED.md#current-limitations).
+[Version 0.1.0](https://github.com/dhannusch/pitwall/releases/tag/v0.1.0) is available on [npm](https://www.npmjs.com/package/@dhannusch/pitwall).
 
-Use **Node.js 22.18 or later**, npm and Git. Development targets macOS and Linux. Native Windows is not verified.
+```sh
+npm install --global @dhannusch/pitwall
+```
+
+Ask your agent to follow the [setup guide](docs/INSTALLATION.md). It deploys the dashboard to your Cloudflare account, checks the installed coding tools, and walks you through pairing and sign-in. The worker computer then runs:
+
+```sh
+pitwall init https://your-pitwall.example.workers.dev
+```
+
+Use **Node.js 22.18 or later**, npm and Git on macOS or Linux. Native Windows is not verified. Real jobs use your installed Claude Code or Codex and your own login.
+
+**Early preview:** installation passed live checks with a fresh container and the owner's Cloudflare account. The final smoke test on the real Grok Bot computer is still pending P16. See the [build plan](docs/PLAN.md) and [known limitations](docs/GETTING_STARTED.md#current-limitations).
+
+## Develop from source
 
 Clone the source and check it locally:
 

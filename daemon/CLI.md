@@ -23,7 +23,7 @@ Use an HTTPS dashboard origin without credentials, extra paths or query paramete
 
 The result is JSON with `status` and a `next` instruction. `ready` includes the dashboard URL, daemon id, existing test job id, job URL and skill path. Other statuses identify a missing login, Loadout edit, running or failed test, disconnected dashboard, or edited skill. Rerunning setup resumes its state and reuses the test job, including after a lost submission response. A failed or missing recorded test is not repeated automatically.
 
-See [the setup guide](../docs/INSTALLATION.md) for the complete flow and [release status](../docs/RELEASING.md). This command is currently a P15 release candidate, not a published npm release.
+See [the setup guide](../docs/INSTALLATION.md) for the complete flow and [release status](../docs/RELEASING.md). This command is available in the published `@dhannusch/pitwall` package.
 
 ### `pitwall run <task>`
 
