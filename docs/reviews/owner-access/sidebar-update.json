@@ -1,0 +1,23 @@
+{
+  "worker": "pitwall-access-review",
+  "version": "e0899bbd-a436-4fe1-96c8-784f5bf57402",
+  "sourceBundleSha256": "951969640b4d2f1db62eaf9a1b587d25a00a89795477ace8fda8c44b8946fb4d",
+  "primaryNavigation": [
+    "Jobs",
+    "Loadout",
+    "Settings"
+  ],
+  "desktopUtilities": [
+    "Appearance",
+    "Sign out"
+  ],
+  "mobileUtilitiesHidden": true,
+  "settingsIcon": "Heroicons cog-6-tooth",
+  "cleanScreenshot": {
+    "width": 390,
+    "height": 844
+  },
+  "standardTests": 472,
+  "typecheck": "passed",
+  "productionChanged": false
+}

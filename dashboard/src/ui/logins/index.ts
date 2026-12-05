@@ -1,3 +1,4 @@
+import { noComputers } from '../material/empty.ts';
 import { z } from "zod";
 import { LoginFlow, Tool, Worker } from "@pitwall/protocol";
 import { esc } from "../floor/html.ts";
@@ -14,7 +15,7 @@ const reasons = { canceled: "Sign-in canceled.", expired: "This code expired. St
 export function renderLogins(raw: unknown): string {
   const state = State.parse(raw);
   const computer = state.daemons.find(d => d.id === state.daemon);
-  if (!computer) return '<h1>Tool sign-in</h1><section class="well signin"><h2>Pair a computer</h2><p>Connect the computer where your tools run.</p><a href="/pair">Pair a computer</a></section>';
+  if (!computer) return noComputers("Tool sign-in", "Manage Claude Code and Codex sign-ins on your computers.");
   const disabled = computer.connected ? "" : " disabled";
   return `<div data-daemon="${esc(computer.id)}"><header class="overview"><div><h1>Tool sign-in</h1><p class="lede">Logins stay with the tools on your computer.</p></div><label class="computer">Computer<select id="computer">${state.daemons.map(d => `<option value="${esc(d.id)}"${d.id === computer.id ? " selected" : ""}>${esc(d.name)}${d.connected ? "" : " · Offline"}</option>`).join("")}</select></label></header>${computer.connected ? "" : '<p class="notice">Computer offline. Showing its last known sign-in state.</p>'}<div class="signin-grid">${(["claude", "codex"] as const).map(tool => {
     const name = tool === "claude" ? "Claude Code" : "Codex";

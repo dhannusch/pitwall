@@ -87,6 +87,9 @@ main{flex:1 1 auto;min-width:0;padding:26px 32px 48px 18px}
 .brand,.topline .back-link{min-height:44px}
 .topline .back-link{display:inline-flex;align-items:center;padding-inline:4px;font-weight:500;text-decoration:none}
 
+/* Three primary destinations; setup and account controls live inside Settings. */
+.rail{width:92px}.rail-inner{width:64px}.rail-item{display:flex;flex-direction:column;gap:5px;width:52px;height:60px;min-height:60px;padding:7px 3px;font-size:11px;line-height:1.1;text-align:center}.rail-label{display:block}.rail-item{text-decoration:none}.rail-utility{height:44px;min-height:44px;justify-content:center}
+
 /* Buttons: pills with an inner highlight */
 button,select,input,textarea{font:inherit;color:inherit}
 button,.button{display:inline-flex;align-items:center;justify-content:center;gap:9px;font:500 14px/1.2 var(--sans);color:var(--text);background:var(--raised);border:1px solid var(--edge);border-radius:999px;padding:10px 18px;min-height:44px;box-shadow:var(--raised-shadow);cursor:pointer;text-decoration:none;transition:transform .12s ease,filter .15s ease}
@@ -124,6 +127,17 @@ button:disabled{opacity:.55;cursor:default;filter:none;transform:none}
 .detail-path{color:var(--muted);font:12px/1.5 var(--mono);margin-top:8px;overflow-wrap:anywhere}
 .empty-state{padding:16px;color:var(--muted);font-size:14px}
 
+/* A shared first-computer state, independent of each workspace's content surfaces. */
+.setup-page{display:grid;gap:24px}
+.setup-header h1{margin:0}
+.setup-header p{margin-top:10px;color:var(--muted);font-size:15px;line-height:1.6}
+.setup-empty{width:100%;max-width:720px;padding:28px}
+.setup-empty h2{margin:0;color:var(--text);font-size:20px;font-weight:500;line-height:1.3;letter-spacing:-.02em}
+.setup-empty>p{max-width:52ch;margin-top:10px;color:var(--muted);font-size:14px;line-height:1.6}
+.setup-actions{display:flex;margin-top:22px}
+.setup-actions .button{display:inline-flex;align-items:center;justify-content:center;text-align:center;padding:10px 18px;min-height:44px}
+@media(max-width:600px){.setup-empty{padding:22px}}
+
 /* Fields: recessed wells; toggles: a knob in a well */
 input[type="text"],input:not([type]){min-height:46px;padding:0 14px;border:0;border-radius:14px;background:var(--well);box-shadow:var(--well-shadow);color:var(--text)}
 input::placeholder{color:var(--muted);opacity:1}
@@ -156,7 +170,8 @@ dialog p{margin:8px 0 20px;color:var(--muted)}
   .app{display:block;margin:0;border-radius:0;box-shadow:none;min-height:100vh}
   .rail{position:fixed;z-index:10;left:8px;right:8px;bottom:calc(8px + env(safe-area-inset-bottom));top:auto;width:auto;height:auto;max-height:none;padding:0}
   .rail-inner{flex-direction:row;justify-content:space-around;width:auto;height:auto;padding:6px}
-  .rail-mark,.rail-rule,.rail-gap{display:none}
+  .rail-mark,.rail-rule,.rail-gap,.rail-utility{display:none}
+  .rail-item{flex:1;width:auto;min-width:0;height:56px;min-height:56px;font-size:12px;gap:5px}
   main{padding:14px 16px calc(96px + env(safe-area-inset-bottom))}
   .topline{margin-bottom:12px}
   .brand svg{display:block}

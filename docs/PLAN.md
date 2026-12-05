@@ -188,6 +188,15 @@ Every PR has the same base checks, so each section lists only what it adds.
 - [ ] **Live:** a clean Cloudflare account and a fresh container. The agent follows `AGENTS.md`, and the first job appears on the floor.
 - [ ] **Owner review:** yes, for the onboarding checklist and the install wording.
 
+## P15a. Owner device access correction
+
+Approved design: 2026-12-05. Complete before the remaining P16 phone test.
+
+- **Change:** retire bootstrap access, add approved app codes and renewal, Devices with revocation, browser-generated Cloudflare recovery keys, rolling idle sessions and staggered hard deadlines, scheduled expiry reminders and new-device alerts.
+- **Checks:** protocol boundary and state-machine tests, real workerd HTTP checks, typecheck, full tests, release build and release checks. Exercise consumed keys, concurrent redemption, expired codes, self-renewal refusal, notification ownership and revocation.
+- **Live:** isolated dashboard. On a real iPhone, approve the Home Screen app separately from Safari, enable notifications, verify new-device and expiry alerts, renew from another live device, revoke access and complete Cloudflare key rotation/recovery. Do not use the production account's owner sessions as disposable test data.
+- **Owner review:** required before landing. Deployment, merge and publication still require owner authorization. The current public 0.1.0 release does not include this correction.
+
 ## P16. Smoke test on the real Grok Bot computer
 
 - [ ] **Waits for:** P15.

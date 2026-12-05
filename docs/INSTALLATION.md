@@ -88,3 +88,19 @@ Run the dashboard installer against the same recognized Worker. It keeps the Own
 ## Verification
 
 The live checks passed with a fresh container, one-call connector installation and an update that preserved data. The owner explicitly chose a new Worker in the existing account instead of a clean account. The owner approved the final install wording before release. See [the evidence](reviews/p15/README.md). Local and simulated checks alone do not establish that acceptance result. See [RELEASING.md](RELEASING.md).
+
+## Owner device access in the next dashboard release
+
+This flow is being implemented after 0.1.0. The published 0.1.0 dashboard does not yet include Devices, code-based owner sign-in, or the recovery page below.
+
+The installing agent gives the owner the first private, one-use link. It expires after five minutes. After first sign-in, the installation key cannot create another owner link. The hiring agent keeps computer credentials only and does not need the owner recovery key.
+
+For an iPhone, open the dashboard in Safari and use Share → Add to Home Screen. Open the installed app. Choose Sign in with a device. On a signed-in device, open Devices → Approve a device, enter the code and check it matches before approving. Safari on the same phone can approve the Home Screen app. Enable notifications inside the signed-in app. Safari sign-in alone does not sign in the installed app.
+
+For another browser, open Devices on a signed-in device and create a private link or scan its QR code. Links work once and expire after five minutes. Never post one publicly.
+
+Use the app at least every 30 days. Opening it from a notification counts. Pitwall warns three days before idle expiry and two weeks before its hard deadline. Renew before that deadline with approval from another signed-in device. Each period is at most 180 days, with exact deadlines staggered so same-day setups do not all expire together.
+
+If every device is signed out, open /recover. It generates a new random key in your browser. Copy it. In the Cloudflare dashboard, choose Workers & Pages → your Worker → Settings → Runtime variables and secrets. Edit PITWALL_ADMIN_KEY, choose Rotate, paste the new key and choose Deploy. Saving a version without deploying is insufficient. These labels were checked against the live dashboard on 2026-12-05. Return to /recover and choose I deployed this key. Recovery signs out every owner device and creates one five-minute link. The key is consumed. If the link expires, generate and deploy another new key. Keep the recovery page open while working in Cloudflare. Do not paste the key into an agent chat.
+
+When upgrading an older dashboard, existing push subscriptions cannot be safely attributed to sessions. Re-enable notifications on each device after the upgrade. Devices shows this prompt. Existing paired computers, connector grants and running jobs are preserved.

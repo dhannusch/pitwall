@@ -1,0 +1,18 @@
+{
+  "origin": "https://pitwall-access-review.dhannusch.workers.dev",
+  "checkedAt": "2026-12-05T17:50:45.563Z",
+  "checks": {
+    "/api/state": 401,
+    "/api/access/state": 401,
+    "/devices": 401,
+    "/recover": 200,
+    "/device-sign-in": 200,
+    "/sign-in-expired": 410,
+    "crossOrigin": 403,
+    "bootstrapLink": "five-minute link ready, not redeemed"
+  },
+  "isolatedFromProduction": true,
+  "sourceBundleSha256": "5fb7071c40eca2f7a1bad36ce336323809e53cdc7194c55532e81473ae31bcbb",
+  "worker": "pitwall-access-review",
+  "productionChanged": false
+}

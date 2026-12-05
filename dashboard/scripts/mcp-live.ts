@@ -1,3 +1,4 @@
+import { ownerLink } from './dev.ts';
 // P14 local integration: real OAuth, the daemon link and one tiny logged-in Codex job.
 // Uses the isolated P13 container's CLI login. No credential files are read or copied.
 import { execFile, spawn } from 'node:child_process';
@@ -36,7 +37,7 @@ const retry=await rpc('tools/call',{name:'pitwall_run',arguments:{task:'Reply wi
 await until('Codex completion',async()=>{const response=await rpc('tools/call',{name:'pitwall_status',arguments:{job}});const result=response.result?.structuredContent?.result?.result;return result?.state==='completed'&&JSON.stringify(result).includes('MCP-LIVE-OK')?true:undefined},120);
 console.log('PASS real Codex job completed with MCP-LIVE-OK');
 const floor=await (await ownerFetch('/api/floor')).text();if(!floor.includes(job))throw Error('Job absent from floor');console.log('PASS job appears on the dashboard floor');
-const browser=await fetch(origin+'/api/sign-in-link',{method:'POST',headers:{authorization:'Bearer '+admin}}).then(r=>r.json()) as {url:string};
+const browser=await ownerLink(origin,cookie);
 writeFileSync('/tmp/pitwall-p14-review.json',JSON.stringify({origin,browserLink:browser.url,authorize:origin+'/oauth/authorize?'+auth,daemon,directory,job}),{mode:0o600});
 console.log('READY '+origin+'/connectors');
 console.log('PASS local live check complete. Grok custom connector check still requires the authorized public deployment.');

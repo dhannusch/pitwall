@@ -19,8 +19,8 @@ function applyView() {
     if (!candidate.hidden) section = candidate;
   }
   const status = floor.querySelector('#computer-status');
-  status.replaceChildren();
-  if (!section) return;
+  status?.replaceChildren();
+  if (!section || !status) return;
   const online = section.dataset.connected === 'true';
   status.classList.toggle('tone-ok', online);
   status.classList.toggle('tone-warn', !online);

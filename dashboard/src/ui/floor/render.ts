@@ -1,3 +1,4 @@
+import { noComputers } from '../material/empty.ts';
 import { meters, workerName } from "../meters/index.ts";
 import { esc, inlineCode, short } from "./html.ts";
 import { logos } from "./logos.ts";
@@ -45,10 +46,11 @@ function detail(state: FloorState, job: Job, now: number): string {
 
 /** Model text is escaped before it reaches the initial page or a live refresh. */
 export function renderFloor(state: FloorState, now = Date.now()): string {
+  if (!state.daemons.length) return noComputers("Job monitor", "See worker activity and job results.");
   const initial = state.daemons.find(d => d.connected)?.id ?? state.daemons[0]?.id;
   return `<section class="overview" aria-labelledby="page-title"><div><h1 id="page-title">Job monitor</h1><p class="connection" id="computer-status"></p></div>
     ${state.daemons.length ? `<label class="computer"><span>Computer</span><span class="select"><select id="computer">${state.daemons.map(d => `<option value="${esc(d.id)}"${d.id === initial ? " selected" : ""}>${esc(d.name)}${d.connected ? "" : " · Offline"}</option>`).join("")}</select><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></span></label>` : ""}</section>
-    ${!state.daemons.length ? '<section class="job-list empty-state"><h2>Pair a computer</h2><p>Connect the computer where Claude Code and Codex run to see your jobs.</p><a href="/pair">Pair a computer</a></section>' : state.daemons.map(daemon => {
+    ${state.daemons.map(daemon => {
       const workers = state.workers.filter(w => w.daemon === daemon.id);
       const jobs = state.jobs.filter(j => j.daemon === daemon.id);
       const sorted = [...jobs].sort((a, b) => (signal(state, b)?.lastAt.getTime() ?? 0) - (signal(state, a)?.lastAt.getTime() ?? 0));

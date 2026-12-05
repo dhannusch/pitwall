@@ -1,3 +1,4 @@
+import { noComputers } from '../material/empty.ts';
 import type { Tool } from "@pitwall/protocol";
 import { esc } from "../floor/html.ts";
 import type { DiffLine } from "./diff.ts";
@@ -117,5 +118,4 @@ export function renderLoadout(view: LoadoutView): string {
 </div>`;
 }
 
-export const renderNoComputers = () => `<div class="loadout"><header class="overview"><div><h1 id="page-title">Loadout</h1><p class="lede">What Claude Code and Codex get on each computer.</p></div></header>
-  <section class="tile empty-state"><h2>Pair a computer</h2><p>Pair the computer where Claude Code and Codex run, then choose what they get here.</p><a class="button" href="/pair">Pair a computer</a></section></div>`;
+export const renderNoComputers = () => noComputers("Loadout", "Choose what Claude Code and Codex get on each computer.");

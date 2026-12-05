@@ -26,3 +26,7 @@ Pitwall is personal infrastructure for an owner and their trusted hiring agents.
 ## Repository checks
 
 CI runs type checks, tests, documentation checks, a dependency audit and a redacted history secret scan. These are safeguards, not a guarantee that a change is secure. Exact historical test-fixture exceptions are documented in [docs/OPEN_SOURCE_READINESS.md](docs/OPEN_SOURCE_READINESS.md). New secrets must be removed and rotated, not allowlisted.
+
+## Owner session changes in development
+
+The next dashboard release retires installation access after first sign-in. Recovery requires a newly deployed Cloudflare secret and revokes all owner sessions. Device codes require explicit approval and a separate claim secret. Sessions use a rolling 30-day idle limit and a staggered hard deadline within 180 days. Another live device must approve renewal. Paired computers and OAuth connector grants do not confer owner access. See the [approved owner-access design](docs/DESIGN.md#owner-access). These changes are not present in the published 0.1.0 dashboard.
