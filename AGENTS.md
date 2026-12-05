@@ -31,4 +31,4 @@ Node 22.18 or later. The daemon runs TypeScript directly through Node's type str
 
 ## Installing Pitwall for an owner
 
-Follow [docs/INSTALLATION.md](docs/INSTALLATION.md). The P15 setup is a release candidate, not a published package. Confirm the Cloudflare account, keep the admin key in private settings, and use the unmodified tools' own login flows. The owner approves pairing. Have the hiring agent read the skill path returned by `pitwall init`. Do not grant project folders without approval. See [docs/RELEASING.md](docs/RELEASING.md) before publishing anything.
+Follow [docs/INSTALLATION.md](docs/INSTALLATION.md). Version 0.1.0 is published as `@dhannusch/pitwall`; its dashboard assets are in GitHub Releases. Confirm the Cloudflare account, keep the admin key in private settings, and use the unmodified tools' own login flows. The owner approves pairing. Have the hiring agent read the skill path returned by `pitwall init`. Do not grant project folders without approval. See [docs/RELEASING.md](docs/RELEASING.md) before publishing anything.
