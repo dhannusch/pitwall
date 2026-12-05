@@ -9,7 +9,7 @@
     "target": "/job?daemon=check-computer&job=failed-check",
     "pushDeliverySimulated": true
   },
-  "iphoneNotificationTap": "pending owner retest",
+  "iphoneNotificationTap": "passed: owner tapped from background Settings and the failed job opened",
   "notificationAndAuthenticatedDataCached": false,
   "pendingDestinationLifetimeMs": 10000,
   "pendingDestinationPersisted": false,
@@ -23,5 +23,13 @@
     "jobs": 5,
     "sessions": 3,
     "ownedNotificationSubscriptions": 1
+  },
+  "iphoneTest": {
+    "notificationId": "job-link-check-20261205-1",
+    "targetJob": "job-70a71037",
+    "pushServiceStatus": 201,
+    "deliveryStage": "accepted",
+    "pendingDeliveries": 0,
+    "ownerConfirmed": true
   }
 }
