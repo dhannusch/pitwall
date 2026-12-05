@@ -12,5 +12,16 @@
   "iphoneNotificationTap": "pending owner retest",
   "notificationAndAuthenticatedDataCached": false,
   "pendingDestinationLifetimeMs": 10000,
-  "pendingDestinationPersisted": false
+  "pendingDestinationPersisted": false,
+  "production": {
+    "origin": "https://pitwall.dhannusch.workers.dev",
+    "deployedVersion": "d5dbcee2-11ab-4cdb-97d2-502108b60b5f",
+    "exactServiceWorkerVerified": true,
+    "ownerNamespacePreserved": true,
+    "secretBindingPreserved": true,
+    "computers": 1,
+    "jobs": 5,
+    "sessions": 3,
+    "ownedNotificationSubscriptions": 1
+  }
 }
