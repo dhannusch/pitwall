@@ -1,6 +1,6 @@
 # P15 review evidence
 
-Status: release candidate in [draft PR #6](https://github.com/dhannusch/pitwall/pull/6). The owner agreed to the shared first-time onboarding flow. Fresh-container acceptance passed; final owner review of the install wording remains open. The owner approved a new isolated Worker in the existing Cloudflare account instead of a clean account. Hosted Node 22 and 24 checks must pass on the final PR revision before merge. Nothing in P15 has been merged or published.
+Status: implementation merged with owner approval in [PR #6](https://github.com/dhannusch/pitwall/pull/6). The owner agreed to the shared first-time onboarding flow. Fresh-container acceptance and final owner review of the install wording passed. The owner approved a new isolated Worker in the existing Cloudflare account instead of a clean account. Hosted Node 22 and 24 checks must pass on the final PR revision before merge. The code is merged; npm and GitHub release publication remain pending.
 
 ## Implemented
 
@@ -34,5 +34,8 @@ The owner caught phone-specific Codex sign-in wording while testing on a compute
 
 - The owner confirmed `@dhannusch/pitwall`. Authenticate npm and verify scope ownership; no npm login is configured here.
 - Configure npm trusted publishing for the reviewed package and release workflow.
-- Obtain owner approval of `docs/INSTALLATION.md` and the install checklist before merging P15.
 - Verify remote MCP card rendering in Grok Bot during P16. The owner's report of support is recorded, not treated as completed integration evidence.
+
+## Release verification
+
+The owner approved PR #6, which merged as `c3d782f`. Source tag `v0.1.0` points to that commit. The [Release verification run](https://github.com/dhannusch/pitwall/actions/runs/47430536915) passed with publishing disabled. The produced manifest hashes and tarball package identity were checked locally. This does not mean an npm package or dashboard release has been published.
