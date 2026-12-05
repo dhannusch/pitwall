@@ -1,6 +1,6 @@
 # Owner access review
 
-Local implementation on `codex/owner-device-access`, based on main `e7e9655`. Design approved on 2026-12-05, including renewal and expiry reminders. The owner approved the isolated review deployment at https://pitwall-access-review.dhannusch.workers.dev. Production was not changed. No push, merge or publication has been performed.
+Local implementation on `codex/owner-device-access`, based on main `e7e9655`. Design approved on 2026-12-05, including renewal and expiry reminders. The owner approved the isolated review deployment at https://pitwall-access-review.dhannusch.workers.dev. Production was not changed. Source delivery is tracked in [PR #9](https://github.com/dhannusch/pitwall/pull/9). The owner explicitly approved its push and merge after protected checks pass. A new publication is not authorized.
 
 ## Implemented
 
