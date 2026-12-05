@@ -169,14 +169,16 @@ type Run = { proc: ChildProcessWithoutNullStreams; exit: Promise<Exit> };
 export class ClaudeDriver implements Driver {
   readonly events: AsyncIterable<DriverEvent>;
   readonly #bin: string;
+  readonly #savedLogin: () => boolean;
   #run: Run | undefined;
   #started: (run: Run) => void = () => {};
   #sessionId: string | undefined;
   #busy = false;
   #stderr = "";
 
-  constructor({ bin = "claude" }: { bin?: string } = {}) {
+  constructor({ bin = "claude", savedLogin = () => false }: { bin?: string; savedLogin?: () => boolean } = {}) {
     this.#bin = bin;
+    this.#savedLogin = savedLogin;
     this.events = this.#read(new Promise((resolve) => (this.#started = resolve)));
   }
 
@@ -188,7 +190,7 @@ export class ClaudeDriver implements Driver {
     if (this.#run) throw new Error("claude driver already started");
     const proc = spawn(this.#bin, claudeArgs(mcpServers, sessionId, setup), {
       cwd: dir,
-      env: { ...workerEnv(process.env, ["CLAUDE_CODE_OAUTH_TOKEN"]), MCP_TOOL_TIMEOUT: mcpToolTimeoutMs },
+      env: { ...workerEnv(process.env, this.#savedLogin() ? [] : ["CLAUDE_CODE_OAUTH_TOKEN"]), MCP_TOOL_TIMEOUT: mcpToolTimeoutMs },
       stdio: ["pipe", "pipe", "pipe"],
     });
     const exit = new Promise<Exit>((resolve) => {

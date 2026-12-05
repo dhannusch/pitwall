@@ -52,11 +52,38 @@ describe('tool sign-in', () => {
     expect(await view(daemonId)).toContain('Computer offline');
     expect(await view(daemonId)).not.toContain('device-code');
   });
-  it('offers the Claude terminal flow and forwards an owner-requested check',async()=>{
+  it('guides an older daemon to update instead of sending the owner to a terminal',async()=>{
     const {daemonId,key}=await pairDaemon(origin,cookie);const link=await openLink(origin,key);await link.next();
     expect((await command({daemon:daemonId,tool:'claude',action:'start'})).status).toBe(409);
-    const html=await view(daemonId);expect(html).toContain('/login');expect(html).toContain('keyboard on this computer');
+    const html=await view(daemonId);expect(html).toContain('Update Pitwall');expect(html).not.toContain('Open a terminal');
     expect((await command({daemon:daemonId,tool:'claude',action:'check'})).status).toBe(202);
     expect(await link.next()).toMatchObject({type:'login.check',tool:'claude'});await link.close();
+  });
+  it('forwards only encrypted Claude completion to the live daemon and never stores it',async()=>{
+    const {daemonId,key}=await pairDaemon(origin,cookie);const link=await openLink(origin,key);await link.next();
+    link.send({type:'hello',seq:1,daemonId,version:'0.2.1',workers:[worker],capabilities:['claude-browser-login']});await link.next();
+    expect((await command({daemon:daemonId,tool:'claude',action:'start'})).status).toBe(202);
+    const start=await link.next() as {flow:string};
+    const waiting={state:'browser',id:start.flow,at:new Date().toISOString(),url:'https://claude.ai/oauth/authorize?code=true',publicKey:'A'.repeat(87),expiresAt:new Date(Date.now()+600000).toISOString()};
+    link.send({type:'login.flow',seq:2,tool:'claude',flow:waiting});await link.next();
+    const html=await view(daemonId);expect(html).toContain('One-time completion code');expect(html).toContain('type="password"');expect(html).not.toContain('Open a terminal');
+    const envelope={request:crypto.randomUUID(),publicKey:'B'.repeat(87),iv:'C'.repeat(16),ciphertext:'D'.repeat(64)};
+    const body={daemon:daemonId,flow:start.flow,envelope};
+    const complete=(raw:unknown,headers:Record<string,string>={cookie,origin})=>fetch(origin+'/api/logins/claude/complete',{method:'POST',headers:{...headers,'content-type':'application/json'},body:JSON.stringify(raw)});
+    expect((await complete(body,{origin})).status).toBe(401);
+    expect((await complete(body,{cookie,origin:'https://elsewhere.test'})).status).toBe(403);
+    expect((await complete({...body,code:'PRIVATE-COMPLETION-CANARY'})).status).toBe(400);
+    expect((await complete({...body,flow:crypto.randomUUID()})).status).toBe(409);
+    expect((await complete(body)).status).toBe(202);
+    expect(await link.next()).toMatchObject({type:'login.complete',tool:'claude',flow:start.flow,envelope});
+    const storage=await ownerStorage(dashboard);
+    const rows=[...await storage.exec('SELECT * FROM login_flows WHERE daemon = ?',daemonId),...await storage.exec('SELECT * FROM job_commands WHERE daemon = ?',daemonId)];
+    expect(JSON.stringify(rows)).not.toContain(envelope.ciphertext);
+    expect(JSON.stringify(rows)).not.toContain('PRIVATE-COMPLETION-CANARY');
+    link.send({type:'login.flow',seq:3,tool:'claude',flow:{state:'succeeded',id:start.flow,at:new Date().toISOString()}});await link.next();
+    expect((await complete(body)).status).toBe(409);
+    expect(await view(daemonId)).toContain('Connected');
+    expect(await view(daemonId)).not.toContain('data-public-key');
+    await link.close();
   });
 });

@@ -139,7 +139,7 @@ button:disabled{opacity:.55;cursor:default;filter:none;transform:none}
 @media(max-width:600px){.setup-empty{padding:22px}}
 
 /* Fields: recessed wells; toggles: a knob in a well */
-input[type="text"],input:not([type]){min-height:46px;padding:0 14px;border:0;border-radius:14px;background:var(--well);box-shadow:var(--well-shadow);color:var(--text)}
+input[type="text"],input[type="password"],input:not([type]){min-height:46px;padding:0 14px;border:0;border-radius:14px;background:var(--well);box-shadow:var(--well-shadow);color:var(--text)}
 input::placeholder{color:var(--muted);opacity:1}
 select{appearance:none;-webkit-appearance:none;min-height:44px;padding:0 40px 0 16px;border:1px solid var(--edge);border-radius:999px;background:var(--raised);box-shadow:var(--raised-shadow);color:var(--text);font:500 14px var(--sans);cursor:pointer}
 .select{position:relative;display:inline-grid}

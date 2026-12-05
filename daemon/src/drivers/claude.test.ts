@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { ClaudeDriver, claudeArgs, parseClaudeLine, refusesLogin } from "./claude.ts";
 import type { DriverEvent } from "./driver.ts";
 
@@ -160,6 +160,16 @@ describe("ClaudeDriver", () => {
     })();
     return { events, done };
   }
+
+  it.each([true,false])("uses the selected credential source for a real child process (saved=%s)",async saved=>{
+    vi.stubEnv("CLAUDE_CODE_OAUTH_TOKEN","test-environment-override");
+    const driver=new ClaudeDriver({bin,savedLogin:()=>saved});
+    const {events,done}=drain(driver);
+    try {
+      await driver.start({...start,task:"credential-source"});await driver.close();await done;
+      expect(turnEnds(events)).toContainEqual(expect.objectContaining({type:"turn-end",text:saved?"saved":"environment"}));
+    } finally {vi.unstubAllEnvs();await driver.close()}
+  });
 
   it("captures the session and ends events with no failure when closed after a turn", async () => {
     const driver = new ClaudeDriver({ bin });

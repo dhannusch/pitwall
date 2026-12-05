@@ -99,6 +99,7 @@ const daemonSamples: ByType<DaemonMessage> = {
 };
 
 const dashboardSamples: ByType<DashboardMessage> = {
+  "login.complete": { type: "login.complete", seq: 1, tool: "claude", flow: request, envelope: { request, publicKey: "A".repeat(87), iv: "A".repeat(16), ciphertext: "A".repeat(24) } },
   "loadout.snapshot": { type: "loadout.snapshot", seq: 1, request, loadout },
   "remote.request": { type: "remote.request", seq: 10, request, agent: "connector:test", command: { op: "status" } },
   "job.stop": { type: "job.stop", seq: 1, job: jobId },

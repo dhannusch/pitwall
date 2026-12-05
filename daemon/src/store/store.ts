@@ -124,6 +124,13 @@ export class Store {
     return z.object({ value: z.string() }).parse(this.#db.prepare("SELECT value FROM store_meta WHERE key = 'id'").get()).value;
   }
 
+  get savedClaudeLogin(): boolean {
+    return this.#db.prepare("SELECT value FROM store_meta WHERE key = 'claude-login-source'").get()?.value === "cli";
+  }
+  preferSavedClaudeLogin(): void {
+    this.#db.prepare("INSERT INTO store_meta(key,value) VALUES ('claude-login-source','cli') ON CONFLICT(key) DO UPDATE SET value = 'cli'").run();
+  }
+
   /** Committed writes, including writes from the tailer, in order. Trigger rows share each write's transaction. */
   changesAfter(after: number, limit = 256) {
     return this.#db.prepare("SELECT seq, body FROM store_changes WHERE seq > ? ORDER BY seq LIMIT ?").all(after, limit).map((raw) => {

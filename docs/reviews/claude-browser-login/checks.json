@@ -1,0 +1,39 @@
+{
+  "date": "2026-12-05",
+  "designApproved": true,
+  "implementationBranch": "codex/claude-browser-sign-in",
+  "cliProbe": {
+    "package": "@anthropic-ai/claude-code@2.1.332",
+    "platform": "Linux",
+    "isolatedHome": true,
+    "approvalUrlAndPromptObserved": true,
+    "interactiveTerminalRequired": false,
+    "accountSignedIn": false,
+    "credentialsInspected": false
+  },
+  "localBrowser": {
+    "realWorkerAndDaemonLink": true,
+    "browserEncryptionScript": true,
+    "syntheticCliOnly": true,
+    "completionReachedConnected": true,
+    "codeFieldClearedAfterSubmit": true,
+    "phoneLayout": "code-phone.jpg"
+  },
+  "standardTests": 490,
+  "packageChecks": 7,
+  "realOwnerSignIn": "pending",
+  "realClaudeJob": "pending",
+  "publicReview": {
+    "date": "2026-12-05T20:29:12.247Z",
+    "origin": "https://pitwall-claude-review.dhannusch.workers.dev",
+    "daemonId": "ca4fda04-42bf-4d82-8eaa-d03d073b615e",
+    "container": "pitwall-claude-browser-check",
+    "actualClaudeVersion": "2.1.332",
+    "freshContainerWithoutMounts": true,
+    "officialApprovalStatePrepared": true,
+    "publicEncryptionKeyLength": 87,
+    "cancelAccepted": true,
+    "anonymousRouteProtected": true,
+    "ownerSignIn": "pending"
+  }
+}

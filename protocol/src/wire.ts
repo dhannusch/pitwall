@@ -1,7 +1,7 @@
 import { RemoteRequest, RemoteResult } from "./remote.ts";
 import { z } from "zod";
 import { ItemKey, Loadout, LoadoutStatus, Resolution, Tool } from "./loadout.ts";
-import { LoginFlow } from "./login.ts";
+import { LoginFlow, LoginEnvelope } from "./login.ts";
 import { DaemonId, Event, Job, JobId, Message, Worker } from "./model.ts";
 
 const seq = z.int().positive();
@@ -15,6 +15,7 @@ export const DaemonMessage = z.discriminatedUnion("type", [
     daemonId: DaemonId,
     version: z.string(),
     workers: z.array(Worker),
+    capabilities: z.array(z.enum(["claude-browser-login"])).max(1).optional(),
   }),
   z.object({ type: z.literal("worker.update"), seq, worker: Worker }),
   z.object({ type: z.literal("job.upsert"), seq, job: Job }),
@@ -24,7 +25,9 @@ export const DaemonMessage = z.discriminatedUnion("type", [
   z.object({ type: z.literal("loadout.status"), seq, status: LoadoutStatus }),
   z.object({ type: z.literal("loadout.request"), seq, request: z.uuid() }),
   z.object({ type: z.literal("loadout.resolved"), seq, request: z.uuid(), result: Resolution }),
-  z.object({ type: z.literal("login.flow"), seq, tool: Tool, flow: LoginFlow }),
+  z.object({ type: z.literal("login.flow"), seq, tool: Tool, flow: LoginFlow }).refine(message =>
+    message.tool === "claude" ? message.flow.state !== "waiting" : !["browser", "completing"].includes(message.flow.state),
+    "Sign-in method does not match the tool"),
   z.object({ type: z.literal("remote.result"), seq, request: z.uuid(), result: RemoteResult }),
   Ack,
 ]);
@@ -42,6 +45,8 @@ export const DashboardMessage = z.discriminatedUnion("type", [
   z.object({ type: z.literal("login.start"), seq, tool: Tool, flow: z.uuid() }),
   z.object({ type: z.literal("login.cancel"), seq, tool: Tool, flow: z.uuid() }),
   z.object({ type: z.literal("login.check"), seq, tool: Tool }),
+  // Sent directly on a live link, never enqueued or replayed.
+  z.object({ type: z.literal("login.complete"), seq, tool: z.literal("claude"), flow: z.uuid(), envelope: LoginEnvelope }),
   z.object({ type: z.literal("remote.request"), seq, request: z.uuid(), agent: z.string().min(1).max(100), command: RemoteRequest }),
   Ack,
 ]);
