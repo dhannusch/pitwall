@@ -1,0 +1,62 @@
+{
+  "version": "0.2.0",
+  "date": "2026-12-05",
+  "sourceCommit": "fe01ec38c453bb597eda867d4aec5e93f5bfb37d",
+  "releaseRun": "https://github.com/dhannusch/pitwall/actions/runs/47558565909",
+  "githubRelease": "https://github.com/dhannusch/pitwall/releases/tag/v0.2.0",
+  "workflowPublishPassed": true,
+  "trustedPublishingPassed": true,
+  "provenanceLog": "https://search.sigstore.dev/?logIndex=4273817558",
+  "integrity": "sha512-cGofmKk1KH8jJjKC6joh/C5FJWZmqpTNrk+kNKupWZ0TPjlPrzZ9aiPxW+zrWEsgIfiC7i+/f9J0wk9b70prDg==",
+  "workerSha256": "02a425723f67a46f665d9956529f176d612bcc66cd198a09f57add5e05b7df88",
+  "publicRegistryInstallPassed": true,
+  "registryStatus": "public, exact integrity verified",
+  "production": {
+    "origin": "https://pitwall.dhannusch.workers.dev",
+    "deployedVersion": "049f853e-9fef-4c80-b634-c131fd7aa8b4",
+    "ownerNamespacePreserved": true,
+    "secretBindingPreserved": true,
+    "computersBefore": 1,
+    "computersAfter": 1,
+    "jobsBefore": 4,
+    "jobsAfter": 4,
+    "sessionsBefore": 2,
+    "sessionsAfter": 2,
+    "distinctHardDeadlines": 2,
+    "pushSubscriptionsBefore": 0,
+    "pushSubscriptionsAfter": 0,
+    "bootstrapDisabled": true,
+    "routes": [
+      {
+        "path": "/api/state",
+        "status": 401
+      },
+      {
+        "path": "/settings",
+        "status": 401
+      },
+      {
+        "path": "/devices",
+        "status": 401
+      },
+      {
+        "path": "/recover",
+        "status": 200
+      }
+    ]
+  },
+  "remainingAcceptance": [
+    "real Grok Bot Claude job and ask/reply",
+    "production iPhone stop",
+    "routine webhook request-body support",
+    "replacement persistence unverified"
+  ],
+  "installedCliHelpPassed": true,
+  "registryAttestations": {
+    "url": "https://registry.npmjs.org/-/npm/v1/attestations/@dhannusch%2fpitwall@0.2.0",
+    "provenance": {
+      "predicateType": "https://slsa.dev/provenance/v1"
+    }
+  },
+  "publicLatestDashboardManifestPassed": true
+}
