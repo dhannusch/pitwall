@@ -194,7 +194,7 @@ export async function runDaemon(paths: Paths, log = (line: string) => console.lo
   const logins = new Logins({ store, log });
   const jobs = new Jobs({
     store, mcpServers: (job) => bridge.servers(job), setup: (_job, tool, jobDir) => loadout.setup(tool, jobDir),
-    jobsDir: paths.jobs, dataHome: paths.home, config: () => loadConfig(paths.config), drivers, log,
+    jobsDir: paths.jobs, dataHome: paths.home, config: () => loadConfig(paths.config), drivers: (tool, sandbox) => tool === "claude" ? new ClaudeDriver({ savedLogin: () => store.savedClaudeLogin }) : drivers(tool, sandbox), log,
     onLogin: (tool, reading) => logins.report(tool, reading),
   });
   bridge = new Bridge(store, paths, jobs, log);

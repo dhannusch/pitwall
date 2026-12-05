@@ -204,6 +204,7 @@ describe("Logins", () => {
     runs = [];
     logins = new Logins({
       store,
+      claude: false,
       now: () => now,
       check: async (tool) => {
         await gates[tool];

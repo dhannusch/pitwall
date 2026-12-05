@@ -1,5 +1,5 @@
 import { settingsPage } from './ui/material/settings.ts';
-import { AccessStart, AccessClaim, AccessReview, AccessApprove, AccessRecover, AccessLink, AccessRevoke } from '@pitwall/protocol';
+import { ClaudeCompletion, AccessStart, AccessClaim, AccessReview, AccessApprove, AccessRecover, AccessLink, AccessRevoke } from '@pitwall/protocol';
 import * as accessUi from './ui/access/index.ts';
 import { IDLE } from './access/store.ts';
 import { loginPage, loginFragment, LoginCommand } from "./ui/logins/index.ts";
@@ -169,6 +169,18 @@ async function route(request: Request, env: Env, adminKey: string): Promise<Resp
     const { daemon, tool, action, flow } = parsed.data;
     const result = await owner.loginCommand(daemon, tool, action, flow);
     return json(result.error ? { error: result.error } : { ok: true }, result.status);
+  }
+  if (path === "/api/logins/claude/complete") {
+    if (!signedIn || !session) return json({error:"Sign in first."},401);
+    if (method !== "POST") return json({error:"Method not allowed"},405);
+    if (!sameOrigin(request)) return json({error:"Bad origin"},403);
+    const body = await readJson(request,8192);
+    if ("refused" in body) return body.refused;
+    const parsed = ClaudeCompletion.safeParse(body.raw);
+    if (!parsed.success) return json({error:"Send only an encrypted sign-in code."},400);
+    const {daemon,flow,envelope} = parsed.data;
+    const result = await owner.completeClaude(daemon,flow,envelope,session);
+    return json(result.error ? {error:result.error} : {ok:true},result.status);
   }
   if (path === "/notifications" && method === "GET") return signedIn ? notificationPage() : accessUi.signedOut();
   if (path === "/loadout" && method === "GET") {

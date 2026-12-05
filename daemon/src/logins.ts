@@ -16,6 +16,7 @@ import { workerEnv } from "./drivers/env.ts";
 import { tools, type TurnLogin } from "./jobs.ts";
 import { converse } from "./loadout/probe.ts";
 import type { Store } from "./store/store.ts";
+import { ClaudeBrowserLogin } from "./claude-login.ts";
 
 // ---- Login state: one table folds every piece of evidence into Worker.login
 
@@ -68,8 +69,8 @@ export function claudeReading(stdout: string | undefined): Reading {
   return status.success ? (status.data.loggedIn ? "present" : "absent") : "unknown";
 }
 
-async function checkClaude(signal: AbortSignal, bin = "claude"): Promise<Reading> {
-  const options = { cwd: homedir(), env: workerEnv(process.env, ["CLAUDE_CODE_OAUTH_TOKEN"]), timeout: CHECK_TIMEOUT_MS, signal };
+async function checkClaude(signal: AbortSignal, bin = "claude", saved = false): Promise<Reading> {
+  const options = { cwd: homedir(), env: workerEnv(process.env, saved ? [] : ["CLAUDE_CODE_OAUTH_TOKEN"]), timeout: CHECK_TIMEOUT_MS, signal };
   try {
     return claudeReading((await exec(bin, ["auth", "status", "--json"], options)).stdout);
   } catch (error) {
@@ -227,6 +228,7 @@ export type LoginsOptions = {
   run?: RunDeviceLogin;
   now?: () => Date;
   checkMs?: number;
+  claude?: ConstructorParameters<typeof ClaudeBrowserLogin>[0]["command"] | false;
 };
 
 const CHECK_EVERY_MS = 5 * 60_000;
@@ -250,15 +252,21 @@ export class Logins {
   // Each tool's sign-ins run one after another, so a canceled one has exited before the next starts.
   readonly #queue: Record<Tool, Promise<void>> = { claude: Promise.resolve(), codex: Promise.resolve() };
   #timer: NodeJS.Timeout | undefined;
+  readonly #claude?: ClaudeBrowserLogin;
 
-  constructor({ store, log = () => {}, check = checkTool, devices = deviceLogins, run = runDeviceLogin, now = () => new Date(), checkMs = CHECK_EVERY_MS }: LoginsOptions) {
+  constructor({ store, log = () => {}, check, devices = deviceLogins, run = runDeviceLogin, now = () => new Date(), checkMs = CHECK_EVERY_MS, claude }: LoginsOptions) {
     this.#store = store;
     this.#log = log;
-    this.#check = check;
+    this.#check = check ?? ((tool, signal) => tool === "claude" ? checkClaude(signal, "claude", store.savedClaudeLogin) : checkTool(tool, signal));
     this.#devices = devices;
     this.#run = run;
     this.#now = now;
     this.#checkMs = checkMs;
+    if (claude !== false) this.#claude = new ClaudeBrowserLogin({
+      command: claude,
+      publish: flow => this.#publish("claude", flow),
+      confirmed: async () => { store.preferSavedClaudeLogin(); return await this.check("claude", "claimed") === "valid"; },
+    });
   }
 
   /** Checks every tool now and every few minutes. Run after the workers are registered. */
@@ -270,6 +278,7 @@ export class Logins {
 
   /** Handles the owner's sign-in requests from the dashboard. Returns false for any other message. */
   handle(message: DashboardMessage): boolean {
+    if (this.#claude?.handle(message)) return true;
     switch (message.type) {
       case "login.start":
         this.#start(message.tool, message.flow);
@@ -309,6 +318,7 @@ export class Logins {
     clearInterval(this.#timer);
     for (const flow of [...this.#flows.values()]) this.#end(flow.tool, flow.id, "interrupted");
     this.#stop.abort();
+    await this.#claude?.close();
     await Promise.race([Promise.all(Object.values(this.#queue)), sleep(CLOSE_GRACE_MS)]);
   }
 

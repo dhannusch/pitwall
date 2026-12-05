@@ -135,7 +135,7 @@ export function startLink({ store, home, dashboardUrl, followStore = false, onEr
     ws.onerror = drop;
   }
 
-  outbox.enqueue({ type: "hello", daemonId: credentials.daemonId, version, workers: store.listWorkers() });
+  outbox.enqueue({ type: "hello", daemonId: credentials.daemonId, version, workers: store.listWorkers(), capabilities: ["claude-browser-login"] });
   // Outbox writes and the source checkpoint commit together. A crash can replay, but cannot skip a write.
   const source = store.sourceId;
   function syncStore() {

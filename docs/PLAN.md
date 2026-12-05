@@ -197,6 +197,15 @@ Approved design: 2026-12-05. Complete before the remaining P16 phone test.
 - **Live:** isolated dashboard. On a real iPhone, approve the Home Screen app separately from Safari, enable notifications, verify new-device and expiry alerts, renew from another live device, revoke access and complete Cloudflare key rotation/recovery. Do not use the production account's owner sessions as disposable test data.
 - **Owner review:** required before landing. Deployment, merge and publication still require owner authorization. The current public 0.1.0 release does not include this correction.
 
+## P15b. Claude browser completion
+
+Approved 2026-12-05. Complete before the remaining Claude part of P16.
+
+- **Change:** start the unmodified CLI from Tool sign-in, show the official approval page and accept an encrypted one-time completion code without a remote terminal. Keep Codex device sign-in. Prefer the saved Claude login only for this Pitwall installation after success.
+- **Checks:** protocol schemas, real child-process tests, browser-to-daemon encryption, wrong codes, cancellation, expiry, restart invalidation, no durable completion data, old-daemon guidance, typecheck, all tests and package checks.
+- **Live:** prepare the official CLI flow in a fresh Linux home, exercise the whole local browser path with a synthetic CLI, then use an isolated public review and actual Claude Code. The owner completes browser approval and enters the code only in Pitwall. Verify one tiny Claude job before claiming authentication accepted. Never read login files or ask for a saved token.
+- **Owner review:** required before merge and publication. The owner approved building this flow; real sign-in acceptance remains a manual owner step.
+
 ## P16. Smoke test on the real Grok Bot computer
 
 - [ ] **Waits for:** P15.
