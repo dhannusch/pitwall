@@ -1,0 +1,16 @@
+{
+  "date": "2026-12-05",
+  "issue": "Failed-job notification restores the previous iPhone app screen",
+  "automatedRegressionChecks": 7,
+  "desktopBrowser": {
+    "realServiceWorker": true,
+    "normalNavigationOpenedExactJob": true,
+    "simulatedBrowserNavigateFailureOpenedExactJob": true,
+    "target": "/job?daemon=check-computer&job=failed-check",
+    "pushDeliverySimulated": true
+  },
+  "iphoneNotificationTap": "pending owner retest",
+  "notificationAndAuthenticatedDataCached": false,
+  "pendingDestinationLifetimeMs": 10000,
+  "pendingDestinationPersisted": false
+}

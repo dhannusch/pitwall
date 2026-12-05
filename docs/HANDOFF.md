@@ -29,6 +29,14 @@ Typecheck, 472 standard tests (protocol 57, daemon 325, dashboard 90) and seven 
 
 ## In flight
 
+### Notification tap correction
+
+The owner reported that tapping a failed-job notification restored the iPhone app's previous screen instead of that job. The correction wakes an existing window before navigation, keeps the clicked route alive for ten seconds, and lets the shared page shell request it on startup and resume. The handoff is same-origin, bound to the selected window and never persisted. All pages also check for the updated service worker. A real desktop browser opened the exact job both normally and with browser navigation deliberately made to fail. Seven regression checks cover background navigation, rejected/null results, cold restore, window isolation, expiry and foreign URLs. The full suite now has 479 tests. Production deployment and an actual iPhone notification tap must still be verified before calling this fixed on iPhone.
+
+The owner deferred Claude acceptance until sign-in works without opening the remote computer's terminal. Do not ask them to do the terminal workaround again. The Bot reports package 0.2.0 installed and two idle daemon restarts preserved pairing and jobs. Claude's malformed environment credential was omitted only from this daemon; without it, Claude reports no saved login. Failed test job: job-70a71037. Claude ask/reply remains blocked on a proposed and approved remote sign-in solution. The Codex phone-stop check can proceed independently.
+
+UX findings to design with the owner before building: remote Claude sign-in; actionable malformed-credential errors; retry from a failed job; CLI version and safe daemon restart commands; and one setup view that shows passed checks, blockers and next actions. Routine-webhook request-body support and replacement-computer persistence remain unverified. The production iPhone app is signed in and has a session-owned notification subscription.
+
 ### Version 0.2.0 rollout and remaining P16
 
 The owner authorized release publication, production deployment and the remaining Grok Bot checks on 2026-12-05. Continue those steps without asking for approval again. Stop only when actual owner account or phone input is required. CLI login credentials and approved project roots must remain untouched.

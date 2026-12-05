@@ -3,6 +3,7 @@ import { symbol } from "../floor/identity.ts";
 import { esc } from "../floor/html.ts";
 import { fonts } from "./fonts.ts";
 import { material } from "./style.ts";
+import { notificationNavigation } from "../pwa/navigation.ts";
 
 export type Destination = "floor" | "connectors" | "logins" | "loadout" | "notifications" | "pair" | "devices" | "settings";
 
@@ -84,7 +85,7 @@ export function page({ title, body, current, aside = "", style = "", script = ""
   const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light dark">
 <meta name="theme-color" content="#E6EBF0" media="(prefers-color-scheme: light)"><meta name="theme-color" content="#141921" media="(prefers-color-scheme: dark)">
 <title>${esc(title)} · Pitwall</title>${head}<script nonce="${nonce}">${themeInit}</script><style>${material}.access-session-note{padding:16px 20px;border-radius:14px;background:var(--raised);box-shadow:var(--raised-shadow);margin-bottom:20px}.access-session-note a{margin-left:12px}${style}</style></head>
-<body>${content}<script nonce="${nonce}">${current === undefined ? "" : themeToggle+accessActivity}${localTimes}${script}</script></body></html>`;
+<body>${content}<script nonce="${nonce}">${notificationNavigation}${current === undefined ? "" : themeToggle+accessActivity}${localTimes}${script}</script></body></html>`;
   return new Response(html, { status, headers: {
     "content-type": "text/html; charset=utf-8", "cache-control": "no-store",
     "content-security-policy": `default-src 'none'; script-src 'nonce-${nonce}'; style-src 'unsafe-inline'; font-src 'self'; img-src 'self' data:; connect-src 'self'; worker-src 'self'; manifest-src 'self'; form-action 'self'${formActions.length ? ' ' + formActions.join(' ') : ''}; frame-ancestors 'none'; base-uri 'none'`,
