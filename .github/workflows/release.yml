@@ -84,7 +84,7 @@ jobs:
           name: release
           path: release
       - name: Publish CLI with npm trusted publishing
-        run: node release/publish-npm.mjs release
+        run: node release/publish-npm.mjs "$GITHUB_WORKSPACE/release"
       - name: Create draft dashboard release
         env:
           GH_TOKEN: ${{ github.token }}

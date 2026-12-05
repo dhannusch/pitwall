@@ -2,7 +2,8 @@
 import { createHash } from 'node:crypto';
 import { readFile, readdir } from 'node:fs/promises';
 import { execFileSync } from 'node:child_process';
-const dir = process.argv[2] || 'release';
+import { resolve } from 'node:path';
+const dir = resolve(process.argv[2] || 'release');
 const files = (await readdir(dir)).filter(file => file.endsWith('.tgz'));
 if (files.length !== 1) throw new Error('Expected exactly one tested npm tarball');
 const manifest = JSON.parse(await readFile(`${dir}/manifest.json`, 'utf8'));
