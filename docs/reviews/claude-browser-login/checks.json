@@ -21,8 +21,16 @@
   },
   "standardTests": 490,
   "packageChecks": 7,
-  "realOwnerSignIn": "pending",
-  "realClaudeJob": "pending",
+  "realOwnerSignIn": "passed and approved by owner",
+  "realClaudeJob": {
+    "jobId": "job-14ccb105",
+    "askReplied": true,
+    "summary": "CLAUDE-READY",
+    "files": [],
+    "resumedAfterDaemonRestart": true,
+    "restartSummary": "CLAUDE-RESTART-READY",
+    "syntheticEnvironmentOverrideIgnored": true
+  },
   "publicReview": {
     "date": "2026-12-05T20:38:19.951Z",
     "origin": "https://pitwall-claude-review.dhannusch.workers.dev",
@@ -40,5 +48,15 @@
     "deployedVersion": "eb4d8331-be28-4888-9a6b-f820fe4d8eac"
   },
   "sourceCommit": "e1768389ecece65cdbd1b4145cfc81fe35e66441",
-  "pullRequest": "https://github.com/dhannusch/pitwall/pull/16"
+  "pullRequest": "https://github.com/dhannusch/pitwall/pull/16",
+  "formPolish": {
+    "darkInputVisible": true,
+    "border": "1px solid rgb(149,161,178)",
+    "background": "rgb(28,34,43)",
+    "disabledWhenEmpty": true,
+    "disabledWhenWhitespaceOnly": true,
+    "enabledWithText": true,
+    "disabledAfterClearing": true,
+    "verifiedInBrowser": true
+  }
 }
