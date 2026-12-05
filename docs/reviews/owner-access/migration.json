@@ -1,0 +1,13 @@
+{
+  "checkedAt": "2026-12-05T18:58:23.427Z",
+  "from": "0.1.0",
+  "to": "0.2.0",
+  "runtime": "workerd",
+  "existingSessionPreserved": true,
+  "computerAndJobPreserved": true,
+  "bootstrapRetired": true,
+  "reEnablePromptVisible": true,
+  "vapidIdentityPreserved": true,
+  "sameBrowserSubscriptionReEnabled": true,
+  "productionChanged": false
+}

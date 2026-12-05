@@ -24,8 +24,8 @@
   ],
   "cloudflareSteps": "verified read-only in live dashboard",
   "pending": [
-    "migration notification re-enable acceptance before production upgrade",
-    "separately approved new release and production deployment"
+    "0.2.0 publication and production upgrade",
+    "remaining real Grok Bot P16 checks"
   ],
   "productionChanged": false,
   "phoneAcceptance": {
@@ -40,5 +40,6 @@
     "pushApproved": true,
     "mergeApproved": true,
     "hostedChecks": "Node 22, Node 24 and Secret scan passed on 2035b6c; final revision tracked on PR"
-  }
+  },
+  "migrationAcceptance": "passed real workerd 0.1.0 upgrade and same-subscription re-enable"
 }

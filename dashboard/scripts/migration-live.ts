@@ -1,0 +1,63 @@
+// Verify a real 0.1.0 -> current dashboard upgrade in an isolated workerd store.
+// No Cloudflare account changes, worker CLI jobs, or real browser push deliveries.
+import assert from 'node:assert/strict';
+import {createHash,randomBytes} from 'node:crypto';
+import {mkdtemp,readFile,writeFile,rm} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
+import {join,resolve} from 'node:path';
+import {fileURLToPath} from 'node:url';
+import {createTestHarness} from 'wrangler';
+
+const root=fileURLToPath(new URL('../../',import.meta.url));
+const legacy=process.argv[2];
+if(!legacy)throw Error('Pass the directory containing the verified v0.1.0 pitwall.js and manifest.json.');
+const manifest=JSON.parse(await readFile(join(legacy,'manifest.json'),'utf8')) as {version:string;files:Record<string,{sha256:string}>};
+assert.equal(manifest.version,'0.1.0');
+assert.equal(createHash('sha256').update(await readFile(join(legacy,'pitwall.js'))).digest('hex'),manifest.files['pitwall.js']!.sha256);
+const home=await mkdtemp(join(tmpdir(),'pitwall-migration-'));
+const config=join(home,'wrangler.json');
+const admin=randomBytes(32).toString('hex');
+const settings={name:'pitwall-migration-check',main:resolve(legacy,'pitwall.js'),compatibility_date:'2026-11-01',durable_objects:{bindings:[{name:'OWNER',class_name:'Owner'}]},migrations:[{tag:'v1',new_sqlite_classes:['Owner']}]};
+await writeFile(config,JSON.stringify(settings));
+const server=createTestHarness({root:join(root,'dashboard'),workers:[{configPath:config,secrets:{PITWALL_ADMIN_KEY:admin}}]});
+const {url}=await server.listen();const origin=url.origin;
+const publicRequest=(path:string,body:unknown)=>fetch(origin+path,{method:'POST',headers:{origin,'content-type':'application/json'},body:JSON.stringify(body)});
+const made=await fetch(origin+'/api/sign-in-link',{method:'POST',headers:{authorization:'Bearer '+admin}});
+const link=await made.json() as {url:string};
+const signed=await fetch(link.url,{method:'POST',headers:{origin},redirect:'manual'});
+assert.equal(signed.status,303);const cookie=signed.headers.getSetCookie()[0]!.split(';')[0]!;
+const get=(path:string)=>fetch(origin+path,{headers:{cookie}});
+const post=(path:string,body:unknown)=>fetch(origin+path,{method:'POST',headers:{origin,cookie,'content-type':'application/json'},body:JSON.stringify(body)});
+try {
+ const request=await publicRequest('/pair/start',{name:'Migration fixture'});
+ const pair=await request.json() as {code:string;claim:string};
+ assert.equal((await fetch(origin+'/pair',{method:'POST',headers:{origin,cookie},body:new URLSearchParams({code:pair.code})})).status,200);
+ const paired=await publicRequest('/pair/claim',{claim:pair.claim});
+ const daemon=await paired.json() as {daemonId:string};
+ const storage=await server.getWorker().getDurableObjectStorage('OWNER',{name:'owner'});
+ await storage.exec('INSERT INTO jobs (daemon,id,data) VALUES (?,?,?)',daemon.daemonId,'migration-fixture',JSON.stringify({id:'migration-fixture',requestedBy:'migration-check',worker:'codex',task:'Fictional completed job',dir:'/fixture',state:'completed'}));
+ const browserKey=await crypto.subtle.generateKey({name:'ECDH',namedCurve:'P-256'},true,['deriveBits']);
+ const subscription={endpoint:'https://web.push.apple.com/pitwall-migration-fixture',keys:{p256dh:Buffer.from(await crypto.subtle.exportKey('raw',browserKey.publicKey)).toString('base64url'),auth:randomBytes(16).toString('base64url')}};
+ const registration={subscription,preferences:{completed:true,failed:true,login:true,usage:true}};
+ const originalPublicKey=await get('/api/push/key').then(r=>r.json()) as {publicKey:string};
+ assert.equal((await post('/api/push/subscribe',registration)).status,200);
+ assert.equal((await post('/api/push/status',{endpoint:subscription.endpoint}).then(r=>r.json()) as {enabled:boolean}).enabled,true);
+ console.log('PASS released 0.1.0 session, paired computer, job and browser subscription established.');
+ await writeFile(config,JSON.stringify({...settings,main:join(root,'dashboard/src/index.ts')}));
+ await server.update(options=>({...options}));
+ assert.equal((await get('/api/state')).status,200);
+ const state=await get('/api/state').then(r=>r.json()) as {daemons:{id:string}[];jobs:{id:string}[]};
+ assert.equal(state.daemons[0]?.id,daemon.daemonId);assert.equal(state.jobs[0]?.id,'migration-fixture');
+ console.log('PASS existing session, paired computer and job survive the real upgrade.');
+ assert.equal((await fetch(origin+'/api/sign-in-link',{method:'POST',headers:{authorization:'Bearer '+admin}})).status,403);
+ assert.equal((await post('/api/push/status',{endpoint:subscription.endpoint}).then(r=>r.json()) as {enabled:boolean}).enabled,false);
+ assert.ok((await get('/devices').then(r=>r.text())).includes('Enable notifications on this device'));
+ assert.equal((await get('/api/push/key').then(r=>r.json()) as {publicKey:string}).publicKey,originalPublicKey.publicKey);
+ console.log('PASS installer key retired, unowned subscription removed, prompt visible, VAPID identity preserved.');
+ assert.equal((await post('/api/push/subscribe',registration)).status,200);
+ assert.equal((await post('/api/push/status',{endpoint:subscription.endpoint}).then(r=>r.json()) as {enabled:boolean}).enabled,true);
+ const access=await get('/api/access/state').then(r=>r.json()) as {devices:{current:boolean;notificationsEnabled:boolean}[]};
+ assert.equal(access.devices.find(d=>d.current)?.notificationsEnabled,true);
+ console.log('PASS the same browser subscription re-enables and binds to the surviving owner session.');
+ await writeFile(join(root,'docs/reviews/owner-access/migration.json'),JSON.stringify({checkedAt:new Date().toISOString(),from:'0.1.0',to:'0.2.0',runtime:'workerd',existingSessionPreserved:true,computerAndJobPreserved:true,bootstrapRetired:true,reEnablePromptVisible:true,vapidIdentityPreserved:true,sameBrowserSubscriptionReEnabled:true,productionChanged:false},null,2)+'\n');
+} finally {await server.close();await rm(home,{recursive:true,force:true});}
