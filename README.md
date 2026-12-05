@@ -55,7 +55,9 @@ Use **Node.js 22.18 or later**, npm and Git on macOS or Linux. Native Windows is
 
 **Early preview:** installation passed live checks with a fresh container and the owner's Cloudflare account. The final smoke test on the real Grok Bot computer is still pending P16. See the [build plan](docs/PLAN.md) and [known limitations](docs/GETTING_STARTED.md#current-limitations).
 
-Dashboard 0.2.0 adds approved device sign-in, session renewal and Cloudflare recovery. See [owner device access](docs/INSTALLATION.md#owner-device-access). When upgrading from 0.1.0, re-enable notifications on each device.
+Version 0.2.1 adds browser-based Claude Code sign-in. Open Tool sign-in, approve on Claude’s website and paste its one-time code back into Pitwall. Requires Claude Code 2.1.332 or later and the matching dashboard and daemon.
+
+Dashboard 0.2.0 added approved device sign-in, session renewal and Cloudflare recovery. See [owner device access](docs/INSTALLATION.md#owner-device-access). When upgrading from 0.1.0, re-enable notifications on each device.
 
 ## Develop from source
 
