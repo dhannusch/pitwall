@@ -51,6 +51,8 @@ Ask your agent to follow the [setup guide](docs/INSTALLATION.md). It deploys the
 pitwall init https://your-pitwall.example.workers.dev
 ```
 
+For multiple bots, add the [portable Pitwall skill](skills/pitwall/SKILL.md) to your agent platform's account-level shared library. This lives outside the worker computer. Keep machine details in a separate installation note and [verify discovery with a new bot](docs/INSTALLATION.md#make-pitwall-discoverable-to-other-bots). `init` writes a local skill; it does not register shared skills for you.
+
 Use **Node.js 22.18 or later**, npm and Git on macOS or Linux. Native Windows is not verified. Real jobs use your installed Claude Code or Codex and your own login.
 
 **Early preview:** installation passed live checks with a fresh container and the owner's Cloudflare account. The final smoke test on the real Grok Bot computer is still pending P16. See the [build plan](docs/PLAN.md) and [known limitations](docs/GETTING_STARTED.md#current-limitations).

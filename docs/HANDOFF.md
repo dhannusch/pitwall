@@ -29,6 +29,10 @@ Typecheck, 472 standard tests (protocol 57, daemon 325, dashboard 90) and seven 
 
 ## In flight
 
+### Account-level shared skill discovery
+
+The owner approved a portable skill stored in the bot platform's account-level library, outside the Grok computer. The repo supplies skills/pitwall/SKILL.md and an explicit shared-skill step in docs/INSTALLATION.md. It distinguishes local CLI setup from remote MCP access, keeps installation details separate, and uses distinct bot agent IDs. It does not register anything in Grok or assume all bots share a computer. Runtime code and package versions are unchanged. Actual library installation and discovery by a fresh Grok Bot remain unverified and require access to the owner's Grok library. Do not call this accepted from the installing bot's existing memory. No shared-library tool is available in this workspace.
+
 ### Version 0.2.1 published and deployed
 
 The owner completed and approved the real Claude browser sign-in, then requested a visible dark input and a completion button disabled until text is entered. Both refinements passed browser checks. PR #16 landed on main at 013616169470254ced53e48514912c3705599695 after hosted Node 22, Node 24 and Secret scan checks passed. The real CLI ask/reply and restart checks passed with no file changes. Local typecheck, 490 standard tests, documentation checks and seven package checks pass.
