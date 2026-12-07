@@ -7,6 +7,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { AgentId, JobId, WorkerId, type Job, type Worker } from "@pitwall/protocol";
 import type { Driver, DriverEvent, DriverStart } from "./drivers/driver.ts";
+import { publishGuidance } from "./guidance.ts";
 import { Jobs, pickWorker, type Tool, type TurnLogin } from "./jobs.ts";
 import { pitwallPaths } from "./config.ts";
 import { Roots } from "./roots.ts";
@@ -200,6 +201,12 @@ describe("run", () => {
     expect(existsSync(join(job.dir, ".git"))).toBe(true);
     expect(driver.tool).toBe("claude");
     expect(driver.writableRoots).toEqual([]);
+    expect(driver.started?.guidance).toBeUndefined();
+  });
+
+  it("tells a worker on a job branch how to publish it", async () => {
+    const { job, driver } = await started();
+    expect(driver.started?.guidance).toBe(publishGuidance(`pitwall/${job.id}`, repo));
   });
 
   it("picks a worker for auto from the usage readings", async () => {
@@ -388,6 +395,8 @@ describe("reply", () => {
     expect((await reply(job, "now add docs")).state).toBe("working");
     await until(() => drivers[1]?.started, Boolean, "a second process");
     expect(lastDriver().started).toMatchObject({ task: "now add docs", dir: job.dir, sessionId: driver.sessionId, mcpServers: [] });
+    expect(lastDriver().started?.guidance).toBe(driver.started?.guidance);
+    expect(lastDriver().started?.guidance).toContain(`pitwall/${job.id}`);
   });
 
   it("refuses a canceled job with job_closed", async () => {

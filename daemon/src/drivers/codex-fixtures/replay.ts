@@ -1,4 +1,5 @@
-import { readFileSync } from "node:fs";
+import { appendFileSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 import { createInterface } from "node:readline";
 
 // Plays a recorded app-server stdout back as `codex app-server`.
@@ -6,6 +7,7 @@ import { createInterface } from "node:readline";
 // A fixture line is a server message as recorded, except a response is written as
 // {"reply": <method>, "result" | "error"} and waits for the client's request for that method.
 // {"exit": <code>} ends the process. "{{dir}}" in the fixture becomes <dir>.
+// Every request the client sends is appended to <dir>/requests.jsonl, so a test can read what was sent.
 
 type Line = { reply?: string; exit?: number; result?: unknown; error?: unknown };
 type Request = { id: string | number; method: string };
@@ -25,6 +27,7 @@ let wake = () => {};
 createInterface({ input: process.stdin })
   .on("line", (line) => {
     const message = JSON.parse(line) as Partial<Request>;
+    if (dir) appendFileSync(join(dir, "requests.jsonl"), `${line}\n`);
     if (message.id === undefined || message.method === undefined) return;
     if (!script.slice(cursor).some((l) => l.reply === message.method)) {
       write({ id: message.id, error: { code: -32601, message: `fixture has no reply for ${message.method}` } });

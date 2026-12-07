@@ -27,7 +27,15 @@ export type DriverStart = {
   /** Every MCP server for the run: the bridge's and the loadout's. */
   mcpServers: readonly McpServer[];
   setup?: JobSetup;
+  /** The daemon's own guidance for this job, added after the loadout's instructions. */
+  guidance?: string;
 };
+
+/** The loadout's instructions and the daemon's guidance as one text, or undefined when there is neither. */
+export function workerInstructions(setup: JobSetup | undefined, guidance: string | undefined): string | undefined {
+  const parts = [setup?.instructions?.text, guidance].filter((part): part is string => Boolean(part?.trim()));
+  return parts.length ? parts.join("\n\n") : undefined;
+}
 
 export type TurnOutcome = Extract<JobState, "completed" | "canceled" | "failed">;
 

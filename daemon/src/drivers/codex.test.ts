@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { publishGuidance } from "../guidance.ts";
 import { CodexDriver, refusesLogin, threadParams } from "./codex.ts";
 import type { DriverEvent, JobSetup } from "./driver.ts";
 
@@ -37,7 +38,8 @@ function replay(path: string) {
     for (let next = await events.next(); !next.done; next = await events.next()) seen.push(next.value);
     return seen;
   };
-  const start = (task: string, sessionId?: string, setup?: JobSetup) => driver.start({ task, dir, sessionId, mcpServers: [], setup });
+  const start = (task: string, sessionId?: string, setup?: JobSetup, guidance?: string) =>
+    driver.start({ task, dir, sessionId, mcpServers: [], setup, ...(guidance ? { guidance } : {}) });
   return { driver, until, ended, rest, start };
 }
 
@@ -52,6 +54,15 @@ function rewrite(name: string, edit: (lines: Record<string, unknown>[]) => unkno
 }
 
 const turnEnd = (event: DriverEvent) => event.type === "turn-end";
+
+/** The params of every request with this method that the driver sent to the replayed app-server. */
+const sent = (method: string): Record<string, unknown>[] =>
+  readFileSync(join(dir, "requests.jsonl"), "utf8")
+    .split("\n")
+    .filter(Boolean)
+    .map((line) => JSON.parse(line) as { method?: string; params?: Record<string, unknown> })
+    .filter((request) => request.method === method)
+    .map((request) => request.params ?? {});
 const tool = (pattern: RegExp) => (event: DriverEvent) =>
   event.type === "activity" && event.kind === "tool" && pattern.test(event.line);
 const lines = (seen: DriverEvent[]) => seen.flatMap((e) => (e.type === "activity" ? [`${e.kind} ${e.line}`] : []));
@@ -71,6 +82,14 @@ describe("threadParams", () => {
     expect(params).toMatchObject({ model: "gpt-6.1-sol", sandbox: "read-only", developerInstructions: "Run the checks." });
     expect(params.config).toMatchObject({ model_reasoning_effort: "high", mcp_servers: { playwright: { command: "npx", default_tools_approval_mode: "approve" } } });
     expect(threadParams("/w", [], { ...setup, permissions: "anything else" }).sandbox).toBe("workspace-write");
+  });
+
+  it("adds the daemon's guidance after the loadout's instructions", () => {
+    const setup = { instructions: { file: "/j/AGENTS.md", text: "Run the checks." }, mcpServers: [] };
+    const guidance = publishGuidance("pitwall/job-1", "/repos/app");
+    expect(threadParams("/w", [], setup, guidance).developerInstructions).toBe(`Run the checks.\n\n${guidance}`);
+    expect(threadParams("/w", [], undefined, guidance).developerInstructions).toBe(guidance);
+    expect(threadParams("/w", [], setup).developerInstructions).toBe("Run the checks.");
   });
 });
 
@@ -180,7 +199,7 @@ describe("CodexDriver on recorded app-server output", () => {
     expect(await first.ended()).toBe(true);
 
     const second = replay(fixture("resume-2"));
-    await second.start("Create b.txt with the same word.", sessionId);
+    await second.start("Create b.txt with the same word.", sessionId, undefined, "Commit on pitwall/job-1.");
     expect((await second.until(turnEnd)).at(-1)).toEqual({
       type: "turn-end",
       outcome: "completed",
@@ -188,6 +207,7 @@ describe("CodexDriver on recorded app-server output", () => {
     });
     expect(second.driver.sessionId).toBe("01a22e63-534d-7a71-81bb-70de0c8e2e93");
     expect(second.driver.sessionId).toBe(sessionId);
+    expect(sent("thread/resume")).toEqual([expect.objectContaining({ threadId: sessionId, developerInstructions: "Commit on pitwall/job-1." })]);
     await second.driver.close();
   });
 });

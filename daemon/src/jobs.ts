@@ -4,7 +4,7 @@ import { EventEmitter } from "node:events";
 import { existsSync } from "node:fs";
 import { copyFile, mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join, relative, resolve } from "node:path";
+import { basename, dirname, join, relative, resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { promisify } from "node:util";
 import { z } from "zod";
@@ -23,6 +23,7 @@ import {
   type WorkerLimit,
 } from "@pitwall/protocol";
 import { allowedDir, type Config } from "./config.ts";
+import { publishGuidance } from "./guidance.ts";
 import { PitwallError, type RequestOf } from "./cli/wire.ts";
 import type { McpServer, Driver, DriverEvent, JobSetup, TurnOutcome } from "./drivers/driver.ts";
 import type { JobChange, Store } from "./store/store.ts";
@@ -184,6 +185,13 @@ async function gitWritableRoots({ workdir, branch }: Folder): Promise<string[]> 
   return [gitDir, join(common, "objects"), join(common, "refs", "heads", refDir), join(common, "logs", "refs", "heads", refDir)].filter(
     (path) => existsSync(path),
   );
+}
+
+/** The daemon's publishing guidance for a job on a branch, naming the main repo the worktree belongs to. */
+async function folderGuidance({ workdir, branch }: Folder): Promise<string | undefined> {
+  if (branch === undefined) return undefined;
+  const common = (await git(workdir, ["rev-parse", "--path-format=absolute", "--git-common-dir"])).trim();
+  return publishGuidance(branch, basename(common) === ".git" ? dirname(common) : common);
 }
 
 // ---- The reducer: what each step of a run writes
@@ -534,10 +542,11 @@ export class Jobs {
     const folder = await this.#folder(job.id);
     const setup = await this.#setup(job, tool, join(this.#jobsDir, job.id));
     const driver = this.#drivers(tool, { writableRoots: folder ? await gitWritableRoots(folder) : [] });
+    const guidance = folder ? await folderGuidance(folder) : undefined;
     if (this.#runs.get(job.id) !== run) throw new Error("job retired before driver start");
     run.instance = driver;
     void this.#consume(job.id, run, driver);
-    await driver.start({ task, dir: job.dir, sessionId, mcpServers: [...this.#mcpServers(job), ...setup.mcpServers], setup });
+    await driver.start({ task, dir: job.dir, sessionId, mcpServers: [...this.#mcpServers(job), ...setup.mcpServers], setup, ...(guidance ? { guidance } : {}) });
     this.#input(job.id, run, driver, { type: "started" });
     return driver;
   }

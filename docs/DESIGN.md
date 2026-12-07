@@ -116,6 +116,8 @@ Pitwall does not use the Claude Agent SDK. Anthropic's terms say third-party dev
 
 Each job runs in its own git worktree or scratch folder. The daemon refuses folders outside an allowlist.
 
+A job in a repo gets a worktree on branch `pitwall/<job id>`. The daemon adds short guidance to that worker's instructions, after the loadout's own. It names the branch and the repo, and says how to publish: commit on the branch, `git push -u origin HEAD`, and `gh pr create --base <default branch> --head pitwall/<job id>`. It says to publish only when the task asks, never merge, never push to the default branch, never force-push, put the pull request URL in the summary, and not try to sign in when `gh` or the push is refused. The guidance is built from the job folder on every start and resume, so it is never pinned. A scratch job has no branch and gets none.
+
 ## The bridge
 
 Each job has one thread. Everything agents say to each other about a job is a message in that thread.
@@ -148,7 +150,7 @@ Pitwall writes the loadout into its own folder, `~/.pitwall/loadout/`, and hands
 
 | | Claude Code | Codex |
 | --- | --- | --- |
-| Instructions | `loadout/claude/CLAUDE.md`, passed with `--append-system-prompt-file` | `loadout/codex/AGENTS.md`, sent as `developerInstructions` on `thread/start` and `thread/resume` |
+| Instructions | the pinned `loadout/claude/CLAUDE.md` text plus the daemon's branch guidance, passed with `--append-system-prompt` | `loadout/codex/AGENTS.md`, plus the daemon's branch guidance, sent as `developerInstructions` on `thread/start` and `thread/resume` |
 | Skills | `--plugin-dir` on a per-job plugin whose `skills/` links to the stored packages | `skills/extraRoots/set` on the job's app-server, pointed at that same `skills/` folder |
 | MCP servers | added to the per-job `--mcp-config` | added to the per-job `mcp_servers` config override |
 | Model, effort | `--model`, `--effort` | `model` on `thread/start`, `model_reasoning_effort` override |
@@ -160,7 +162,7 @@ Evidence, checked on 2026-12-03 with Claude Code 2.1.104 and Codex 0.172.0 on ma
 
 - Writing `~/.claude` would not work. Under the driver's `--setting-sources project,local`, a Claude worker listed none of the 7 skills in the owner's `~/.claude/skills`.
 - A plugin passed with `--plugin-dir` loads under `--setting-sources project,local` and `--strict-mcp-config`. Its skills, one a symlink to a package folder and one a plain folder, showed in the init line as `pitwall-loadout:probe-a` and `pitwall-loadout:probe-b`. Asked for both probe values, Claude called the `Skill` tool for each and answered correctly.
-- `--append-system-prompt-file` took effect in the same run. The reply ended with the marker the instructions file asked for.
+- `--append-system-prompt-file` took effect in the same run. The driver now passes the same text with `--append-system-prompt`, so the daemon's guidance can share one flag. The reply ended with the marker the instructions file asked for.
 - `skills/extraRoots/set` on a Codex app-server added both probe skills, as `user` scope, for that process only. `~/.codex/config.toml` was unchanged. In a turn, Codex read both `SKILL.md` files and answered correctly, and `developerInstructions` added the same end marker.
 - Codex still loads the owner's own `~/.codex` skills and config. When Loadout sets no model or effort, a Codex job gets the owner's `config.toml` values, which `config/read` reports without a turn.
 - Claude's `initialize` control request reports its model list without a turn. With no `--model`, a job gets the `default` entry (Sonnet 4.6 on this account). Claude Code sends no effort when none is set. Its effort picker shows "high" for that case, which is the API default (inferred).
