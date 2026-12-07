@@ -15,6 +15,8 @@ The first-time checklist is:
 5. Run one tiny scratch job to verify the chosen worker and dashboard connection.
 6. Write a local Pitwall skill for the hiring agent to read. For multiple bots, also follow [shared skill setup](#make-pitwall-discoverable-to-other-bots).
 
+Connecting GitHub is an optional later step. See [Connect GitHub](#connect-github).
+
 The owner approved this flow during P15 development. Setup does not overwrite your existing CLI settings. It only manages Pitwall's own state and Loadout. If it finds hand edits, a failed test or a disconnected dashboard, it tells the agent what needs attention.
 
 ## What the installing agent does
@@ -80,6 +82,28 @@ The package is `@dhannusch/pitwall`. Installation does not require an npm accoun
 The test asks for `PITWALL-READY` without commands or file changes. It uses one worker turn and the account's usage allowance. Automatic selection chooses an installed tool whose login check succeeds; `--worker claude` or `--worker codex` makes the choice explicit.
 
 On `ready`, have the hiring agent read the returned skill path: `$PITWALL_HOME/skills/pitwall/SKILL.md`. Setup does not modify the agent's unrelated instructions or grant any project folders. Add narrowly scoped roots only with the person's approval. The agent can use the local CLI or connect to the dashboard's OAuth MCP endpoint. A card can show job status in clients that support MCP Apps; keep a text and link fallback.
+
+### Connect GitHub
+
+This step is optional. Do it after the coding tools are signed in. Workers need it only to push branches, open pull requests and read private repositories. Jobs on local folders work without it.
+
+First install the GitHub CLI, `gh`, on the worker computer. Follow the instructions at [cli.github.com](https://cli.github.com). Then:
+
+1. Open the dashboard's Tool sign-in page. The GitHub card shows the computer's status: Signed in, Sign-in needed or GitHub CLI not installed. If it says Update needed, update Pitwall on that computer and restart its daemon.
+2. Press **Sign in to GitHub**. If the card says **Signed in**, press **Sign in again**. The card shows a one-time code.
+3. Open [github.com/login/device](https://github.com/login/device) on any computer or phone and enter the code. Approve the GitHub CLI.
+4. Pitwall runs `gh auth setup-git --hostname github.com` so Git can use the same login for GitHub HTTPS remotes. The card shows **Connected** after Pitwall verifies the login.
+
+Press **Check sign-in** to refresh the status, for example after installing `gh`.
+
+An agent on the worker computer can do the same without the dashboard. Run:
+
+```sh
+gh auth login --hostname github.com --git-protocol https --web --skip-ssh-key
+gh auth setup-git --hostname github.com
+```
+
+The first command prints a one-time code. Give it to the owner, who enters it at github.com/login/device. Never ask for, copy or print the resulting token. The login stays with `gh` on that computer. See [GitHub access](../SECURITY.md#github-access) for what it allows.
 
 ## Make Pitwall discoverable to other bots
 
