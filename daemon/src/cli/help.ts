@@ -173,8 +173,10 @@ Prints each worker's latest usage readings, and the worker --worker auto picks n
       { "worker": "claude", "tool": "claude", "plan": "unknown", "login": "ok",
         "limits": [ { "window": "5h", "resets_at": "2026-12-01T02:00:00.000Z" } ] }
     ],
-    "auto": "codex"
+    "auto": "codex",
+    "integrations": { "github": { "login": "ok" } }
   }
+Once known, GitHub CLI login is "ok", "missing", or "not-installed".
 Readings come from the jobs each worker ran, so a worker that has not run yet has none.
 Claude reports no used percent.
 

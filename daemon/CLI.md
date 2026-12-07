@@ -167,9 +167,12 @@ Prints each worker's latest usage readings, and the worker that `--worker auto` 
       ]
     }
   ],
-  "auto": "codex"
+  "auto": "codex",
+  "integrations": { "github": { "login": "ok" } }
 }
 ```
+
+Once known, `integrations.github.login` reports the GitHub CLI login as `ok`, `missing`, or `not-installed`.
 
 Readings come from the jobs each worker ran, so a worker that has not run yet has no limits. Claude reports one window at a time, whichever it chooses, with a reset time but no used percent. `auto` is `null` when no worker has a working login.
 

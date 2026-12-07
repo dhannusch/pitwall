@@ -338,6 +338,10 @@ export class Logins {
     });
   }
 
+  get githubStatus(): GithubLogin | undefined {
+    return this.#githubSent;
+  }
+
   /** Checks every tool and GitHub now and every few minutes. Run after the workers are registered. */
   start(): void {
     const all = () => {

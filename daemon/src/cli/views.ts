@@ -1,4 +1,4 @@
-import type { Event, Job, Worker, WorkerId } from "@pitwall/protocol";
+import type { Event, GithubLogin, Job, Worker, WorkerId } from "@pitwall/protocol";
 
 // The JSON the CLI prints. Agents learn these shapes, so they stay snake_case and stable while
 // the store's types change underneath. Keys whose value is undefined are left out.
@@ -27,7 +27,7 @@ export function jobView(job: Job, { branch, activity, diff }: { branch?: string;
   };
 }
 
-export function usageView(workers: readonly Worker[], auto: WorkerId | undefined) {
+export function usageView(workers: readonly Worker[], auto: WorkerId | undefined, githubLogin?: GithubLogin) {
   return {
     workers: workers.map((worker) => ({
       worker: worker.id,
@@ -41,5 +41,6 @@ export function usageView(workers: readonly Worker[], auto: WorkerId | undefined
       })),
     })),
     auto: auto ?? null,
+    ...(githubLogin === undefined ? {} : { integrations: { github: { login: githubLogin } } }),
   };
 }
