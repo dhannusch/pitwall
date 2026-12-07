@@ -16,7 +16,7 @@ const parent = {
 };
 
 const harmless = {
-  PATH: "/usr/bin",
+  PATH: "/usr/bin:/opt/export tools/bin",
   HOME: "/home/node",
   SHELL: "/bin/bash",
   USER: "node",
@@ -29,8 +29,8 @@ const harmless = {
   SSH_AUTH_SOCK: "/tmp/ssh-agent.sock",
   GIT_AUTHOR_NAME: "Fake Name",
   GIT_CONFIG_COUNT: "1",
-  GIT_CONFIG_KEY_0: "core.editor",
-  GIT_CONFIG_VALUE_0: "vi",
+  GIT_CONFIG_KEY_0: "core.quotePath",
+  GIT_CONFIG_VALUE_0: "false",
   GIT_SSH_COMMAND: "ssh -o BatchMode=yes",
   EDITOR: "vi",
   NODE_OPTIONS: "--max-old-space-size=4096",
@@ -42,6 +42,11 @@ const harmless = {
   GH_CONFIG_DIR: "/home/node/.config/gh",
   KEYBOARD: "us",
   TOKENIZERS_PARALLELISM: "false",
+  SAND_BOX_PERSISTENT_KEYRING: "1",
+  __CURSOR_OTHER: "ordinary",
+  HELP_TEXT: "Use export to set your shell variables.",
+  LONG_IDENTIFIER: "a".repeat(100),
+  SHORT_IDENTIFIER: "sk-fake",
 };
 
 describe("workerEnv", () => {
@@ -60,6 +65,61 @@ describe("workerEnv", () => {
 
   it("passes harmless variables unchanged", () => {
     expect(workerEnv(harmless, [])).toEqual(harmless);
+  });
+
+  it("drops Cursor sandbox variables by name", () => {
+    expect(workerEnv({
+      __CURSOR_SANDBOX_ENV_RESTORE: "ordinary",
+      __CURSOR_SANDBOX_FLAGS: "1",
+      PITWALL_WORKER_ENV_ALLOW: "__CURSOR_SANDBOX_ENV_RESTORE",
+    }, [])).toEqual({});
+  });
+
+  it.each([
+    ["export", "# restore\n  export CLOUDFLARE_API_TOKEN=fake"],
+    ["declare -x", "declare -x DATABASE_URL=fake"],
+    ["assignment after a semicolon", "echo ready; APP_PASSWORD=fake"],
+    ["assignment after a newline", "echo ready\nAPP_PASSWORD=fake"],
+    ["injected name", "export HOST_SETTING=fake"],
+    ["PEM header", "-----BEGIN RSA PRIVATE KEY-----"],
+    ["unlabeled PEM header", "-----BEGIN PRIVATE KEY-----"],
+    ["GitHub personal token", "ghp_fake"],
+    ["GitHub OAuth token", "gho_fake"],
+    ["GitHub user token", "ghu_fake"],
+    ["GitHub fine-grained token", "github_pat_fake"],
+    ["Anthropic key", "sk-ant-fake"],
+    ["OpenAI key", "sk-FAKE0123456789012345"],
+    ["AWS access key ID", "AKIA0000000000000000"],
+    ["Slack app token", "xoxa-fake"],
+    ["Slack bot token", "xoxb-fake"],
+    ["Slack user token", "xoxp-fake"],
+  ])("drops a value containing a %s", (_shape, value) => {
+    expect(workerEnv({
+      CLOUD_AGENT_INJECTED_SECRET_NAMES: "HOST_SETTING",
+      HOST_METADATA: value,
+    }, [])).toEqual({});
+  });
+
+  it("scans values up to 64 KiB measured in UTF-8", () => {
+    const script = "export CLOUDFLARE_API_TOKEN=fake\n";
+    const atLimit = script.padEnd(64 * 1024, "a");
+    const overLimit = atLimit.slice(0, -1) + "é";
+    expect(workerEnv({ AT_LIMIT: atLimit, OVER_LIMIT: overLimit }, [])).toEqual({ OVER_LIMIT: overLimit });
+  });
+
+  it("lets keep and the allowlist bypass the value check", () => {
+    const script = "export CLOUDFLARE_API_TOKEN=fake";
+    expect(workerEnv({
+      PITWALL_WORKER_ENV_ALLOW: "ALLOWED",
+      ALLOWED: script,
+      KEPT: script,
+      __CURSOR_SANDBOX_ENV_RESTORE: script,
+      OTHER: script,
+    }, ["KEPT", "__CURSOR_SANDBOX_ENV_RESTORE"])).toEqual({
+      ALLOWED: script,
+      KEPT: script,
+      __CURSOR_SANDBOX_ENV_RESTORE: script,
+    });
   });
 
   it.each([
