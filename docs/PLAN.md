@@ -37,6 +37,8 @@ The daemon ships to npm under a scoped name, because `pitwall` is taken there. T
 | P14 | Remote MCP on the dashboard | P8, P6 | |
 | P15 | Install and release | all above | yes |
 | P16 | Smoke test on the real Grok Bot computer | P15 | yes |
+| P17 | GitHub sign-in: protocol and daemon | P13, P15b | yes |
+| P18 | GitHub sign-in: dashboard row | P17 | yes |
 
 P3 and P4 can be built side by side. So can P7 and P8, and P11 can run next to P9 and P10. Two PRs never edit the same files. The "Files" line in each section is the boundary.
 
@@ -211,6 +213,24 @@ Approved 2026-12-05. Complete before the remaining Claude part of P16.
 - [ ] **Waits for:** P15.
 - [ ] **Change:** none in code, unless the smoke test fails.
 - [ ] **Live:** your Grok Bot installs Pitwall, hires each worker once, answers one `ask`, and you stop one job from your phone. Record the OS, the shell, and whether routine webhooks carry the request body.
+- [ ] **Owner review:** yes.
+
+## P17. GitHub sign-in: protocol and daemon
+
+- [ ] **Waits for:** P13 and P15b.
+- [ ] **Files:** `protocol/src/login.ts`, `protocol/src/wire.ts`, `daemon/src/logins.ts`, `dashboard/src/owner.ts`.
+- [ ] **Change:** the owner can sign the computer's GitHub CLI in to github.com from Tool sign-in, the same way Codex signs in. The daemon runs `gh auth login --web`, shows its code, then runs `gh auth setup-git` so git pushes through `gh`. It checks `gh auth status` at start and every 5 minutes and reports `ok`, `missing` or `not-installed`, never the account. GitHub is a login target, not a worker. The dashboard stores the status and flow. Its GitHub row comes in a later PR.
+- [ ] **Unit:** the recorded `gh` output, start, cancel, success and failure with a fake runner, one `setup-git` per success, the status mapping, the wire schemas and the dashboard storing the status.
+- [ ] **Live:** in a fresh container with `gh` and no GitHub login, start GitHub sign-in from the dashboard, enter the code on a phone, then push a branch from a tiny job. Check that no token or account name appears in any Pitwall log or storage.
+- [ ] **Owner review:** yes.
+
+## P18. GitHub sign-in: dashboard row
+
+- [ ] **Waits for:** P17.
+- [ ] **Files:** `dashboard/src/ui/logins/index.ts`, `dashboard/src/owner.ts`, `dashboard/src/ui/floor/logos.ts`.
+- [ ] **Change:** Tool sign-in shows a third card, GitHub, after Claude Code and Codex. Its label comes from the reported GitHub status. It shows the device code and the GitHub sign-in link while waiting, offers Start, Cancel and Check sign-in, and asks for the GitHub CLI when it is not installed. "Connected" shows only when the flow succeeded and the status is still `ok`. A later status that is not `ok` clears a stored success.
+- [ ] **Unit:** each card state, Connected only with an `ok` status, and Start sending `login.start` for `github`.
+- [ ] **Live:** on a computer with `gh` and no GitHub login, sign in from the GitHub card on a phone and see it turn to Signed in.
 - [ ] **Owner review:** yes.
 
 ## Still unproven
