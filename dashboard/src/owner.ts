@@ -456,6 +456,8 @@ export class Owner extends DurableObject<Env> {
           break;
         }
         case "integration.update":
+          // A confirmed sign-in must not outlive a later report that the login is gone.
+          if (message.login !== "ok") this.#sql.exec("DELETE FROM login_flows WHERE daemon = ? AND tool = ? AND json_extract(data, '$.state') = 'succeeded'", daemon, message.name);
           this.#sql.exec("INSERT INTO integrations (daemon, name, login) VALUES (?, ?, ?) ON CONFLICT DO UPDATE SET login = excluded.login", daemon, message.name, message.login);
           break;
         case "loadout.status":

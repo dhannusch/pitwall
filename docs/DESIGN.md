@@ -254,6 +254,8 @@ The check is the exit code of `gh auth status --hostname github.com`: 0 is `ok` 
 
 An older dashboard cannot read `integration.update` or a GitHub `login.flow`. It drops each one and still acks its seq, so the link keeps going. The hello and its capabilities are unchanged, because an older dashboard refuses a hello with an unknown capability. A newer dashboard treats a daemon that has sent no GitHub status as unable to sign in to GitHub, and asks the owner to update Pitwall on that computer.
 
+The GitHub card on Tool sign-in takes its label from the stored status: Signed in, Sign-in needed or GitHub CLI not installed. When the CLI is missing it offers no sign-in, only a link to install it and Check sign-in. It shows "Connected" only while a succeeded flow and an `ok` status agree. A later status that is not `ok` deletes the stored success.
+
 The "Worker sign-in expired" push fires when a worker's login turns `expired`. A `missing` login does not push. It means no login was ever made, or the owner signed out on the computer.
 
 ## What the owner sees

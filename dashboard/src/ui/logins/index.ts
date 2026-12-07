@@ -1,25 +1,53 @@
 import { noComputers } from '../material/empty.ts';
 import { z } from "zod";
-import { LoginFlow, LoginTarget, Worker } from "@pitwall/protocol";
+import { GithubLogin, LoginFlow, LoginTarget, Worker } from "@pitwall/protocol";
 import { esc } from "../floor/html.ts";
 import { logos } from "../floor/logos.ts";
 import { page } from "../material/shell.ts";
 import { pwaHead } from "../pwa/index.ts";
 import { encryptCompletionScript } from "./encryption.ts";
 
-// GitHub commands are accepted so the daemon link can carry them. The page shows no GitHub row yet.
 export const LoginCommand = z.object({ daemon: z.string().min(1).max(100), tool: LoginTarget, action: z.enum(["start", "cancel", "check"]), flow: z.uuid().optional() });
 const State = z.object({
   daemons: z.array(z.object({ id: z.string(), name: z.string(), connected: z.boolean() })), daemon: z.string().nullable(),
-  workers: z.array(Worker), claudeBrowser: z.boolean().default(false), flows: z.object({ claude: LoginFlow.nullable(), codex: LoginFlow.nullable() }),
+  workers: z.array(Worker), claudeBrowser: z.boolean().default(false),
+  // `github` is null until the daemon reports the GitHub CLI's status. Older daemons never do.
+  github: GithubLogin.nullable().default(null),
+  flows: z.object({ claude: LoginFlow.nullable(), codex: LoginFlow.nullable(), github: LoginFlow.nullable().default(null) }),
 });
 const reasons = { canceled: "Sign-in canceled.", expired: "This code expired. Start again for a new code.", unreadable: "The tool did not show a sign-in code. Try again.", "tool-error": "The tool could not confirm sign-in. Start again for a new code.", unsupported: "Update Pitwall on this computer to enable browser sign-in.", interrupted: "The computer restarted during sign-in. Start again.", "update-required": "Update Claude Code to 2.1.332 or later, then try again. Ask your agent to update it.", "invalid-code": "That code could not be confirmed. Start sign-in again." };
+const githubReasons: Partial<Record<keyof typeof reasons, string>> = { unreadable: "The GitHub CLI did not show a sign-in code. Try again.", "tool-error": "The GitHub CLI could not confirm sign-in. Start again for a new code.", unsupported: "Update Pitwall on this computer to connect GitHub." };
+const githubLabels: Record<GithubLogin, string> = { ok: "Signed in", missing: "Sign-in needed", "not-installed": "GitHub CLI not installed" };
+const inFlight = (flow: LoginFlow | null) => !!flow && ["starting", "waiting", "browser", "completing"].includes(flow.state);
+
+// GitHub is not a worker. Its login is the GitHub CLI's, which workers use to push branches and open pull requests.
+function githubCard(state: z.infer<typeof State>, disabled: string): string {
+  const login = state.github;
+  // The reported login is the truth. A succeeded flow only counts while it is ok.
+  const flow = state.flows.github?.state === "succeeded" && login !== "ok" ? null : state.flows.github;
+  const active = inFlight(flow);
+  const command = (action: string, text: string) => `<button type="button" data-action="${action}" data-tool="github"${flow ? ` data-flow="${esc(flow.id)}"` : ""}${disabled}>${text}</button>`;
+  const label = login === null ? "Update needed" : githubLabels[login];
+  const about = '<p>Workers use this login to push branches and open pull requests. The login stays with the GitHub CLI on this computer.</p>';
+  let detail = login === null ? '<p>Update Pitwall on this computer to connect GitHub. Ask your agent to install the latest version and restart its idle Pitwall service.</p>'
+    : login === "not-installed" ? `${about}<p>Install the GitHub CLI from <a href="https://cli.github.com" target="_blank" rel="noopener noreferrer">cli.github.com</a> on this computer, then press Check sign-in.</p>`
+    : `${about}<p>Open the sign-in page on any computer or phone and enter the code shown here.</p>`;
+  if (flow?.state === "waiting") detail += `<div class="device"><span>Your one-time code</span><strong class="device-code">${esc(flow.code)}</strong><a href="${esc(flow.url)}" target="_blank" rel="noopener noreferrer">Open GitHub sign-in ↗</a><p>Expires <time datetime="${flow.expiresAt.toISOString()}" data-local>${esc(flow.expiresAt.toUTCString())}</time></p></div>`;
+  if (flow?.state === "starting") detail += '<p role="status">Waiting for the GitHub CLI to show a code…</p>';
+  if (flow?.state === "completing") detail += '<p role="status">Confirming sign-in with GitHub…</p>';
+  if (flow?.state === "failed") detail += `<p role="status">${githubReasons[flow.reason] ?? reasons[flow.reason]}</p>`;
+  if (flow?.state === "succeeded") detail = `<p role="status">Sign-in confirmed. New jobs can push to GitHub.</p>${about}`;
+  const start = login === "ok" || login === "missing" ? command("start", login === "ok" ? "Sign in again" : "Sign in to GitHub") : "";
+  const check = login === null ? "" : command("check", "Check sign-in");
+  return `<section class="well signin" data-tool-state="github" data-state="${flow?.state ?? "idle"}" data-login="${login ?? "unknown"}"><h2><img src="${logos.github}" width="25" height="25" alt="">GitHub</h2><p class="login-label">${flow?.state === "succeeded" ? "Connected" : label}</p>${detail}<div class="signin-actions">${active ? command("cancel", "Cancel sign-in") : start + check}</div></section>`;
+}
 export function renderLogins(raw: unknown): string {
   const state = State.parse(raw);
   const computer = state.daemons.find(d => d.id === state.daemon);
-  if (!computer) return noComputers("Tool sign-in", "Manage Claude Code and Codex sign-ins on your computers.");
+  if (!computer) return noComputers("Tool sign-in", "Manage Claude Code, Codex and GitHub sign-ins on your computers.");
   const disabled = computer.connected ? "" : " disabled";
-  return `<div data-daemon="${esc(computer.id)}"><header class="overview"><div><h1>Tool sign-in</h1><p class="lede">Logins stay with the tools on your computer.</p></div><label class="computer">Computer<select id="computer">${state.daemons.map(d => `<option value="${esc(d.id)}"${d.id === computer.id ? " selected" : ""}>${esc(d.name)}${d.connected ? "" : " · Offline"}</option>`).join("")}</select></label></header>${computer.connected ? "" : '<p class="notice">Computer offline. Showing its last known sign-in state.</p>'}<div class="signin-grid">${(["claude", "codex"] as const).map(tool => {
+  return `<div data-daemon="${esc(computer.id)}"><header class="overview"><div><h1>Tool sign-in</h1><p class="lede">Logins stay with the tools on your computer.</p></div><label class="computer">Computer<select id="computer">${state.daemons.map(d => `<option value="${esc(d.id)}"${d.id === computer.id ? " selected" : ""}>${esc(d.name)}${d.connected ? "" : " · Offline"}</option>`).join("")}</select></label></header>${computer.connected ? "" : '<p class="notice">Computer offline. Showing its last known sign-in state.</p>'}<div class="signin-grid">${(["claude", "codex", "github"] as const).map(tool => {
+    if (tool === "github") return githubCard(state, disabled);
     const name = tool === "claude" ? "Claude Code" : "Codex";
     const worker = state.workers.find(w => w.tool === tool);
     const label = worker?.login === "ok" ? "Signed in" : worker?.login === "expired" ? "Sign-in expired" : worker ? "Sign-in needed" : "Not checked yet";
@@ -36,7 +64,7 @@ export function renderLogins(raw: unknown): string {
     return `<section class="well signin" data-tool-state="${tool}" data-state="${flow?.state ?? 'idle'}"><h2><img src="${logos[tool]}" width="25" height="25" alt="">${name}</h2><p class="login-label">${flow?.state === 'succeeded' ? 'Connected' : label}</p>${detail}<div class="signin-actions">${running ? command("cancel", "Cancel sign-in") : tool === "codex" || state.claudeBrowser ? command("start", worker?.login === "ok" ? "Sign in again" : "Sign in to " + name) : ""}${running ? "" : command("check", tool === 'claude' ? 'Check sign-in' : 'I signed in')}</div></section>`;
   }).join("")}</div></div>`;
 }
-const style = `#claude-completion{display:block;width:100%;margin-top:8px;border:1px solid var(--muted);background:var(--raised);box-shadow:var(--well-shadow)}#claude-completion:focus-visible{outline:2px solid var(--pend);outline-offset:2px}.signin-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:22px;margin-top:25px}.signin{padding:28px;min-width:0}.signin h2{display:flex;gap:10px;align-items:center;font-size:21px}.signin p{line-height:1.7;margin:14px 0}.login-label{font-weight:650}.signin-actions{display:flex;flex-wrap:wrap;gap:12px;margin-top:24px}.device{margin:24px 0;padding:22px;border:1px solid var(--line);border-radius:10px}.device-code{display:block;font-family:monospace;font-size:30px;letter-spacing:.07em;margin:12px 0;overflow-wrap:anywhere}.computer{display:flex;flex-direction:column;gap:8px}.computer select{max-width:100%}#login-notice:empty{display:none}@media(max-width:720px){.signin-grid{grid-template-columns:1fr}.signin{padding:22px}.overview{align-items:start;gap:20px;flex-direction:column}}`;
+const style = `#claude-completion{display:block;width:100%;margin-top:8px;border:1px solid var(--muted);background:var(--raised);box-shadow:var(--well-shadow)}#claude-completion:focus-visible{outline:2px solid var(--pend);outline-offset:2px}.signin-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:22px;margin-top:25px}.signin{padding:28px;min-width:0}.signin h2{display:flex;gap:10px;align-items:center;font-size:21px}.signin p{line-height:1.7;margin:14px 0}.login-label{font-weight:650}.signin-actions{display:flex;flex-wrap:wrap;gap:12px;margin-top:24px}.device{margin:24px 0;padding:22px;border:1px solid var(--line);border-radius:10px}.device-code{display:block;font-family:monospace;font-size:30px;letter-spacing:.07em;margin:12px 0;overflow-wrap:anywhere}.computer{display:flex;flex-direction:column;gap:8px}.computer select{max-width:100%}#login-notice:empty{display:none}@media(max-width:720px){.signin-grid{grid-template-columns:1fr}.signin{padding:22px}.overview{align-items:start;gap:20px;flex-direction:column}}`;
 const client = `{
 ${encryptCompletionScript}
 const root=document.querySelector('#logins'),notice=document.querySelector('#login-notice');let busy=false,polling=false;
