@@ -15,6 +15,35 @@ const parent = {
   UNSET: undefined,
 };
 
+const harmless = {
+  PATH: "/usr/bin",
+  HOME: "/home/node",
+  SHELL: "/bin/bash",
+  USER: "node",
+  LANG: "C.UTF-8",
+  LC_ALL: "C.UTF-8",
+  TERM: "xterm-256color",
+  TMPDIR: "/tmp",
+  XDG_CONFIG_HOME: "/home/node/.config",
+  XDG_RUNTIME_DIR: "/run/user/1000",
+  SSH_AUTH_SOCK: "/tmp/ssh-agent.sock",
+  GIT_AUTHOR_NAME: "Fake Name",
+  GIT_CONFIG_COUNT: "1",
+  GIT_CONFIG_KEY_0: "core.editor",
+  GIT_CONFIG_VALUE_0: "vi",
+  GIT_SSH_COMMAND: "ssh -o BatchMode=yes",
+  EDITOR: "vi",
+  NODE_OPTIONS: "--max-old-space-size=4096",
+  NODE_ENV: "test",
+  NPM_CONFIG_PREFIX: "/home/node/.npm-global",
+  NPM_CONFIG_CACHE: "/tmp/npm-cache",
+  PITWALL_HOME: "/home/node/.pitwall",
+  CODEX_HOME: "/home/node/.codex",
+  GH_CONFIG_DIR: "/home/node/.config/gh",
+  KEYBOARD: "us",
+  TOKENIZERS_PARALLELISM: "false",
+};
+
 describe("workerEnv", () => {
   it("keeps only CLAUDE_CODE_OAUTH_TOKEN among the Claude, MCP and Anthropic variables", () => {
     expect(workerEnv(parent, ["CLAUDE_CODE_OAUTH_TOKEN"])).toEqual({
@@ -27,5 +56,103 @@ describe("workerEnv", () => {
 
   it("drops the token too when nothing is kept", () => {
     expect(workerEnv(parent, [])).toEqual({ PATH: "/usr/bin", HOME: "/home/node", CLAUDECODEX: "unrelated" });
+  });
+
+  it("passes harmless variables unchanged", () => {
+    expect(workerEnv(harmless, [])).toEqual(harmless);
+  });
+
+  it.each([
+    "DEPLOY_TOKEN",
+    "ROUTINE_WEBHOOK_SECRET_ABC",
+    "APP_SECRET",
+    "APP_SECRETS",
+    "MY_SECRET_VALUE",
+    "SECRETKEY",
+    "DB_PASSWORD",
+    "STRIPE_API_KEY",
+    "SIGNING_PRIVATE_KEY",
+    "SERVICE_ACCESS_KEY",
+    "SERVICE_CREDENTIALS",
+    "lowercase_token",
+  ])("removes %s by pattern", (name) => {
+    expect(workerEnv({ PATH: "/usr/bin", [name]: "fake-value" }, [])).toEqual({ PATH: "/usr/bin" });
+  });
+
+  it.each([
+    "GH_TOKEN",
+    "GITHUB_TOKEN",
+    "GH_ENTERPRISE_TOKEN",
+    "GITHUB_ENTERPRISE_TOKEN",
+    "NPM_TOKEN",
+    "NODE_AUTH_TOKEN",
+    "CLOUDFLARE_API_TOKEN",
+    "CLOUDFLARE_API_KEY",
+    "OPENAI_API_KEY",
+    "AWS_ACCESS_KEY_ID",
+    "AWS_SECRET_ACCESS_KEY",
+    "AWS_SESSION_TOKEN",
+    "PITWALL_ADMIN_KEY",
+    "PITWALL_BRIDGE_KEY",
+  ])("removes the well-known secret %s", (name) => {
+    expect(workerEnv({ PATH: "/usr/bin", [name]: "fake-value" }, [])).toEqual({ PATH: "/usr/bin" });
+  });
+
+  it("removes every name listed in CLOUD_AGENT_INJECTED_SECRET_NAMES and the list itself", () => {
+    const env = workerEnv(
+      {
+        PATH: "/usr/bin",
+        CLOUD_AGENT_INJECTED_SECRET_NAMES: "FOO_THING, BAR\nBAZ_URL  ,,",
+        FOO_THING: "fake-1",
+        BAR: "fake-2",
+        BAZ_URL: "https://fake.example",
+        OTHER: "kept",
+      },
+      [],
+    );
+    expect(env).toEqual({ PATH: "/usr/bin", OTHER: "kept" });
+  });
+
+  it("passes allowlisted secrets and drops the allowlist itself", () => {
+    const env = workerEnv(
+      {
+        PATH: "/usr/bin",
+        PITWALL_WORKER_ENV_ALLOW: "GH_TOKEN DEPLOY_TOKEN,FOO_THING",
+        CLOUD_AGENT_INJECTED_SECRET_NAMES: "FOO_THING",
+        GH_TOKEN: "fake-gh",
+        DEPLOY_TOKEN: "fake-deploy",
+        FOO_THING: "fake-foo",
+        NPM_TOKEN: "fake-npm",
+      },
+      [],
+    );
+    expect(env).toEqual({ PATH: "/usr/bin", GH_TOKEN: "fake-gh", DEPLOY_TOKEN: "fake-deploy", FOO_THING: "fake-foo" });
+  });
+
+  it("does not let the allowlist pass agent variables or the control variables", () => {
+    const env = workerEnv(
+      {
+        PATH: "/usr/bin",
+        PITWALL_WORKER_ENV_ALLOW: "CLAUDECODE ANTHROPIC_API_KEY PITWALL_WORKER_ENV_ALLOW CLOUD_AGENT_INJECTED_SECRET_NAMES",
+        CLOUD_AGENT_INJECTED_SECRET_NAMES: "",
+        CLAUDECODE: "1",
+        ANTHROPIC_API_KEY: "fake-key",
+      },
+      [],
+    );
+    expect(env).toEqual({ PATH: "/usr/bin" });
+  });
+
+  it("lets keep win over the secret scrub and the injected names", () => {
+    const env = workerEnv(
+      {
+        PATH: "/usr/bin",
+        CLOUD_AGENT_INJECTED_SECRET_NAMES: "CLAUDE_CODE_OAUTH_TOKEN",
+        CLAUDE_CODE_OAUTH_TOKEN: "fake-owner-token",
+        GH_TOKEN: "fake-gh",
+      },
+      ["CLAUDE_CODE_OAUTH_TOKEN"],
+    );
+    expect(env).toEqual({ PATH: "/usr/bin", CLAUDE_CODE_OAUTH_TOKEN: "fake-owner-token" });
   });
 });
