@@ -38,6 +38,7 @@ Start with pitwall usage and pitwall roots. Never add a folder without the owner
 - Read the conversation: pitwall thread <job-id>
 - Answer or steer: pitwall reply <job-id> "<message>" --agent <your-id> --message-id <stable-id>
 - Stop: pitwall stop <job-id>
+- Open a pull request, only when the owner asks: pitwall pr <job-id>
 
 run returns immediately by default. Save the job id. Poll status until the job finishes or
 needs input. If you use --wait --timeout 60, a wait_timeout leaves the job running.
@@ -47,7 +48,8 @@ Use a stable --message-id for retries of the same reply. Do not repeat an uncert
 
 Omit --dir for scratch work. Repository jobs use separate worktrees; uncommitted changes
 in the original repo are not copied. Review the diff and do not merge, push, publish or
-deploy without the owner's permission. Workers share the owner's plan limits.
+deploy without the owner's permission. pitwall pr pushes only the job's committed branch
+and is safe to repeat. Workers share the owner's plan limits.
 
 Only the hiring agent creates jobs. A worker's ask and note tools return to that agent.
 Give the owner the job summary and dashboard link. MCP clients may render a job card;

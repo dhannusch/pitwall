@@ -15,6 +15,14 @@ export const errorCodes = [
   "job_not_found",
   "job_closed",
   "no_worker",
+  "no_branch",
+  "job_running",
+  "no_commits",
+  "no_remote",
+  "gh_missing",
+  "gh_signed_out",
+  "push_failed",
+  "pr_failed",
   "internal",
 ] as const;
 export type ErrorCode = (typeof errorCodes)[number];
@@ -35,6 +43,8 @@ export type WorkerChoice = z.infer<typeof WorkerChoice>;
 
 const timeout = z.number().positive().max(2147483).optional();
 const text = z.string().trim().min(1);
+/** A branch name that cannot be read as a flag or split into two arguments. */
+export const BaseBranch = z.string().regex(/^[^-\s][^\s]{0,254}$/, "a branch name without spaces that does not start with -");
 
 /** One request from the CLI to the daemon, sent as one JSON line over the socket. */
 export const Request = z.discriminatedUnion("op", [
@@ -51,6 +61,14 @@ export const Request = z.discriminatedUnion("op", [
   z.object({ op: z.literal("status"), job: text.optional() }),
   z.object({ op: z.literal("reply"), job: text, text, agent: text, wait: z.boolean(), timeout, messageId: text.optional() }).refine((r) => r.timeout === undefined || r.wait, "timeout requires wait"),
   z.object({ op: z.literal("stop"), job: text }),
+  z.object({
+    op: z.literal("pr"),
+    job: text,
+    title: text.max(256).optional(),
+    body: z.string().max(65536).optional(),
+    base: BaseBranch.optional(),
+    draft: z.boolean(),
+  }),
   z.object({ op: z.literal("usage") }),
   z.object({ op: z.literal("setup-status") }),
   z.object({ op: z.literal("bridge"), call: BridgeCall }),

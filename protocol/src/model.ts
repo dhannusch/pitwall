@@ -52,6 +52,13 @@ export const JobResult = z.object({
 });
 export type JobResult = z.infer<typeof JobResult>;
 
+/** The pull request Pitwall opened for a job's branch. Older readers ignore this field. */
+export const JobPr = z.object({
+  url: z.url({ protocol: /^https?$/ }).max(2048),
+  number: z.int().positive().optional(),
+});
+export type JobPr = z.infer<typeof JobPr>;
+
 export const Job = z.object({
   id: JobId,
   parent: JobId.optional(),
@@ -63,6 +70,7 @@ export const Job = z.object({
   state: JobState,
   result: JobResult.optional(),
   untracked: z.boolean().optional(),
+  pr: JobPr.optional(),
 });
 export type Job = z.infer<typeof Job>;
 
