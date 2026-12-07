@@ -4,7 +4,7 @@ import { createInterface } from "node:readline";
 import { setTimeout as sleep } from "node:timers/promises";
 import { z } from "zod";
 import type { Event, WorkerLimit } from "@pitwall/protocol";
-import { type Driver, type DriverEvent, type DriverStart, type JobSetup, type McpServer, type TurnOutcome, workerInstructions } from "./driver.ts";
+import type { Driver, DriverEvent, DriverStart, JobSetup, McpServer, TurnOutcome } from "./driver.ts";
 import { workerEnv } from "./env.ts";
 
 type Rule = (raw: unknown, at: Date) => DriverEvent[];
@@ -143,8 +143,7 @@ const mcpToolTimeoutMs = "600000";
 const closeGraceMs = 5000;
 
 /** The flags for one run. User settings stay out, so the loadout reaches the worker only through these. */
-export function claudeArgs(mcpServers: readonly McpServer[], sessionId: string | undefined, setup?: JobSetup, guidance?: string): string[] {
-  const instructions = workerInstructions(setup, guidance);
+export function claudeArgs(mcpServers: readonly McpServer[], sessionId: string | undefined, setup?: JobSetup): string[] {
   const mcpConfig = {
     mcpServers: Object.fromEntries(mcpServers.map(({ name, command, args, env }) => [name, { command, args, env }])),
   };
@@ -158,8 +157,7 @@ export function claudeArgs(mcpServers: readonly McpServer[], sessionId: string |
     ...(setup?.model ? ["--model", setup.model] : []),
     ...(setup?.effort ? ["--effort", setup.effort] : []),
     ...(setup?.plugin ? ["--plugin-dir", setup.plugin] : []),
-    // One flag carries both texts, so the owner's instructions and the daemon's guidance never compete for it.
-    ...(instructions ? ["--append-system-prompt", instructions] : []),
+    ...(setup?.instructions ? ["--append-system-prompt-file", setup.instructions.file] : []),
     ...(sessionId === undefined ? [] : ["--resume", sessionId]),
   ];
 }
@@ -188,9 +186,9 @@ export class ClaudeDriver implements Driver {
     return this.#sessionId;
   }
 
-  async start({ task, dir, sessionId, mcpServers, setup, guidance }: DriverStart): Promise<void> {
+  async start({ task, dir, sessionId, mcpServers, setup }: DriverStart): Promise<void> {
     if (this.#run) throw new Error("claude driver already started");
-    const proc = spawn(this.#bin, claudeArgs(mcpServers, sessionId, setup, guidance), {
+    const proc = spawn(this.#bin, claudeArgs(mcpServers, sessionId, setup), {
       cwd: dir,
       env: { ...workerEnv(process.env, this.#savedLogin() ? [] : ["CLAUDE_CODE_OAUTH_TOKEN"]), MCP_TOOL_TIMEOUT: mcpToolTimeoutMs },
       stdio: ["pipe", "pipe", "pipe"],

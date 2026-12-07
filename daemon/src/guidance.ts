@@ -20,3 +20,9 @@ export function publishGuidance(branch: string | undefined, repo: string): strin
     "If `gh auth status` fails or the push is refused, do not try to sign in. Say so in your summary and leave the commits on the branch.",
   ].join("\n");
 }
+
+/** The loadout's instructions and then the daemon's guidance, as one text. Undefined when both are empty. */
+export function joinInstructions(loadout: string | undefined, guidance: string | undefined): string | undefined {
+  const parts = [loadout, guidance].filter((part): part is string => Boolean(part?.trim()));
+  return parts.length ? parts.join("\n\n") : undefined;
+}

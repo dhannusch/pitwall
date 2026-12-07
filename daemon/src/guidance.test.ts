@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { publishGuidance } from "./guidance.ts";
+import { joinInstructions, publishGuidance } from "./guidance.ts";
 
 describe("publishGuidance", () => {
   it("names the job's branch and repo, and how to push and open a pull request", () => {
@@ -14,5 +14,14 @@ describe("publishGuidance", () => {
 
   it("gives a scratch job without a branch nothing", () => {
     expect(publishGuidance(undefined, "/scratch")).toBeUndefined();
+  });
+});
+
+describe("joinInstructions", () => {
+  it("puts the loadout's instructions first and keeps either one alone", () => {
+    expect(joinInstructions("Run the checks.", "Publish.")).toBe("Run the checks.\n\nPublish.");
+    expect(joinInstructions("Run the checks.", undefined)).toBe("Run the checks.");
+    expect(joinInstructions(" ", "Publish.")).toBe("Publish.");
+    expect(joinInstructions(undefined, undefined)).toBeUndefined();
   });
 });

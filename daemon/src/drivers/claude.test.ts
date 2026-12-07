@@ -1,7 +1,6 @@
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it, vi } from "vitest";
-import { publishGuidance } from "../guidance.ts";
 import { ClaudeDriver, claudeArgs, parseClaudeLine, refusesLogin } from "./claude.ts";
 import type { DriverEvent } from "./driver.ts";
 
@@ -127,7 +126,7 @@ describe("claudeArgs", () => {
     const args = claudeArgs([], undefined);
     expect(flag(args, "--setting-sources")).toBe("project,local");
     expect(flag(args, "--permission-mode")).toBe("bypassPermissions");
-    for (const name of ["--model", "--effort", "--plugin-dir", "--append-system-prompt", "--resume"]) expect(args).not.toContain(name);
+    for (const name of ["--model", "--effort", "--plugin-dir", "--append-system-prompt-file", "--resume"]) expect(args).not.toContain(name);
   });
 
   it("passes the loadout's instructions, skills, model, effort and permissions", () => {
@@ -140,24 +139,13 @@ describe("claudeArgs", () => {
       mcpServers: [],
     };
     const args = claudeArgs([{ name: "playwright", command: "npx", args: ["@playwright/mcp"], env: {} }], "s-1", setup);
-    expect(flag(args, "--append-system-prompt")).toBe("Run the checks.");
+    expect(flag(args, "--append-system-prompt-file")).toBe("/jobs/j/loadout/CLAUDE.md");
     expect(flag(args, "--plugin-dir")).toBe("/jobs/j/loadout/plugin");
     expect(flag(args, "--model")).toBe("opus");
     expect(flag(args, "--effort")).toBe("high");
     expect(flag(args, "--permission-mode")).toBe("dontAsk");
     expect(flag(args, "--resume")).toBe("s-1");
     expect(JSON.parse(flag(args, "--mcp-config")!)).toEqual({ mcpServers: { playwright: { command: "npx", args: ["@playwright/mcp"], env: {} } } });
-  });
-
-  it("adds the daemon's guidance after the loadout's instructions, on start and on resume", () => {
-    const setup = { instructions: { file: "/jobs/j/loadout/CLAUDE.md", text: "Run the checks." }, mcpServers: [] };
-    const guidance = publishGuidance("pitwall/job-1", "/repos/app");
-    for (const sessionId of [undefined, "s-1"]) {
-      const args = claudeArgs([], sessionId, setup, guidance);
-      expect(flag(args, "--append-system-prompt")).toBe(`Run the checks.\n\n${guidance}`);
-      expect(args.filter((a) => a.startsWith("--append-system-prompt"))).toEqual(["--append-system-prompt"]);
-    }
-    expect(flag(claudeArgs([], undefined, undefined, guidance), "--append-system-prompt")).toBe(guidance);
   });
 });
 

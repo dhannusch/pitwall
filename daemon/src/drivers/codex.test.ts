@@ -3,7 +3,6 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { publishGuidance } from "../guidance.ts";
 import { CodexDriver, refusesLogin, threadParams } from "./codex.ts";
 import type { DriverEvent, JobSetup } from "./driver.ts";
 
@@ -38,8 +37,7 @@ function replay(path: string) {
     for (let next = await events.next(); !next.done; next = await events.next()) seen.push(next.value);
     return seen;
   };
-  const start = (task: string, sessionId?: string, setup?: JobSetup, guidance?: string) =>
-    driver.start({ task, dir, sessionId, mcpServers: [], setup, ...(guidance ? { guidance } : {}) });
+  const start = (task: string, sessionId?: string, setup?: JobSetup) => driver.start({ task, dir, sessionId, mcpServers: [], setup });
   return { driver, until, ended, rest, start };
 }
 
@@ -84,13 +82,6 @@ describe("threadParams", () => {
     expect(threadParams("/w", [], { ...setup, permissions: "anything else" }).sandbox).toBe("workspace-write");
   });
 
-  it("adds the daemon's guidance after the loadout's instructions", () => {
-    const setup = { instructions: { file: "/j/AGENTS.md", text: "Run the checks." }, mcpServers: [] };
-    const guidance = publishGuidance("pitwall/job-1", "/repos/app");
-    expect(threadParams("/w", [], setup, guidance).developerInstructions).toBe(`Run the checks.\n\n${guidance}`);
-    expect(threadParams("/w", [], undefined, guidance).developerInstructions).toBe(guidance);
-    expect(threadParams("/w", [], setup).developerInstructions).toBe("Run the checks.");
-  });
 });
 
 describe("CodexDriver on recorded app-server output", () => {
@@ -199,7 +190,7 @@ describe("CodexDriver on recorded app-server output", () => {
     expect(await first.ended()).toBe(true);
 
     const second = replay(fixture("resume-2"));
-    await second.start("Create b.txt with the same word.", sessionId, undefined, "Commit on pitwall/job-1.");
+    await second.start("Create b.txt with the same word.", sessionId, { instructions: { file: "/jobs/j/instructions.md", text: "Commit on pitwall/job-1." }, mcpServers: [] });
     expect((await second.until(turnEnd)).at(-1)).toEqual({
       type: "turn-end",
       outcome: "completed",

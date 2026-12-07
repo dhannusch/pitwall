@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Readable } from "node:stream";
@@ -201,12 +201,16 @@ describe("run", () => {
     expect(existsSync(join(job.dir, ".git"))).toBe(true);
     expect(driver.tool).toBe("claude");
     expect(driver.writableRoots).toEqual([]);
-    expect(driver.started?.guidance).toBeUndefined();
+    expect(driver.started?.setup?.instructions).toBeUndefined();
+    expect(existsSync(join(root, "jobs", job.id, "instructions.md"))).toBe(false);
   });
 
-  it("tells a worker on a job branch how to publish it", async () => {
+  it("tells a worker on a job branch how to publish it, in a file outside the worktree", async () => {
     const { job, driver } = await started();
-    expect(driver.started?.guidance).toBe(publishGuidance(`pitwall/${job.id}`, repo));
+    const file = join(root, "jobs", job.id, "instructions.md");
+    const text = publishGuidance(`pitwall/${job.id}`, repo)!;
+    expect(driver.started?.setup?.instructions).toEqual({ file, text });
+    expect(readFileSync(file, "utf8")).toBe(text);
   });
 
   it("picks a worker for auto from the usage readings", async () => {
@@ -348,7 +352,8 @@ describe("driver events", () => {
       mcpServers: () => [bridge],
       setup: async (job, tool, jobDir) => {
         asked.push(`${job.id} ${tool} ${jobDir}`);
-        return { model: "opus", plugin: join(jobDir, "loadout/plugin"), mcpServers: [server] };
+        const instructions = { file: join(jobDir, "loadout/AGENTS.md"), text: "Run the checks." };
+        return { instructions, model: "opus", plugin: join(jobDir, "loadout/plugin"), mcpServers: [server] };
       },
       drivers: (tool, sandbox) => {
         const driver = new FakeDriver(tool, sandbox.writableRoots);
@@ -360,6 +365,8 @@ describe("driver events", () => {
     await until(() => drivers.at(-1)?.started, Boolean, "the worker start");
     expect(asked).toEqual([`${job.id} codex ${join(root, "jobs", job.id)}`]);
     expect(lastDriver().started).toMatchObject({ mcpServers: [bridge, server], setup: { model: "opus", plugin: join(root, "jobs", job.id, "loadout/plugin") } });
+    const text = `Run the checks.\n\n${publishGuidance(`pitwall/${job.id}`, repo)}`;
+    expect(lastDriver().started?.setup?.instructions).toEqual({ file: join(root, "jobs", job.id, "instructions.md"), text });
     await withLoadout.stop(job.id);
   });
 });
@@ -392,11 +399,13 @@ describe("reply", () => {
     driver.emit({ type: "turn-end", outcome: "completed", text: "done" });
     await jobs.settled(job.id);
     await until(() => driver.closed, Boolean, "idle close");
+    const file = join(root, "jobs", job.id, "instructions.md");
+    writeFileSync(file, "stale");
     expect((await reply(job, "now add docs")).state).toBe("working");
     await until(() => drivers[1]?.started, Boolean, "a second process");
     expect(lastDriver().started).toMatchObject({ task: "now add docs", dir: job.dir, sessionId: driver.sessionId, mcpServers: [] });
-    expect(lastDriver().started?.guidance).toBe(driver.started?.guidance);
-    expect(lastDriver().started?.guidance).toContain(`pitwall/${job.id}`);
+    expect(lastDriver().started?.setup?.instructions).toEqual(driver.started?.setup?.instructions);
+    expect(readFileSync(file, "utf8")).toBe(publishGuidance(`pitwall/${job.id}`, repo));
   });
 
   it("refuses a canceled job with job_closed", async () => {

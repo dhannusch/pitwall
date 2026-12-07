@@ -22,7 +22,7 @@ import type {
   TurnStatus,
   UserInput,
 } from "./codex-protocol.ts";
-import { type Driver, type DriverEvent, type DriverStart, type JobSetup, type McpServer, type TurnOutcome, workerInstructions } from "./driver.ts";
+import type { Driver, DriverEvent, DriverStart, JobSetup, McpServer, TurnOutcome } from "./driver.ts";
 import { workerEnv } from "./env.ts";
 
 export type CodexDriverOptions = { command?: readonly string[]; requestTimeoutMs?: number; closeGraceMs?: number };
@@ -104,15 +104,14 @@ const mcpConfig = (servers: readonly McpServer[]) => ({
 const sandboxes: readonly SandboxMode[] = ["workspace-write", "read-only", "danger-full-access"];
 
 /** `thread/start` and `thread/resume` parameters for one run, with the loadout's model, effort, sandbox and instructions. */
-export function threadParams(dir: string, mcpServers: readonly McpServer[], setup?: JobSetup, guidance?: string): ThreadStartParams {
-  const instructions = workerInstructions(setup, guidance);
+export function threadParams(dir: string, mcpServers: readonly McpServer[], setup?: JobSetup): ThreadStartParams {
   return {
     cwd: dir,
     approvalPolicy: "never",
     sandbox: sandboxes.find((mode) => mode === setup?.permissions) ?? "workspace-write",
     config: { ...mcpConfig(mcpServers), ...(setup?.effort ? { model_reasoning_effort: setup.effort } : {}) },
     ...(setup?.model ? { model: setup.model } : {}),
-    ...(instructions ? { developerInstructions: instructions } : {}),
+    ...(setup?.instructions ? { developerInstructions: setup.instructions.text } : {}),
   };
 }
 
@@ -146,7 +145,7 @@ export class CodexDriver implements Driver {
     return this.#thread;
   }
 
-  async start({ task, dir, sessionId, mcpServers, setup, guidance }: DriverStart): Promise<void> {
+  async start({ task, dir, sessionId, mcpServers, setup }: DriverStart): Promise<void> {
     this.#dir = dir;
     const [bin = "codex", ...prefix] = this.#command;
     const proc = spawn(bin, [...prefix, "app-server"], { cwd: dir, env: workerEnv(process.env, []), stdio: "pipe", detached: process.platform !== "win32" });
@@ -173,7 +172,7 @@ export class CodexDriver implements Driver {
       );
       // Skills from the loadout, for this app-server process only. The owner's config is not touched.
       if (setup?.plugin) await this.#request("skills/extraRoots/set", { extraRoots: [join(setup.plugin, "skills")] });
-      const params = threadParams(dir, mcpServers, setup, guidance);
+      const params = threadParams(dir, mcpServers, setup);
       const thread =
         sessionId === undefined
           ? await this.#request("thread/start", params)
