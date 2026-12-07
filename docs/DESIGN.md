@@ -110,7 +110,7 @@ The daemon runs each job through a driver with four methods: start, send, interr
 - **Claude Code.** The driver runs the installed `claude` binary in print mode with streaming JSON in and out. A message sent mid-run is applied after the current step, with no restart.
 - **Codex.** The driver runs `codex app-server` over stdio. It steers within the same turn, stops in about 50 ms and keeps the process alive, and reports used percent and reset time for each usage window. `codex exec --json` passed too, but it can only steer by killing and resuming the run, and it reports no usage windows.
 
-Before it starts a worker, the daemon removes `CLAUDECODE`, `CLAUDE_*`, `MCP_*` and `ANTHROPIC_*` variables from the worker's environment, keeping only `CLAUDE_CODE_OAUTH_TOKEN`. The Claude driver also turns off the built-in question tool, which nobody can answer in print mode. Changed files come from `git status` after each turn, because Codex often writes files through shell commands that produce no file events.
+Before it starts a worker, the daemon removes `CLAUDECODE`, `CLAUDE_*`, `MCP_*` and `ANTHROPIC_*` variables from the worker's environment, keeping only `CLAUDE_CODE_OAUTH_TOKEN`. It also removes secret-looking variables by default: names ending in `_TOKEN`, `_SECRET`, `_PASSWORD`, `_API_KEY` and similar, names containing `SECRET`, well-known names such as `GH_TOKEN` and `CLOUDFLARE_API_TOKEN`, and every name in `CLOUD_AGENT_INJECTED_SECRET_NAMES`. Names in the daemon's `PITWALL_WORKER_ENV_ALLOW` pass this secret scrub. See [SECURITY.md](../SECURITY.md#worker-environment). The Claude driver also turns off the built-in question tool, which nobody can answer in print mode. Changed files come from `git status` after each turn, because Codex often writes files through shell commands that produce no file events.
 
 Pitwall does not use the Claude Agent SDK. Anthropic's terms say third-party developers may not offer claude.ai login or route requests through subscription credentials, and must not collect or store those credentials. An end user signing in to the unmodified Claude Code binary is allowed. So Pitwall drives the tools the owner installed and logged in to, and never touches a token.
 
@@ -153,6 +153,8 @@ Pitwall writes the loadout into its own folder, `~/.pitwall/loadout/`, and hands
 | MCP servers | added to the per-job `--mcp-config` | added to the per-job `mcp_servers` config override |
 | Model, effort | `--model`, `--effort` | `model` on `thread/start`, `model_reasoning_effort` override |
 | Permissions | `--permission-mode bypassPermissions` or `dontAsk` | `sandbox` `workspace-write`, `read-only` or `danger-full-access` |
+
+A Codex job in `workspace-write` also gets the network, so it can research, install packages and push. The driver sends `sandbox_workspace_write.network_access` as a dotted override, which keeps the writable roots passed with `-c`. Files stay limited to the workspace and the job's git paths, and `read-only` stays offline. The sandbox keeps the repo's `config` read only, so `git push -u` pushes the branch but cannot record its upstream.
 
 Skill packages are stored once in `loadout/skills/<name>-<commit>-<digest>/`, read only by convention and never changed in place. Each job gets a pinned copy of the instructions and links to the packages it started with, under `jobs/<id>/loadout/`, so a later save never changes a running job. A resumed job reads the same pinned setup.
 
