@@ -41,6 +41,37 @@ describe('tool sign-in', () => {
     const html=await view(daemonId);expect(html).toContain('restarted');expect(html).not.toContain('QRST-UVWXY');
     await link.close();
   });
+  it('stores the GitHub status and flow, and refuses GitHub sign-in until the daemon reports it',async()=>{
+    const {daemonId,key}=await pairDaemon(origin,cookie);const link=await openLink(origin,key);await link.next();
+    const storage=await ownerStorage(dashboard);
+    link.send({type:'hello',seq:1,daemonId,version:'0.2.1',workers:[worker]});await link.next();
+    expect((await command({daemon:daemonId,tool:'github',action:'start'})).status).toBe(409);
+    // A status this dashboard cannot read is dropped but still acked, as an older dashboard treats any new message.
+    link.send({type:'integration.update',seq:2,name:'github',login:'octocat'});expect(await link.next()).toEqual({type:'ack',upTo:2});
+    link.send({type:'integration.update',seq:3,name:'github',login:'not-installed'});expect(await link.next()).toEqual({type:'ack',upTo:3});
+    link.send({type:'integration.update',seq:4,name:'github',login:'missing'});await link.next();
+    // A replayed frame changes nothing.
+    link.send({type:'integration.update',seq:3,name:'github',login:'not-installed'});await link.next();
+    expect(await storage.exec('SELECT name, login FROM integrations WHERE daemon = ?',daemonId)).toEqual([{name:'github',login:'missing'}]);
+    expect((await command({daemon:daemonId,tool:'github',action:'start'})).status).toBe(202);
+    const start=await link.next() as {type:string;tool:string;flow:string};
+    expect(start).toMatchObject({type:'login.start',tool:'github'});
+    const waiting={state:'waiting',id:start.flow,at:new Date().toISOString(),url:'https://github.com/login/device',code:'ABCD-1234',expiresAt:new Date(Date.now()+900000).toISOString()};
+    link.send({type:'login.flow',seq:5,tool:'github',flow:{...waiting,url:'https://auth.openai.com/codex/device'}});await link.next();
+    expect(JSON.stringify(await storage.exec('SELECT data FROM login_flows WHERE daemon = ?',daemonId))).not.toContain('ABCD-1234');
+    link.send({type:'login.flow',seq:6,tool:'github',flow:waiting});await link.next();
+    expect(JSON.stringify(await storage.exec('SELECT data FROM login_flows WHERE daemon = ? AND tool = ?',daemonId,'github'))).toContain('ABCD-1234');
+    // The Codex row is untouched, and a restart interrupts the GitHub flow and drops its code.
+    expect(await storage.exec('SELECT tool FROM login_flows WHERE daemon = ?',daemonId)).toEqual([{tool:'github'}]);
+    link.send({type:'hello',seq:7,daemonId,version:'0.2.1',workers:[worker]});await link.next();
+    const rows=JSON.stringify(await storage.exec('SELECT data FROM login_flows WHERE daemon = ? AND tool = ?',daemonId,'github'));
+    expect(rows).toContain('interrupted');expect(rows).not.toContain('ABCD-1234');
+    link.send({type:'integration.update',seq:8,name:'github',login:'ok'});await link.next();
+    expect(await storage.exec('SELECT login FROM integrations WHERE daemon = ?',daemonId)).toEqual([{login:'ok'}]);
+    expect((await command({daemon:daemonId,tool:'github',action:'check'})).status).toBe(202);
+    expect(await link.next()).toMatchObject({type:'login.check',tool:'github'});
+    await link.close();
+  });
   it('requires sign-in and same origin, validates commands, and handles offline computers',async()=>{
     const {daemonId}=await pairDaemon(origin,cookie);
     const body={daemon:daemonId,tool:'codex',action:'start'};

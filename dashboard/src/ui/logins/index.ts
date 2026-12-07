@@ -1,13 +1,14 @@
 import { noComputers } from '../material/empty.ts';
 import { z } from "zod";
-import { LoginFlow, Tool, Worker } from "@pitwall/protocol";
+import { LoginFlow, LoginTarget, Worker } from "@pitwall/protocol";
 import { esc } from "../floor/html.ts";
 import { logos } from "../floor/logos.ts";
 import { page } from "../material/shell.ts";
 import { pwaHead } from "../pwa/index.ts";
 import { encryptCompletionScript } from "./encryption.ts";
 
-export const LoginCommand = z.object({ daemon: z.string().min(1).max(100), tool: Tool, action: z.enum(["start", "cancel", "check"]), flow: z.uuid().optional() });
+// GitHub commands are accepted so the daemon link can carry them. The page shows no GitHub row yet.
+export const LoginCommand = z.object({ daemon: z.string().min(1).max(100), tool: LoginTarget, action: z.enum(["start", "cancel", "check"]), flow: z.uuid().optional() });
 const State = z.object({
   daemons: z.array(z.object({ id: z.string(), name: z.string(), connected: z.boolean() })), daemon: z.string().nullable(),
   workers: z.array(Worker), claudeBrowser: z.boolean().default(false), flows: z.object({ claude: LoginFlow.nullable(), codex: LoginFlow.nullable() }),
