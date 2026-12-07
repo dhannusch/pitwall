@@ -19,6 +19,7 @@ import { Bridge, messageView } from "./bridge/bridge.ts";
 import { LoadoutService } from "./loadout/service.ts";
 import { Logins } from "./logins.ts";
 import { publishJob } from "./publish.ts";
+import { PublishCommands } from "./publish-commands.ts";
 import { Roots } from "./roots.ts";
 import { Store } from "./store/store.ts";
 
@@ -153,8 +154,9 @@ export function startServices(paths: Paths, store: Store, log: (line: string) =>
   let link: Link | undefined;
   let origin: string | undefined;
   const remote = jobs ? remoteJobs({ store, jobs }) : undefined;
+  const publishes = jobs ? new PublishCommands({ store, publish: (job) => publishJob(jobs, job) }) : undefined;
   const onCommand: CommandHandler = (message, send, signal) =>
-    loadout?.handle(message) || logins?.handle(message) || commands?.handle(message) ? undefined : remote?.(message, send, signal);
+    loadout?.handle(message) || logins?.handle(message) || commands?.handle(message) || publishes?.handle(message) ? undefined : remote?.(message, send, signal);
   const connect = () => {
     try {
       const paired = existsSync(join(paths.home, "link.db")) ? pairedDashboard(paths.home) : undefined;
@@ -173,6 +175,7 @@ export function startServices(paths: Paths, store: Store, log: (line: string) =>
   const pairing = setInterval(connect, 1000);
   return async () => {
     clearInterval(pairing);
+    await publishes?.close();
     link?.close();
     await stopTailer();
   };

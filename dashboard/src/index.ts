@@ -131,7 +131,7 @@ async function route(request: Request, env: Env, adminKey: string): Promise<Resp
     if (!signedIn) return path === "/" ? accessUi.signedOut() : json({ error: "Sign in first." }, 401);
     return floorResponse(await owner.floorState(), path === "/api/floor");
   }
-  if (["/job", "/api/job/view", "/api/job/stop", "/api/job/transcript"].includes(path)) {
+  if (["/job", "/api/job/view", "/api/job/stop", "/api/job/publish", "/api/job/transcript"].includes(path)) {
     if (!signedIn || session === null) return path === "/job" ? accessUi.signedOut() : json({ error: "Sign in first." }, 401);
     const daemon = url.searchParams.get("daemon");
     const job = url.searchParams.get("job");
@@ -140,6 +140,11 @@ async function route(request: Request, env: Env, adminKey: string): Promise<Resp
       if (!sameOrigin(request)) return json({ error: "Bad origin" }, 403);
       const result = await owner.stopJob(daemon, job);
       return json(result.error ? { error: result.error } : { ok: true }, result.status);
+    }
+    if (path === "/api/job/publish" && method === "POST") {
+      if (!sameOrigin(request)) return json({ error: "Bad origin" }, 403);
+      const result = await owner.publishJob(daemon, job);
+      return json(result.error ? { error: result.error } : { ok: true, ...(result.pr ? { pr: result.pr } : {}) }, result.status);
     }
     if (path === "/api/job/transcript" && method === "GET") {
       if (!sameOrigin(request)) return json({ error: "Bad origin" }, 403);

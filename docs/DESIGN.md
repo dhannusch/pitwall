@@ -45,7 +45,7 @@ One install on the agent's computer.
 
 - `pitwall run "task" --worker claude|codex|auto --dir ~/repo` starts a job. `--detach` returns `{ job_id }` at once. `--wait` blocks and returns the result.
 - `pitwall status`, `pitwall reply <job> "..."`, `pitwall stop <job>`, `pitwall usage`.
-- `pitwall pr <job>` has the daemon, not the worker, push the job's branch to `origin` and open a pull request with the owner's `gh` login. It never forces a push, never pushes another branch, and returns the open pull request when run again. The dashboard will call the same daemon function.
+- `pitwall pr <job>` has the daemon, not the worker, push the job's branch to `origin` and open a pull request with the owner's `gh` login. It never forces a push, never pushes another branch, and returns the open pull request when run again. The dashboard's "Open PR" button calls the same daemon function.
 - `pitwall mcp` offers the same operations as MCP tools.
 - A log tailer reads each tool's own session logs, so runs started without Pitwall still show up.
 - The daemon opens one outgoing WebSocket to the dashboard. Live updates, stop, loadout changes and transcript streaming share it. The agent's computer needs no open ports.
@@ -269,6 +269,7 @@ The "Worker sign-in expired" push fires when a worker's login turns `expired`. A
 - **The floor.** A live card for each worker with the current job, the agent that asked, one line on what it is doing, and elapsed time.
 - **Meters.** The 5-hour and weekly windows for each plan, with reset times.
 - **Job replay.** The ask, the plan, the commands, the files, and the result with its diff.
+- **Pull requests.** A finished job with a branch shows an "Open PR" button. The dashboard sends `job.publish` with a request id, and the daemon answers with `publish.result`: the pull request, or an error code and a fixed message that never quotes git or gh. The job's `pr` then arrives with the normal job update, and the page links only `https://github.com` pull request URLs. Repeated clicks while one request is pending send nothing new. The dashboard sends `job.publish` only to a daemon whose `hello` lists the `job-publish` feature. New abilities go in `hello.features`, not `capabilities`, because older dashboards reject unknown capability values but drop unknown fields.
 - **Shift report.** A daily digest of jobs per plan and what kind of work they were.
 - **Sign-in.** Each tool's login on the plan capacity tiles and the Loadout page, with a way to sign in again from a phone.
 - **Notifications.** A push when a job finishes or fails, a login expires, or a window passes 80%.
