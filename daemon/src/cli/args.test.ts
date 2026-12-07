@@ -123,3 +123,21 @@ it("accepts safe setup origins and rejects credentials, paths and non-local HTTP
     expect(() => parse("init", url)).toThrow();
   }
 });
+
+describe("pr", () => {
+  it("builds the request with only the flags given", () => {
+    expect(request("pr", "job-1")).toEqual({ op: "pr", job: "job-1", draft: false });
+    expect(request("pr", "job-1", "--title", "Fix it", "--body", "Why", "--base", "release/1.2", "--draft")).toEqual({
+      op: "pr", job: "job-1", title: "Fix it", body: "Why", base: "release/1.2", draft: true,
+    });
+    expect(request("pr", "job-1", "--body", "-")).toMatchObject({ body: "task from stdin\n" });
+    expect(parse("pr", "--help")).toMatchObject({ kind: "help", text: expect.stringContaining("pitwall pr <job>") });
+  });
+
+  it.each([
+    [["pr"]], [["pr", "job-1", "job-2"]], [["pr", "job-1", "--title", " "]], [["pr", "job-1", "--base", "--upload-pack=x"]],
+    [["pr", "job-1", "--base", "a b"]], [["pr", "job-1", "--force"]], [["pr", "job-1", "--title", "x".repeat(257)]],
+  ])("refuses %j with bad_args", (argv) => {
+    expect(() => parse(...argv)).toThrow(expect.objectContaining({ code: "bad_args" }));
+  });
+});

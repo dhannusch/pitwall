@@ -13,6 +13,7 @@ import {
   type Message,
   type Parsed,
   type Worker,
+  Job as JobSchema,
   emptyLoadout,
   parseDaemonMessage,
   parseDashboardMessage,
@@ -184,4 +185,24 @@ it("bounds transient transcript frames separately from stored messages", () => {
   expect(parseDaemonMessage(frame).ok).toBe(false);
   expect(parseTranscriptFrame({ ...frame, text: "a".repeat(32769) }).ok).toBe(false);
   expect(parseTranscriptFrame({ ...frame, stream: "bad" }).ok).toBe(false);
+});
+
+describe("a job's pull request", () => {
+  const withPr = { ...job, pr: { url: "https://github.com/owner/repo/pull/42", number: 42 } };
+
+  it("travels in job.upsert", () => {
+    const sample = { type: "job.upsert", seq: 1, job: withPr };
+    expect(parseDaemonMessage(overWire(sample))).toEqual({ ok: true, message: sample });
+    expect(parseDaemonMessage(overWire({ ...sample, job: { ...withPr, pr: { url: withPr.pr.url } } })).ok).toBe(true);
+  });
+
+  it("is accepted and dropped by a reader that predates it", () => {
+    const older = JobSchema.omit({ pr: true });
+    expect(older.parse(overWire(withPr))).toEqual(job);
+  });
+
+  it("refuses a URL that is not HTTP or HTTPS", () => {
+    const result = parseDaemonMessage({ type: "job.upsert", seq: 1, job: { ...withPr, pr: { url: "javascript:alert(1)" } } });
+    expect(rejectedPaths(result)).toEqual(["job.pr.url"]);
+  });
 });

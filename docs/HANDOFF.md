@@ -29,6 +29,10 @@ Typecheck, 472 standard tests (protocol 57, daemon 325, dashboard 90) and seven 
 
 ## In flight
 
+### PR7a: `pitwall pr`
+
+`pitwall pr <job>` has the daemon push a finished job's `pitwall/<job>` branch to `origin` and open a pull request with the owner's `gh` login. It never forces, never pushes another branch, refuses busy and scratch jobs, and returns the open pull request when repeated. The URL is saved as the job's optional `pr` field, which older dashboards ignore. `publishJob` in `daemon/src/publish.ts` is the one entry point. The dashboard "Open PR" button and link come in PR7b and should call it through a remote command. Tests use a local bare repo and a fake `gh`; no live check has run against GitHub.
+
 ### Account-level shared skill discovery
 
 The owner approved a portable skill stored in the bot platform's account-level library, outside the Grok computer. The repo supplies skills/pitwall/SKILL.md and an explicit shared-skill step in docs/INSTALLATION.md. It distinguishes local CLI setup from remote MCP access, keeps installation details separate, and uses distinct bot agent IDs. It does not register anything in Grok or assume all bots share a computer. Runtime code and package versions are unchanged. Actual library installation and discovery by a fresh Grok Bot remain unverified and require access to the owner's Grok library. Do not call this accepted from the installing bot's existing memory. No shared-library tool is available in this workspace.

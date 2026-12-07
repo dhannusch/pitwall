@@ -16,6 +16,7 @@ import {
   WorkerId,
   type Event,
   type Job,
+  type JobPr,
   type JobResult,
   type JobState,
   type Message,
@@ -80,7 +81,7 @@ export function pickWorker(workers: readonly Worker[], now: Date): WorkerId {
 // ---- Job folders
 
 /** Where a job's worker runs, and what its changes are measured against. */
-type Folder = { workdir: string; base: string; branch?: string };
+export type Folder = { workdir: string; base: string; branch?: string };
 const FolderFile = z.object({ workdir: z.string(), base: z.string(), branch: z.string().optional() });
 
 /** A job's result without the worker's summary. */
@@ -485,6 +486,17 @@ export class Jobs {
 
   async branch(id: JobId): Promise<string | undefined> {
     return (await this.#folder(id))?.branch;
+  }
+
+  /** The job's folder, or undefined for an untracked job or one whose folder record is gone. */
+  folder(id: JobId): Promise<Folder | undefined> {
+    return this.#folder(id);
+  }
+
+  /** Saves the pull request opened for the job's branch. Saving the same one again writes nothing new. */
+  recordPr(id: JobId, pr: JobPr): Job {
+    this.#update(id, { pr });
+    return this.get(id);
   }
 
   workers(): Worker[] {

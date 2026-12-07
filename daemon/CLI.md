@@ -103,6 +103,45 @@ A job that is not running is printed unchanged. Running `stop` twice is safe. A 
 
 Prints the job.
 
+### `pitwall pr <job>`
+
+Publishes a finished job's branch. The daemon pushes `pitwall/<job>` to `origin` and opens a pull request with the GitHub CLI, `gh`, signed in on this computer. The worker takes no part, and its sandbox is unchanged.
+
+| Flag | Default | Meaning |
+| --- | --- | --- |
+| `--title <t>` | the task's first line | The title, at most 256 characters. The default is cut to 72. |
+| `--body <b>` | the result summary | The body. `-` reads it from stdin. The default ends with `Opened by Pitwall from job <job>.` |
+| `--base <branch>` | origin's default branch | The branch to merge into. Pitwall reads `refs/remotes/origin/HEAD`, then asks `gh repo view`. |
+| `--draft` | off | Open the pull request as a draft. |
+
+```sh
+pitwall pr job-3f9a01bc --draft
+```
+
+```json
+{
+  "job_id": "job-3f9a01bc",
+  "branch": "pitwall/job-3f9a01bc",
+  "base": "main",
+  "pr_url": "https://github.com/me/app/pull/42",
+  "pr_number": 42,
+  "created": true,
+  "pushed": true,
+  "warnings": []
+}
+```
+
+The rules:
+
+- Only a job started with `--dir` has a branch. A scratch or untracked job fails with `no_branch`. A `submitted` or `working` job fails with `job_running`. A branch with no commits beyond the commit it started from fails with `no_commits`.
+- Only commits are published. Uncommitted changes in the job's folder are left out, and `warnings` holds `{"code": "uncommitted", "message": "..."}`. Pitwall never commits for the worker.
+- The push runs in the main repo, not the job's folder: `git push origin refs/heads/pitwall/<job>:refs/heads/pitwall/<job>`. It is never forced and never targets another branch. When `origin` has other commits on that branch, it fails with `push_failed`.
+- `origin` must be a GitHub-style remote URL. `gh` gets it as `--repo`, so other remotes are never used.
+- `gh` must be installed and signed in to origin's host. These checks run before the push, so a refusal pushes nothing.
+- Running `pr` again is safe. It pushes new commits and returns the open pull request for the branch, with `created: false`.
+- The pull request is saved on the job as `pr`, which `status` shows and the dashboard receives.
+- git and gh run with the daemon's environment, without the agent variables workers also lose, and never prompt. Their output can hold credentials, so error messages are fixed and never quote it.
+
 ### `pitwall usage`
 
 Prints each worker's latest usage readings, and the worker that `--worker auto` picks now.
@@ -225,6 +264,7 @@ Return a 2xx response after accepting a notice. Other responses and connection f
   "branch": "pitwall/job-3f9a01bc",
   "session_id": "019acf3e-5be1-7d02-9d6c-2a4c0b5f6e11",
   "requested_by": "grok",
+  "pr": { "url": "https://github.com/me/app/pull/42", "number": 42 },
   "activity": { "at": "2026-12-01T09:14:03.120Z", "kind": "message", "line": "Added src/date.test.ts and ran npm test." },
   "result": {
     "summary": "Added src/date.test.ts. npm test passes.",
@@ -247,6 +287,7 @@ A key without a value is left out.
 | `session_id` | The tool's own session id, once the tool reports it. |
 | `requested_by` | The `--agent` that started the job. |
 | `parent` | The job this one was handed off from. Set by `run --parent <job>`. |
+| `pr` | The pull request `pitwall pr` opened for the job's branch: `url` and `number`. |
 | `untracked` | `true` for a run Pitwall found in the tools' own logs but did not start. Such a job takes no `reply` or `stop`. |
 | `activity` | The worker's latest step: `at`, `kind` (`message`, `tool`, `file` or `usage`) and a one-line `line`. Only in `status <job>` and single-job answers. |
 | `result` | The last finished turn. `summary` is the worker's final message, or the error when the turn failed. `files` lists every path that differs from where the job started, committed or not, relative to the repo root. `diff` is the matching `git diff`, cut at 64,000 characters. `diff` is left out of `status` lists. |
@@ -306,6 +347,14 @@ Codex runs in its `workspace-write` sandbox, which keeps every `.git` folder rea
 | `no_worker` | 1 | `--worker auto` found no worker with a working login. |
 | `bridge_denied` | 1 | A worker bridge key does not belong to the requested job. |
 | `message_conflict` | 1 | A message id was already used for a different job, sender or body. |
+| `no_branch` | 1 | `pr` on a job without its own `pitwall/<job>` branch, such as a scratch job, or one whose folder or branch is gone. |
+| `job_running` | 1 | `pr` on a job that is `submitted` or `working`. |
+| `no_commits` | 1 | `pr` on a branch with no commits beyond the commit it started from. |
+| `no_remote` | 1 | The repo has no `origin`, or `origin` is not a GitHub-style URL. |
+| `gh_missing` | 1 | The GitHub CLI, `gh`, is not installed. |
+| `gh_signed_out` | 1 | `gh` is not signed in to origin's host. The owner runs `gh auth login`. |
+| `push_failed` | 1 | `git push` failed or was refused. Nothing was forced. |
+| `pr_failed` | 1 | The branch is pushed, but `gh` could not open or find the pull request. Running `pr` again is safe. |
 | `internal` | 1 | A bug. The daemon log has the stack. |
 
 ## Files under `$PITWALL_HOME`

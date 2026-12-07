@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
-import { DaemonMessage, Event, Job, Message, Worker, type JobId, type JobResult } from "@pitwall/protocol";
+import { DaemonMessage, Event, Job, Message, Worker, type JobId, type JobPr, type JobResult } from "@pitwall/protocol";
 import { applyMove, type JobMove } from "./transitions.ts";
 
 export type NewJob = Omit<Job, "state">;
@@ -9,7 +9,7 @@ export type NewJob = Omit<Job, "state">;
 export type StoreNotice = Extract<DaemonMessage, { type: "loadout.status" | "loadout.request" | "loadout.resolved" | "login.flow" | "remote.result" }> extends infer M
   ? M extends unknown ? Omit<M, "seq"> : never
   : never;
-export type JobChange = { move?: JobMove; sessionId?: string; result?: JobResult };
+export type JobChange = { move?: JobMove; sessionId?: string; result?: JobResult; pr?: JobPr };
 
 export class UnknownJob extends Error {
   readonly job: JobId;
@@ -182,6 +182,7 @@ export class Store {
         state: change.move === undefined ? job.state : applyMove(job, change.move),
         sessionId: change.sessionId ?? job.sessionId,
         result: change.result ?? job.result,
+        pr: change.pr ?? job.pr,
       };
       this.#sql.updateJob.run(JSON.stringify(next), id);
       return next;

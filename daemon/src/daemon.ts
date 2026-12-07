@@ -18,6 +18,7 @@ import { defaultRoots, startTailer } from "./tailer/tailer.ts";
 import { Bridge, messageView } from "./bridge/bridge.ts";
 import { LoadoutService } from "./loadout/service.ts";
 import { Logins } from "./logins.ts";
+import { publishJob } from "./publish.ts";
 import { Roots } from "./roots.ts";
 import { Store } from "./store/store.ts";
 
@@ -61,6 +62,9 @@ const ops: { [K in Request["op"]]: Op<K> } = {
   },
   async stop(jobs, { job }) {
     return full(jobs, (await jobs.stop(job)).id);
+  },
+  async pr(jobs, { job, title, body, base, draft }) {
+    return publishJob(jobs, job, { title, body, base, draft });
   },
   async bridge(_jobs, request, signal, _roots, bridge) { return bridge!.call(request.call, signal); },
   async inbox(_jobs, request, _signal, _roots, bridge) { return bridge!.inbox(request.agent, request.after); },

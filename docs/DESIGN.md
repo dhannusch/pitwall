@@ -45,6 +45,7 @@ One install on the agent's computer.
 
 - `pitwall run "task" --worker claude|codex|auto --dir ~/repo` starts a job. `--detach` returns `{ job_id }` at once. `--wait` blocks and returns the result.
 - `pitwall status`, `pitwall reply <job> "..."`, `pitwall stop <job>`, `pitwall usage`.
+- `pitwall pr <job>` has the daemon, not the worker, push the job's branch to `origin` and open a pull request with the owner's `gh` login. It never forces a push, never pushes another branch, and returns the open pull request when run again. The dashboard will call the same daemon function.
 - `pitwall mcp` offers the same operations as MCP tools.
 - A log tailer reads each tool's own session logs, so runs started without Pitwall still show up.
 - The daemon opens one outgoing WebSocket to the dashboard. Live updates, stop, loadout changes and transcript streaming share it. The agent's computer needs no open ports.
@@ -81,6 +82,7 @@ type Job = {
   state: JobState
   untracked?: boolean
   result?: { summary: string; files: string[]; diff?: string; branch?: string }
+  pr?: { url: string; number?: number }
 }
 
 type Message = {
