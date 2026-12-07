@@ -64,6 +64,7 @@ function prepare(db: DatabaseSync) {
     insertMessage: db.prepare("INSERT INTO messages (id, data) VALUES (?, ?) ON CONFLICT (id) DO NOTHING"),
     listMessages: db.prepare("SELECT data FROM messages WHERE job = ? ORDER BY rowid"),
     insertEvent: db.prepare("INSERT INTO events (id, data) VALUES (?, ?) ON CONFLICT (id) DO NOTHING"),
+    newestEventTime: db.prepare("SELECT max(data ->> '$.at') AS at FROM events WHERE job = ?"),
     listEvents: db.prepare("SELECT data FROM events WHERE job = ? ORDER BY rowid"),
   };
 }
@@ -204,6 +205,11 @@ export class Store {
 
   appendEvent(event: Event): void {
     this.#sql.insertEvent.run(event.id, JSON.stringify(event));
+  }
+
+  newestEventTime(job: JobId): number | undefined {
+    const { at } = z.object({ at: z.iso.datetime().nullable() }).parse(this.#sql.newestEventTime.get(job));
+    return at === null ? undefined : Date.parse(at);
   }
 
   listEvents(job: JobId): Event[] {

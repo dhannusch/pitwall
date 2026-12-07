@@ -1,16 +1,17 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Readable } from "node:stream";
 import { setTimeout as sleep } from "node:timers/promises";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { AgentId, JobId, WorkerId, type Job, type Worker } from "@pitwall/protocol";
+import { AgentId, EventId, JobId, WorkerId, type Job, type Worker } from "@pitwall/protocol";
 import type { Driver, DriverEvent, DriverStart } from "./drivers/driver.ts";
 import { publishGuidance } from "./guidance.ts";
 import { Jobs, pickWorker, type Tool, type TurnLogin } from "./jobs.ts";
 import { pitwallPaths } from "./config.ts";
 import { Roots } from "./roots.ts";
+import { Bridge } from "./bridge/bridge.ts";
 import { answer } from "./daemon.ts";
 import { PitwallError, type RequestOf } from "./cli/wire.ts";
 import { Store } from "./store/store.ts";
@@ -548,5 +549,138 @@ describe("stopping during startup", () => {
     expect((await jobs.stop(job.id)).state).toBe("canceled");
     await sleep(20);
     expect(driver.closed).toBe(true);
+  });
+});
+
+describe("prune over the daemon request boundary", () => {
+  withJobs();
+
+  const request = (body: RequestOf<"prune"> | RequestOf<"reply">, bridge?: Bridge) =>
+    answer(jobs, JSON.stringify(body), new AbortController().signal, () => {}, new Roots(pitwallPaths({ PITWALL_HOME: root }), store), bridge);
+  const prune = (options: Partial<RequestOf<"prune">> = {}) =>
+    request({ op: "prune", jobs: [], olderThan: 1, yes: true, force: false, agent: "grok", ...options });
+
+  async function stopAfterTurn(run: Awaited<ReturnType<typeof started>>) {
+    run.driver.emit({ type: "turn-end", outcome: "completed", text: "work is saved" });
+    await jobs.settled(run.job.id);
+    await until(() => run.driver.closed, Boolean, "idle close");
+    return run.job;
+  }
+
+  function recordAge(job: Job, at = new Date(now.getTime() - 2 * 86_400_000)) {
+    store.appendEvent({ id: EventId.parse(`${job.id}-last-event`), job: job.id, at, kind: "message", line: "last activity" });
+  }
+
+  const branch = (job: Job) => `pitwall/${job.id}`;
+  const work = (job: Job) => join(root, "jobs", job.id, "work");
+  const marker = (job: Job) => join(root, "jobs", job.id, "pruned.json");
+  const skipped = (job: Job, reason: string) => ({ job_id: job.id, reason });
+  const removed = (job: Job, ref: string | null = branch(job)) => ({ job_id: job.id, branch: ref, deleted_branch: ref !== null });
+
+  it("previews a clean named job, removes its worktree and branch once, and preserves history", async () => {
+    const job = await stopAfterTurn(await started({ dir: join(repo, "src") }));
+    const other = await stopAfterTurn(await started());
+    recordAge(job);
+    writeFileSync(join(repo, ".git", "info", "exclude"), "node_modules/\n");
+    mkdirSync(join(work(job), "node_modules"));
+    writeFileSync(join(work(job), "node_modules", "package"), "ignored");
+    const before = { job: jobs.get(job.id), messages: store.listMessages(job.id), events: store.listEvents(job.id) };
+    const checkout = git(repo, "worktree", "list", "--porcelain");
+    const targets = { jobs: [job.id, "job-unknown", job.id] };
+    expect(await prune({ ...targets, yes: false })).toEqual({
+      ok: true, result: { dry_run: true, removed: [removed(job)], skipped: [{ job_id: "job-unknown", reason: "not_found" }] },
+    });
+    expect(existsSync(work(job))).toBe(true);
+    expect(existsSync(marker(job))).toBe(false);
+    expect(git(repo, "worktree", "list", "--porcelain")).toBe(checkout);
+
+    expect(await prune(targets)).toMatchObject({ ok: true, result: { dry_run: false, removed: [removed(job)] } });
+    expect(existsSync(work(job))).toBe(false);
+    expect(existsSync(marker(job))).toBe(true);
+    expect(existsSync(work(other))).toBe(true);
+    expect(git(repo, "worktree", "list", "--porcelain")).not.toContain(work(job));
+    expect(git(repo, "branch", "--list", branch(job))).toBe("");
+    expect(await prune(targets)).toMatchObject({ ok: true, result: { removed: [], skipped: [skipped(job, "already pruned"), { job_id: "job-unknown", reason: "not_found" }] } });
+
+    const bridge = new Bridge(store, pitwallPaths({ PITWALL_HOME: root }), jobs, () => {});
+    try {
+      expect(await request({ op: "reply", job: job.id, text: "resume", agent: "grok", wait: false }, bridge)).toMatchObject({
+        ok: false, error: { code: "folder_pruned" },
+      });
+    } finally {
+      await bridge.close();
+    }
+    expect({ job: jobs.get(job.id), messages: store.listMessages(job.id), events: store.listEvents(job.id) }).toEqual(before);
+  });
+
+  it("protects dirty work and unpublished commits, and accepts a tip in a remote-tracking ref", async () => {
+    const job = await stopAfterTurn(await started());
+    writeFileSync(join(work(job), "new.txt"), "work");
+    expect(await prune({ olderThan: 0 })).toMatchObject({ result: { skipped: [skipped(job, "uncommitted or untracked changes")] } });
+    git(work(job), "add", "new.txt");
+    git(work(job), "commit", "-qm", "new work");
+    expect(await prune({ olderThan: 0 })).toMatchObject({ result: { skipped: [skipped(job, "unpushed commits")] } });
+    expect(existsSync(work(job))).toBe(true);
+    expect(await prune({ olderThan: 0, force: true })).toMatchObject({ result: { removed: [removed(job)] } });
+
+    const pushed = await stopAfterTurn(await started());
+    git(work(pushed), "commit", "--allow-empty", "-qm", "published work");
+    git(repo, "update-ref", "refs/remotes/origin/published", branch(pushed));
+    expect(await prune({ jobs: [pushed.id], olderThan: 0 })).toMatchObject({ result: { removed: [removed(pushed)] } });
+    expect(existsSync(work(pushed))).toBe(false);
+    expect(git(repo, "branch", "--list", branch(pushed))).toBe("");
+    expect(git(repo, "rev-parse", "--verify", "refs/remotes/origin/published")).toMatch(/[a-f0-9]{40}/);
+  });
+
+  it("skips a working job, an unanswered question, and a completed job with an open worker even with force", async () => {
+    const waiting = await started();
+    jobs.requireInput(waiting.job.id);
+    const running = await started();
+    const idle = await started();
+    // Keep the idle process available until the check completes.
+    store.updateJob(idle.job.id, { move: "complete" });
+    const ids = [waiting.job.id, running.job.id, idle.job.id];
+    expect(await prune({ jobs: ids, olderThan: 0, force: true })).toMatchObject({
+      result: { removed: [], skipped: [waiting, running, idle].map(({ job }) => skipped(job, "job has a live run")) },
+    });
+    for (const { job } of [waiting, running, idle]) expect(existsSync(work(job))).toBe(true);
+  });
+
+  it("retries branch cleanup after Git has already removed the worktree", async () => {
+    const job = await stopAfterTurn(await started());
+    const main = git(repo, "branch", "--show-current").trim();
+    git(work(job), "checkout", "--detach");
+    git(repo, "checkout", branch(job));
+
+    const options = { jobs: [job.id], olderThan: 0 };
+    expect(await prune(options)).toMatchObject({ result: { skipped: [skipped(job, "could not inspect or remove job folder")] } });
+    expect(existsSync(work(job))).toBe(false);
+    expect(await request({ op: "reply", job: job.id, text: "resume", agent: "grok", wait: false })).toMatchObject({
+      ok: false, error: { code: "folder_pruned" },
+    });
+
+    git(repo, "checkout", main);
+    expect(await prune(options)).toMatchObject({ result: { removed: [removed(job)] } });
+    expect(git(repo, "branch", "--list", branch(job))).toBe("");
+    expect(await prune(options)).toMatchObject({ result: { skipped: [skipped(job, "already pruned")] } });
+  });
+
+  it("applies the default age to named jobs and requires force for scratch folders", async () => {
+    const young = await stopAfterTurn(await started());
+    recordAge(young);
+    store.appendEvent({ id: EventId.parse("newest"), job: young.id, at: now, kind: "message", line: "recent" });
+    store.appendEvent({ id: EventId.parse("late-insert"), job: young.id, at: earlier, kind: "message", line: "older event received later" });
+    const scratch = await stopAfterTurn(await started({ dir: undefined }));
+    writeFileSync(join(work(scratch), "output"), "scratch output");
+    utimesSync(work(scratch), now, now);
+    expect(await prune({ jobs: [young.id, scratch.id], force: true })).toMatchObject({
+      result: { skipped: [skipped(young, "job is too recent"), skipped(scratch, "job is too recent")] },
+    });
+    expect(await prune({ jobs: [scratch.id], olderThan: 0 })).toMatchObject({
+      result: { skipped: [skipped(scratch, "scratch folder requires --force")] },
+    });
+    expect(await prune({ jobs: [scratch.id], olderThan: 0, force: true })).toMatchObject({ result: { removed: [removed(scratch, null)] } });
+    expect(existsSync(work(scratch))).toBe(false);
+    expect(existsSync(work(young))).toBe(true);
   });
 });

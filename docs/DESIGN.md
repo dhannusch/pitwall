@@ -120,6 +120,20 @@ Each job runs in its own git worktree or scratch folder. The daemon refuses fold
 
 A job in a repo gets a worktree on branch `pitwall/<job id>`. The daemon adds short guidance to that worker's instructions, after the loadout's own. It names the branch and the repo, and says how to publish: commit on the branch, `git push -u origin HEAD`, and `gh pr create --base <default branch> --head pitwall/<job id>`. It says to publish only when the task asks, never merge, never push to the default branch, never force-push, put the pull request URL in the summary, and not try to sign in when `gh` or the push is refused. On every start and resume the daemon writes `<jobs>/<id>/instructions.md`, outside the worktree: the job's pinned instructions, then the guidance. Claude gets that file with `--append-system-prompt-file`, and Codex gets its text as `developerInstructions`. The pin itself never changes. A scratch job has no branch and gets no guidance.
 
+### Pruning job folders
+
+`pitwall prune` removes `<jobs>/<id>/work` for finished managed jobs. The store keeps the job record, thread, messages, events, result, and diff. The dashboard keeps the job history.
+
+Prune defaults to a dry run and returns one JSON value with planned removals and skip reasons. `--yes` applies the removals. Job ids limit the scan. Unknown ids get `not_found`. The daemon checks job state and skips submitted or working jobs, unanswered questions, and any job with a live worker process. Only completed, failed, and canceled jobs qualify.
+
+The default age is more than one day. `--older-than` changes the cutoff, and `0` accepts any age. The daemon uses the newest saved event time. If the job has no events, it uses the work folder's modification time.
+
+Prune checks for uncommitted or untracked changes and ignores ignored files. Commits beyond the job's saved base must be reachable from a local remote-tracking ref. Only `--force` allows removal of dirty worktrees, worktrees with unpushed commits, and scratch folders. Age and live-run checks still apply.
+
+The daemon finds the main repository through the worktree's common Git directory. It runs `git worktree remove --force`, then `git worktree prune`. It deletes only the exact local branch `pitwall/<job id>` after checking for unpushed work or receiving `--force`. Git uses timeouts and a filtered environment. Errors and skip reasons use fixed text.
+
+The daemon updates `pruned.json` with an atomic rename. The marker tracks pending cleanup so a retry can finish after the worktree has gone. A completed marker gives the skip reason `already pruned`. A reply or resume fails with `folder_pruned` while cleanup is in progress and after it finishes.
+
 ## The bridge
 
 Each job has one thread. Everything agents say to each other about a job is a message in that thread.

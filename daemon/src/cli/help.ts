@@ -9,6 +9,7 @@ Usage:
   pitwall reply <job> <message> [--wait] [--timeout <seconds>] [--agent <id>]
   pitwall stop <job>
   pitwall pr <job> [--title <t>] [--body <b>] [--base <branch>] [--draft]
+  pitwall prune [<job>...] [--older-than <days>] [--yes] [--force] [--agent <id>]
   pitwall usage
   pitwall allow <path> [--agent <id>]
   pitwall disallow <path> [--agent <id>]
@@ -162,6 +163,18 @@ shows the pull request as "pr".
 
 Errors: no_branch, job_running, no_commits, no_remote, gh_missing,
 gh_signed_out, push_failed, pr_failed.`,
+
+  prune: `pitwall prune [<job>...] [--older-than <days>] [--yes] [--force] [--agent <id>]
+
+Previews removal of finished jobs' working folders and local job branches.
+Lists planned removals and skip reasons in JSON. Job history stays available.
+Without job ids, scans all jobs. Live runs and unanswered questions are skipped.
+
+Flags:
+  --older-than <days>  Minimum age. Defaults to 1. Use 0 for any age.
+  --yes                Apply the removals. The default is a dry run.
+  --force              Allow dirty folders, unpushed commits, and scratch folders.
+  --agent <id>         Who is asking. Defaults to $PITWALL_AGENT, then "agent".`,
 
   usage: `pitwall usage
 

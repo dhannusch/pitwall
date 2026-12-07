@@ -141,3 +141,21 @@ describe("pr", () => {
     expect(() => parse(...argv)).toThrow(expect.objectContaining({ code: "bad_args" }));
   });
 });
+
+describe("prune", () => {
+  it("defaults to a one-day dry run and accepts named jobs, age, force, confirmation and agent", () => {
+    expect(request("prune")).toEqual({ op: "prune", jobs: [], olderThan: 1, yes: false, force: false, agent: "agent" });
+    expect(request("prune", "job-a", "--older-than", "0", "job-b", "--yes", "--force", "--agent", "grok")).toEqual({
+      op: "prune", jobs: ["job-a", "job-b"], olderThan: 0, yes: true, force: true, agent: "grok",
+    });
+  });
+
+  it.each(["", "-1", "Infinity", "NaN"])("rejects invalid age %j", (age) => {
+    expect(() => request("prune", `--older-than=${age}`)).toThrow(expect.objectContaining({ code: "bad_args" }));
+  });
+
+  it("shows prune in the overview and explains dry run in command help", () => {
+    expect(parse("--help")).toMatchObject({ kind: "help", text: expect.stringContaining("pitwall prune") });
+    expect(parse("prune", "--help")).toMatchObject({ kind: "help", text: expect.stringContaining("The default is a dry run.") });
+  });
+});

@@ -2,7 +2,7 @@ import { resolve } from "node:path";
 import { parseArgs, type ParseArgsOptionsConfig } from "node:util";
 import { expandHome } from "../config.ts";
 import { helpFor } from "./help.ts";
-import { BaseBranch, PitwallError, WorkerChoice, type Request } from "./wire.ts";
+import { BaseBranch, PitwallError, PruneAge, WorkerChoice, type Request } from "./wire.ts";
 
 export type Command = { kind: "init"; dashboardUrl: string; worker: "auto" | "claude" | "codex" } | { kind: "help"; text: string } | { kind: "daemon" } | { kind: "pair"; dashboardUrl: string } | { kind: "call"; request: Request };
 
@@ -121,6 +121,15 @@ const specs: Record<string, Spec> = {
       });
     },
   },
+  prune: {
+    options: { "older-than": { type: "string" }, yes: { type: "boolean" }, force: { type: "boolean" }, agent: { type: "string" } },
+    build: (values, jobs, ctx) => {
+      const raw = string(values, "older-than") ?? "1";
+      const age = PruneAge.safeParse(Number(raw));
+      if (!raw.trim() || !age.success) throw bad("--older-than needs a nonnegative number of days");
+      return call({ op: "prune", jobs, olderThan: age.data, yes: values.yes === true, force: values.force === true, agent: agent(values, ctx) });
+    },
+  },
   usage: {
     options: {},
     build: (_, positionals) => {
@@ -178,7 +187,7 @@ export function parseCommand(argv: readonly string[], ctx: ArgsContext): Command
   if (name === undefined || name === "--help" || name === "-h") return { kind: "help", text: helpFor() };
   if (name === "help") return { kind: "help", text: helpFor(rest[0]) };
   const spec = specs[name];
-  if (!spec) throw bad(`unknown command ${name}. Commands: init, run, status, reply, stop, pr, usage, allow, disallow, roots, pair, inbox, thread. Run pitwall --help.`);
+  if (!spec) throw bad(`unknown command ${name}. Commands: init, run, status, reply, stop, pr, prune, usage, allow, disallow, roots, pair, inbox, thread. Run pitwall --help.`);
   if (rest.includes("--help") || rest.includes("-h")) return { kind: "help", text: helpFor(name) };
   let parsed: { values: Values; positionals: string[] };
   try {

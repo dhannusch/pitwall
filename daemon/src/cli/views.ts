@@ -1,3 +1,4 @@
+import type { Jobs } from "../jobs.ts";
 import type { Event, GithubLogin, Job, Worker, WorkerId } from "@pitwall/protocol";
 
 // The JSON the CLI prints. Agents learn these shapes, so they stay snake_case and stable while
@@ -42,5 +43,13 @@ export function usageView(workers: readonly Worker[], auto: WorkerId | undefined
     })),
     auto: auto ?? null,
     ...(githubLogin === undefined ? {} : { integrations: { github: { login: githubLogin } } }),
+  };
+}
+
+export function pruneView({ dryRun, removed, skipped }: Awaited<ReturnType<Jobs["prune"]>>) {
+  return {
+    dry_run: dryRun,
+    removed: removed.map(({ jobId, branch, deletedBranch }) => ({ job_id: jobId, branch, deleted_branch: deletedBranch })),
+    skipped: skipped.map(({ jobId, reason }) => ({ job_id: jobId, reason })),
   };
 }
