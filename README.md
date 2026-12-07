@@ -58,7 +58,18 @@ Use **Node.js 22.18 or later**, npm and Git on macOS or Linux. Native Windows is
 
 **Early preview:** installation passed live checks with a fresh container and the owner's Cloudflare account. The final smoke test on the real Grok Bot computer is still pending P16. See the [build plan](docs/PLAN.md) and [known limitations](docs/GETTING_STARTED.md#current-limitations).
 
-Version 0.2.1 adds browser-based Claude Code sign-in. Open Tool sign-in, approve on Claude’s website and paste its one-time code back into Pitwall. Requires Claude Code 2.1.332 or later and the matching dashboard and daemon.
+Version 0.2.2 is prepared and has not yet been published to npm or GitHub Releases. It includes these changes since 0.2.1.
+
+- Codex workers in the workspace-write sandbox get network access and the Git write paths that branch pushes need.
+- Pitwall filters inherited worker environment variables by name and checks values for embedded secrets. Use `PITWALL_WORKER_ENV_ALLOW` to allow specific variables through the filters.
+- Tool sign-in shows **Connected** only while the login check reports a valid login. The daemon supports GitHub CLI sign-in, and Tool sign-in has a GitHub card to start it.
+- Jobs on branches get publishing guidance. Run `pitwall pr` or use **Open PR** on the job page to push a finished job's branch and open a pull request.
+- `pitwall usage` reports GitHub CLI sign-in status. `pitwall prune` previews finished job worktree cleanup and removes eligible worktrees with `--yes` while keeping job history.
+- The docs cover GitHub setup and publishing jobs. The setup guide also includes a portable hiring skill for shared agent libraries.
+
+Update the dashboard and daemon together to use **Open PR**. The dashboard enables it when the daemon announces `job-publish`. Older daemons and dashboards still work with the new counterparts. See the [compatibility notes](docs/DESIGN.md#what-the-owner-sees).
+
+Version 0.2.1 added browser-based Claude Code sign-in. Open Tool sign-in, approve on Claude’s website and paste its one-time code back into Pitwall. Requires Claude Code 2.1.332 or later and the matching dashboard and daemon.
 
 Dashboard 0.2.0 added approved device sign-in, session renewal and Cloudflare recovery. See [owner device access](docs/INSTALLATION.md#owner-device-access). When upgrading from 0.1.0, re-enable notifications on each device.
 
