@@ -157,3 +157,64 @@ describe('tool sign-in', () => {
     expect(render('expired')).toContain('Sign-in expired');expect(render('expired')).not.toContain('Sign-in confirmed');
   });
 });
+
+describe('GitHub sign-in row', () => {
+  const card=(html:string)=>html.slice(html.indexOf('data-tool-state="github"')).split('</section>')[0];
+  const render=(github:string|null,flow:unknown=null,connected=true)=>card(renderLogins({daemons:[{id:'d',name:'Mac',connected}],daemon:'d',workers:[],claudeBrowser:true,github,flows:{claude:null,codex:null,github:flow}}));
+  const at=new Date().toISOString(),id=crypto.randomUUID();
+  const waiting={state:'waiting',id,at,url:'https://github.com/login/device',code:'ABCD-1234',expiresAt:new Date(Date.now()+900000).toISOString()};
+  it('comes third, after Claude Code and Codex',()=>{
+    const html=renderLogins({daemons:[{id:'d',name:'Mac',connected:true}],daemon:'d',workers:[],flows:{claude:null,codex:null}});
+    const order=['claude','codex','github'].map(t=>html.indexOf('data-tool-state="'+t+'"'));
+    expect(order[0]).toBeGreaterThan(-1);expect(order).toEqual([...order].sort((a,b)=>a-b));
+  });
+  it('asks for a Pitwall update before the daemon reports GitHub',()=>{
+    const html=render(null);
+    expect(html).toContain('Update Pitwall on this computer to connect GitHub');expect(html).toContain('data-login="unknown"');
+    expect(html).not.toContain('data-action="start"');expect(html).not.toContain('data-action="check"');
+  });
+  it('points to the GitHub CLI when it is not installed, with no Start button',()=>{
+    const html=render('not-installed');
+    expect(html).toContain('GitHub CLI not installed');expect(html).toContain('https://cli.github.com');
+    expect(html).not.toContain('data-action="start"');expect(html).toContain('data-action="check" data-tool="github"');
+  });
+  it('offers sign-in when missing and sign in again when ok',()=>{
+    const missing=render('missing');
+    expect(missing).toContain('Sign-in needed');expect(missing).toContain('>Sign in to GitHub<');expect(missing).toContain('>Check sign-in<');
+    expect(missing).toContain('push branches and open pull requests');
+    const ok=render('ok');expect(ok).toContain('Signed in');expect(ok).toContain('>Sign in again<');
+    expect(render('ok',null,false)).toContain('data-action="start" data-tool="github" disabled');
+  });
+  it('shows the device code, the sign-in link and the expiry while waiting',()=>{
+    const html=render('missing',waiting);
+    expect(html).toContain('ABCD-1234');expect(html).toContain('href="https://github.com/login/device"');expect(html).toContain('Open GitHub sign-in ↗');
+    expect(html).toContain('<time datetime="'+waiting.expiresAt+'"');
+    expect(html).toContain('data-action="cancel" data-tool="github" data-flow="'+id+'"');expect(html).not.toContain('data-action="start"');expect(html).not.toContain('data-action="check"');
+  });
+  it('shows failure reasons',()=>{
+    expect(render('missing',{state:'failed',id,at,reason:'expired'})).toContain('This code expired');
+    expect(render('missing',{state:'failed',id,at,reason:'tool-error'})).toContain('The GitHub CLI could not confirm sign-in');
+  });
+  it('shows Connected only when the flow succeeded and the login is ok',()=>{
+    const succeeded={state:'succeeded',id,at};
+    const ok=render('ok',succeeded);expect(ok).toContain('Connected');expect(ok).toContain('Sign-in confirmed');
+    for(const login of ['missing','not-installed',null]){const html=render(login,succeeded);expect(html).not.toContain('Connected');expect(html).not.toContain('Sign-in confirmed');expect(html).toContain('data-state="idle"')}
+  });
+  it('sends login.start for github from the page and clears a stale confirmation',async()=>{
+    const {daemonId,key}=await pairDaemon(origin,cookie);const link=await openLink(origin,key);await link.next();
+    link.send({type:'hello',seq:1,daemonId,version:'0.2.1',workers:[worker]});await link.next();
+    link.send({type:'integration.update',seq:2,name:'github',login:'missing'});await link.next();
+    expect(card(await view(daemonId))).toContain('data-action="start" data-tool="github"');
+    expect((await command({daemon:daemonId,tool:'github',action:'start'})).status).toBe(202);
+    const start=await link.next() as {type:string;tool:string;flow:string};expect(start).toMatchObject({type:'login.start',tool:'github'});
+    link.send({type:'login.flow',seq:3,tool:'github',flow:{...waiting,id:start.flow}});await link.next();
+    expect(card(await view(daemonId))).toContain('ABCD-1234');
+    link.send({type:'integration.update',seq:4,name:'github',login:'ok'});await link.next();
+    link.send({type:'login.flow',seq:5,tool:'github',flow:{state:'succeeded',id:start.flow,at:new Date().toISOString()}});await link.next();
+    expect(card(await view(daemonId))).toContain('Connected');
+    link.send({type:'integration.update',seq:6,name:'github',login:'missing'});await link.next();
+    const html=card(await view(daemonId));expect(html).toContain('Sign-in needed');expect(html).not.toContain('Connected');
+    expect(await (await ownerStorage(dashboard)).exec('SELECT tool FROM login_flows WHERE daemon = ? AND tool = ?',daemonId,'github')).toEqual([]);
+    await link.close();
+  });
+});

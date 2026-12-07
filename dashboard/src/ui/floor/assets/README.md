@@ -1,9 +1,11 @@
 # Tool logos
 
-Unmodified PNG artwork from the vendors' official Visual Studio Code extensions. Retrieved 2026-12-01. These identify the tools; they are not Pitwall branding.
+Claude Code and Codex are unmodified PNG artwork from the vendors' official Visual Studio Code extensions. Retrieved 2026-12-01. These identify the tools; they are not Pitwall branding.
 
 - `claude-code.png`: [Claude Code, published by Anthropic](https://marketplace.visualstudio.com/items?itemName=anthropic.claude-code). [Original icon](https://anthropic.gallerycdn.vsassets.io/extensions/anthropic/claude-code/2.1.333/1796077753845/Microsoft.VisualStudio.Services.Icons.Default).
 - `codex.png`: [Codex, published by OpenAI](https://marketplace.visualstudio.com/items?itemName=openai.chatgpt). [Original icon](https://openai.gallerycdn.vsassets.io/extensions/openai/chatgpt/26.51120.50957/1795554019796/Microsoft.VisualStudio.Services.Icons.Default).
+
+- `github.svg`: the GitHub mark, drawn from the `mark-github` 16-pixel path in [GitHub's Primer Octicons](https://github.com/primer/octicons) (MIT), set in white on a dark rounded tile so it reads in both themes. It marks the GitHub CLI sign-in on Tool sign-in.
 
 The vendor retains ownership of its artwork and trademarks. The repo's license does not relicense these assets.
 
@@ -17,6 +19,8 @@ lines = ['// Vendor artwork. Sources and reproduction are recorded in assets/REA
 for tool, name in [('claude', 'claude-code'), ('codex', 'codex')]:
     encoded = base64.b64encode((root / 'assets' / (name + '.png')).read_bytes()).decode()
     lines.append(f'  {tool}: "data:image/png;base64,{encoded}",')
+encoded = base64.b64encode((root / 'assets' / 'github.svg').read_bytes()).decode()
+lines.append(f'  github: "data:image/svg+xml;base64,{encoded}",')
 lines.append('} as const;')
 (root / 'logos.ts').write_text('\n'.join(lines) + '\n')
 ```

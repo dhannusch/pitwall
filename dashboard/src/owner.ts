@@ -456,6 +456,8 @@ export class Owner extends DurableObject<Env> {
           break;
         }
         case "integration.update":
+          // A confirmed sign-in must not outlive a later report that the login is gone.
+          if (message.login !== "ok") this.#sql.exec("DELETE FROM login_flows WHERE daemon = ? AND tool = ? AND json_extract(data, '$.state') = 'succeeded'", daemon, message.name);
           this.#sql.exec("INSERT INTO integrations (daemon, name, login) VALUES (?, ?, ?) ON CONFLICT DO UPDATE SET login = excluded.login", daemon, message.name, message.login);
           break;
         case "loadout.status":
@@ -568,13 +570,15 @@ export class Owner extends DurableObject<Env> {
     if (selected !== null && !daemons.some(d => d.id === selected)) return null;
     if (selected) this.#expireLoginFlows(selected);
     const workers = selected ? this.#all<{ data: string }>("SELECT data FROM workers WHERE daemon = ?", selected).map(row => JSON.parse(row.data) as Worker) : [];
-    // Show a succeeded Claude or Codex flow only while the daemon still reports that tool's login as ok.
+    // `github` is null until the daemon reports it. Older daemons never do, and cannot sign in to GitHub.
+    const github = selected ? this.#github(selected) : null;
+    // Show a succeeded flow only while the daemon still reports that tool's login as ok.
     const flow = (tool: LoginTarget) => {
       const found = selected ? this.#loginFlow(selected, tool) : null;
-      return tool !== "github" && found?.state === "succeeded" && workers.find(w => w.tool === tool)?.login !== "ok" ? null : found;
+      const login = tool === "github" ? github : workers.find(w => w.tool === tool)?.login;
+      return found?.state === "succeeded" && login !== "ok" ? null : found;
     };
-    // `github` is null until the daemon reports it. Older daemons never do, and cannot sign in to GitHub.
-    return { daemons, daemon: selected, workers, claudeBrowser: selected ? this.#claudeBrowser(selected) : false, github: selected ? this.#github(selected) : null, flows: { claude: flow("claude"), codex: flow("codex"), github: flow("github") } };
+    return { daemons, daemon: selected, workers, claudeBrowser: selected ? this.#claudeBrowser(selected) : false, github, flows: { claude: flow("claude"), codex: flow("codex"), github: flow("github") } };
   }
 
   #github(daemon: string): GithubLogin | null {
