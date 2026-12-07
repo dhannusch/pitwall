@@ -195,6 +195,17 @@ describe("run", () => {
     ]);
   });
 
+  it("opens each remote's tracking ref folders so the worker can push its branch", async () => {
+    git(repo, "remote", "add", "origin", "https://example.com/repo.git");
+    const { driver } = await started();
+    const gitDir = realpathSync(join(repo, ".git"));
+    expect(driver.writableRoots.slice(4)).toEqual([
+      join(gitDir, "refs", "remotes", "origin", "pitwall"),
+      join(gitDir, "logs", "refs", "remotes", "origin", "pitwall"),
+    ]);
+    expect(driver.writableRoots).not.toContain(join(gitDir, "config"));
+  });
+
   it("runs a job without a dir in an empty scratch repo", async () => {
     const { job, driver } = await started({ dir: undefined, worker: "claude" });
     expect(job.dir).toBe(join(root, "jobs", job.id, "work"));

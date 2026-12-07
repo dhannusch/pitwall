@@ -172,9 +172,11 @@ async function collectChanges({ workdir, base, branch }: Folder): Promise<Change
 }
 
 /**
- * The paths a commit on the job's branch writes in the main repo's git dir. Codex's workspace-write
+ * The paths a commit and a push of the job's branch write in the main repo's git dir. Codex's workspace-write
  * sandbox keeps every .git directory read-only, even one listed as a writable root, and a worktree's git
- * dir lives in the main repo, so without these a Codex worker cannot commit. Hooks and config stay read-only.
+ * dir lives in the main repo, so without these a Codex worker cannot commit. A push updates the remote-tracking
+ * ref and its reflog, so those folders are made for each remote when missing. Hooks and config stay read-only,
+ * so `git push -u` pushes but cannot record the upstream.
  */
 async function gitWritableRoots({ workdir, branch }: Folder): Promise<string[]> {
   if (branch === undefined) return [];
@@ -182,9 +184,16 @@ async function gitWritableRoots({ workdir, branch }: Folder): Promise<string[]> 
   const [gitDir, common] = out.trim().split("\n");
   if (gitDir === undefined || common === undefined) return [];
   const refDir = join(...branch.split("/").slice(0, -1));
-  return [gitDir, join(common, "objects"), join(common, "refs", "heads", refDir), join(common, "logs", "refs", "heads", refDir)].filter(
-    (path) => existsSync(path),
-  );
+  const remotes = (await git(workdir, ["remote"])).split("\n").filter((name) => name !== "");
+  const tracking = remotes.flatMap((remote) => [join(common, "refs", "remotes", remote, refDir), join(common, "logs", "refs", "remotes", remote, refDir)]);
+  await Promise.all(tracking.map((path) => mkdir(path, { recursive: true })));
+  return [
+    gitDir,
+    join(common, "objects"),
+    join(common, "refs", "heads", refDir),
+    join(common, "logs", "refs", "heads", refDir),
+    ...tracking,
+  ].filter((path) => existsSync(path));
 }
 
 /** The daemon's publishing guidance for a job on a branch, naming the main repo the worktree belongs to. */

@@ -110,7 +110,7 @@ The daemon runs each job through a driver with four methods: start, send, interr
 - **Claude Code.** The driver runs the installed `claude` binary in print mode with streaming JSON in and out. A message sent mid-run is applied after the current step, with no restart.
 - **Codex.** The driver runs `codex app-server` over stdio. It steers within the same turn, stops in about 50 ms and keeps the process alive, and reports used percent and reset time for each usage window. `codex exec --json` passed too, but it can only steer by killing and resuming the run, and it reports no usage windows.
 
-Before it starts a worker, the daemon removes `CLAUDECODE`, `CLAUDE_*`, `MCP_*` and `ANTHROPIC_*` variables from the worker's environment, keeping only `CLAUDE_CODE_OAUTH_TOKEN`. The Claude driver also turns off the built-in question tool, which nobody can answer in print mode. Changed files come from `git status` after each turn, because Codex often writes files through shell commands that produce no file events.
+Before it starts a worker, the daemon removes `CLAUDECODE`, `CLAUDE_*`, `MCP_*` and `ANTHROPIC_*` variables from the worker's environment, keeping only `CLAUDE_CODE_OAUTH_TOKEN`. It also removes secret-looking variables by default: names ending in `_TOKEN`, `_SECRET`, `_PASSWORD`, `_API_KEY` and similar, names containing `SECRET`, well-known names such as `GH_TOKEN` and `CLOUDFLARE_API_TOKEN`, and every name in `CLOUD_AGENT_INJECTED_SECRET_NAMES`. Names in the daemon's `PITWALL_WORKER_ENV_ALLOW` pass this secret scrub. See [SECURITY.md](../SECURITY.md#worker-environment). The Claude driver also turns off the built-in question tool, which nobody can answer in print mode. Changed files come from `git status` after each turn, because Codex often writes files through shell commands that produce no file events.
 
 Pitwall does not use the Claude Agent SDK. Anthropic's terms say third-party developers may not offer claude.ai login or route requests through subscription credentials, and must not collect or store those credentials. An end user signing in to the unmodified Claude Code binary is allowed. So Pitwall drives the tools the owner installed and logged in to, and never touches a token.
 
@@ -155,6 +155,8 @@ Pitwall writes the loadout into its own folder, `~/.pitwall/loadout/`, and hands
 | MCP servers | added to the per-job `--mcp-config` | added to the per-job `mcp_servers` config override |
 | Model, effort | `--model`, `--effort` | `model` on `thread/start`, `model_reasoning_effort` override |
 | Permissions | `--permission-mode bypassPermissions` or `dontAsk` | `sandbox` `workspace-write`, `read-only` or `danger-full-access` |
+
+A Codex job in `workspace-write` also gets the network, so it can research, install packages and push. The driver sends `sandbox_workspace_write.network_access` as a dotted override, which keeps the writable roots passed with `-c`. Files stay limited to the workspace and the job's git paths, and `read-only` stays offline. The sandbox keeps the repo's `config` read only, so `git push -u` pushes the branch but cannot record its upstream.
 
 Skill packages are stored once in `loadout/skills/<name>-<commit>-<digest>/`, read only by convention and never changed in place. Each job gets a pinned copy of the instructions and links to the packages it started with, under `jobs/<id>/loadout/`, so a later save never changes a running job. A resumed job reads the same pinned setup.
 
@@ -245,6 +247,18 @@ Each attempt has a fresh in-memory P-256 keypair and ten-minute deadline. The wa
 The state sequence is starting, browser, completing, then succeeded or failed. An invalid code can return to browser with a fixed error. Each envelope request id is applied once in memory. Cancel, expiry, process failure and daemon shutdown destroy the attempt and its private key. A new attempt uses a different key. The dashboard requires a live owner session, same-origin POSTs, bounded schemas and rate limits. There is no completion tool for the hiring agent or remote MCP connector.
 
 After the CLI exits successfully and its login check passes, Pitwall records only a preference to use the saved Claude login for this installation. Future Claude worker processes and checks omit the environment token override. This does not rewrite shared shell settings, CLI settings or another installation. Existing running workers are not changed. A real tiny Claude job is still required to verify that its server accepts the login.
+
+### GitHub sign-in
+
+Workers push branches with git, which uses the GitHub CLI's login. GitHub is a login target on Tool sign-in, beside Claude Code and Codex. It is not a worker, so `--worker auto` and the worker lists never include it.
+
+The daemon runs `gh auth login --hostname github.com --git-protocol https --web --skip-ssh-key` the same way it runs Codex's device sign-in, with the same one-flow rule, cancel, expiry and restart handling. With no terminal, `gh` prints `! First copy your one-time code: ABCD-1234` and `Open this URL to continue in your web browser: https://github.com/login/device` on stderr, then waits. Pitwall reads only those two fixed lines. The URL must be `https://github.com/login/device`, and a GitHub flow may show no other page. After `gh` exits with 0, the daemon runs `gh auth setup-git --hostname github.com` once, then checks the login, and only then sends `succeeded`.
+
+The check is the exit code of `gh auth status --hostname github.com`: 0 is `ok` and any other code is `missing`. If `gh` is not installed, the state is `not-installed`. A check that times out changes nothing. Pitwall never passes `--show-token`, and never reads or keeps the account name. The daemon checks at start, every 5 minutes, when the owner asks, and after each sign-in. It sends `integration.update` with the status at start and whenever it changes.
+
+An older dashboard cannot read `integration.update` or a GitHub `login.flow`. It drops each one and still acks its seq, so the link keeps going. The hello and its capabilities are unchanged, because an older dashboard refuses a hello with an unknown capability. A newer dashboard treats a daemon that has sent no GitHub status as unable to sign in to GitHub, and asks the owner to update Pitwall on that computer.
+
+The GitHub card on Tool sign-in takes its label from the stored status: Signed in, Sign-in needed or GitHub CLI not installed. When the CLI is missing it offers no sign-in, only a link to install it and Check sign-in. It shows "Connected" only while a succeeded flow and an `ok` status agree. A later status that is not `ok` deletes the stored success.
 
 The "Worker sign-in expired" push fires when a worker's login turns `expired`. A `missing` login does not push. It means no login was ever made, or the owner signed out on the computer.
 
