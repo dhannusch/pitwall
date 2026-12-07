@@ -31,11 +31,13 @@ Workers start from the daemon's environment. Before a worker starts, Pitwall rem
 - well-known names such as `GH_TOKEN`, `GITHUB_TOKEN`, `NPM_TOKEN`, `CLOUDFLARE_API_TOKEN`, `OPENAI_API_KEY`, `AWS_SECRET_ACCESS_KEY` and `AWS_SESSION_TOKEN`;
 - every name listed in `CLOUD_AGENT_INJECTED_SECRET_NAMES`, and that variable itself.
 
-Pitwall also removes `CLAUDECODE`, `CLAUDE_*`, `MCP_*` and `ANTHROPIC_*`. The Claude driver keeps `CLAUDE_CODE_OAUTH_TOKEN` when the owner has no saved Claude login.
+Pitwall checks values up to 64 KiB for shell assignments to secret names, PEM private key headers, and known token formats.
 
-To give workers a variable that matches the scrub, list its name in the daemon's `PITWALL_WORKER_ENV_ALLOW`, separated by commas or spaces. For example, `PITWALL_WORKER_ENV_ALLOW="NPM_TOKEN"`. The allowlist does not pass the Claude, MCP or Anthropic variables. If you sign in to Codex with an API key in the environment, add `OPENAI_API_KEY` here or use the Codex login flow instead.
+Pitwall also removes `__CURSOR_SANDBOX*`, `CLAUDECODE`, `CLAUDE_*`, `MCP_*` and `ANTHROPIC_*`. The Claude driver keeps `CLAUDE_CODE_OAUTH_TOKEN` when the owner has no saved Claude login.
 
-Logins stored on disk are unaffected. `gh`, Git credential helpers, SSH keys and the CLIs' own logins keep working. The scrub matches names, so it cannot catch every secret. Keep secrets you do not want workers to use out of the daemon's environment.
+To give workers a variable that matches the scrub, list its name in the daemon's `PITWALL_WORKER_ENV_ALLOW`, separated by commas or spaces. For example, `PITWALL_WORKER_ENV_ALLOW="NPM_TOKEN"`. The allowlist bypasses the secret name and value checks. Pitwall still removes inherited agent variables and the scrub's control variables. If you sign in to Codex with an API key in the environment, add `OPENAI_API_KEY` here or use the Codex login flow instead.
+
+Logins stored on disk are unaffected. `gh`, Git credential helpers, SSH keys and the CLIs' own logins keep working. The scrub catches only the names and value patterns it checks. Keep secrets you do not want workers to use out of the daemon's environment.
 
 ## GitHub access
 
