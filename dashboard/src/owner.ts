@@ -3,7 +3,7 @@ import { Mcp } from "./mcp/index.ts";
 import { PushStore } from "./push/store.ts";
 import { z } from "zod";
 import { DurableObject } from "cloudflare:workers";
-import { LoginEnvelope, PushRegistration, emptyLoadout, parseDaemonMessage, parseTranscriptFrame, type LoginFlow, type Tool, type DashboardMessage, type ItemKey, type Loadout, type Resolution, type Worker } from "@pitwall/protocol";
+import { LoginEnvelope, PushRegistration, emptyLoadout, parseDaemonMessage, parseTranscriptFrame, type GithubLogin, type LoginFlow, type LoginTarget, type DashboardMessage, type ItemKey, type Loadout, type Resolution, type Worker } from "@pitwall/protocol";
 import { safeEqual, bearer, json, normalizeCode, randomCode, randomToken, sha256Hex } from "./util.ts";
 
 export interface Env {
@@ -51,6 +51,7 @@ CREATE TABLE IF NOT EXISTS events (
 ) STRICT;
 CREATE INDEX IF NOT EXISTS events_by_job ON events (daemon, job);
 CREATE TABLE IF NOT EXISTS login_flows (daemon TEXT NOT NULL, tool TEXT NOT NULL, data TEXT NOT NULL, PRIMARY KEY (daemon, tool)) STRICT;
+CREATE TABLE IF NOT EXISTS integrations (daemon TEXT NOT NULL, name TEXT NOT NULL, login TEXT NOT NULL, PRIMARY KEY (daemon, name)) STRICT;
 CREATE TABLE IF NOT EXISTS loadouts (daemon TEXT PRIMARY KEY, data TEXT NOT NULL, restore TEXT NOT NULL, saved_at INTEGER NOT NULL) STRICT;
 CREATE TABLE IF NOT EXISTS loadout_status (daemon TEXT PRIMARY KEY, data TEXT NOT NULL, received_at INTEGER NOT NULL) STRICT;
 CREATE TABLE IF NOT EXISTS loadout_resolutions (
@@ -454,6 +455,9 @@ export class Owner extends DurableObject<Env> {
           if (current?.id === message.flow.id && ["starting", "waiting", "browser", "completing"].includes(current.state)) this.#saveLoginFlow(daemon, message.tool, message.flow);
           break;
         }
+        case "integration.update":
+          this.#sql.exec("INSERT INTO integrations (daemon, name, login) VALUES (?, ?, ?) ON CONFLICT DO UPDATE SET login = excluded.login", daemon, message.name, message.login);
+          break;
         case "loadout.status":
           this.#sql.exec(
             "INSERT INTO loadout_status (daemon, data, received_at) VALUES (?, ?, ?) ON CONFLICT DO UPDATE SET data = excluded.data, received_at = excluded.received_at",
@@ -540,17 +544,17 @@ export class Owner extends DurableObject<Env> {
   }
 
   // Only the current flow is retained. Expiration and terminal steps discard its code.
-  #saveLoginFlow(daemon: string, tool: Tool, flow: LoginFlow): void {
+  #saveLoginFlow(daemon: string, tool: LoginTarget, flow: LoginFlow): void {
     this.#sql.exec("INSERT INTO login_flows (daemon, tool, data) VALUES (?, ?, ?) ON CONFLICT DO UPDATE SET data = excluded.data", daemon, tool, JSON.stringify(flow));
   }
 
-  #loginFlow(daemon: string, tool: Tool): LoginFlow | null {
+  #loginFlow(daemon: string, tool: LoginTarget): LoginFlow | null {
     const row = this.#one<{ data: string }>("SELECT data FROM login_flows WHERE daemon = ? AND tool = ?", daemon, tool);
     return row ? JSON.parse(row.data) as LoginFlow : null;
   }
 
   #expireLoginFlows(daemon: string, interrupted = false): void {
-    for (const tool of ["claude", "codex"] as const) {
+    for (const tool of ["claude", "codex", "github"] as const) {
       const flow = this.#loginFlow(daemon, tool);
       if (!flow || !["starting", "waiting", "browser", "completing"].includes(flow.state)) continue;
       const deadline = "expiresAt" in flow ? new Date(flow.expiresAt).getTime() : new Date(flow.at).getTime() + 35_000;
@@ -564,12 +568,17 @@ export class Owner extends DurableObject<Env> {
     if (selected !== null && !daemons.some(d => d.id === selected)) return null;
     if (selected) this.#expireLoginFlows(selected);
     const workers = selected ? this.#all<{ data: string }>("SELECT data FROM workers WHERE daemon = ?", selected).map(row => JSON.parse(row.data) as Worker) : [];
-    // Show a succeeded flow only while the daemon still reports that tool's login as ok.
-    const flow = (tool: Tool) => {
+    // Show a succeeded Claude or Codex flow only while the daemon still reports that tool's login as ok.
+    const flow = (tool: LoginTarget) => {
       const found = selected ? this.#loginFlow(selected, tool) : null;
-      return found?.state === "succeeded" && workers.find(w => w.tool === tool)?.login !== "ok" ? null : found;
+      return tool !== "github" && found?.state === "succeeded" && workers.find(w => w.tool === tool)?.login !== "ok" ? null : found;
     };
-    return { daemons, daemon: selected, workers, claudeBrowser: selected ? this.#claudeBrowser(selected) : false, flows: { claude: flow("claude"), codex: flow("codex") } };
+    // `github` is null until the daemon reports it. Older daemons never do, and cannot sign in to GitHub.
+    return { daemons, daemon: selected, workers, claudeBrowser: selected ? this.#claudeBrowser(selected) : false, github: selected ? this.#github(selected) : null, flows: { claude: flow("claude"), codex: flow("codex"), github: flow("github") } };
+  }
+
+  #github(daemon: string): GithubLogin | null {
+    return this.#one<{ login: GithubLogin }>("SELECT login FROM integrations WHERE daemon = ? AND name = 'github'", daemon)?.login ?? null;
   }
 
   #claudeBrowser(daemon: string): boolean {
@@ -593,7 +602,7 @@ export class Owner extends DurableObject<Env> {
     return {status:202};
   }
 
-  loginCommand(daemon: string, tool: Tool, action: "start" | "cancel" | "check", id?: string): { status: number; error?: string } {
+  loginCommand(daemon: string, tool: LoginTarget, action: "start" | "cancel" | "check", id?: string): { status: number; error?: string } {
     if (!this.#one("SELECT id FROM daemons WHERE id = ?", daemon)) return { status: 404, error: "Computer not found." };
     const link = this.#link(daemon);
     if (!link) return { status: 503, error: "Computer offline. Reconnect before signing in." };
@@ -607,6 +616,7 @@ export class Owner extends DurableObject<Env> {
       this.#saveLoginFlow(daemon, tool, { state: "failed", id: current.id, at: new Date(), reason: "canceled" });
     } else {
       if (tool === "claude" && !this.#claudeBrowser(daemon)) return { status: 409, error: "Update Pitwall on this computer to enable Claude browser sign-in." };
+      if (tool === "github" && this.#github(daemon) === null) return { status: 409, error: "Update Pitwall on this computer to enable GitHub sign-in." };
       if (current && ["starting", "waiting", "browser", "completing"].includes(current.state)) return { status: 202 };
       const flow = crypto.randomUUID();
       this.#saveLoginFlow(daemon, tool, { state: "starting", id: flow, at: new Date() });

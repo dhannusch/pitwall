@@ -8,7 +8,9 @@ import {
   UserCode,
   VerificationUrl,
   type DashboardMessage,
+  type GithubLogin,
   type LoginFlow,
+  type LoginTarget,
   type Tool,
   type Worker,
 } from "@pitwall/protocol";
@@ -125,34 +127,95 @@ async function checkCodex(signal: AbortSignal, bin = "codex"): Promise<Reading> 
 
 export const checkTool: Check = (tool, signal) => (tool === "claude" ? checkClaude(signal) : checkCodex(signal));
 
-// ---- Device sign-in: the tool's own login command, read for two strings only
+// ---- GitHub: the GitHub CLI's own login, which git uses to push. GitHub is not a worker.
 
-export type DeviceLogin = { command: readonly [string, ...string[]]; lifetimeMs: number };
+const GH_HOST = ["--hostname", "github.com"] as const;
 
-/** Tools with a sign-in that finishes away from the computer's keyboard. Claude Code 2.1.104 has none. */
-export const deviceLogins: Partial<Record<Tool, DeviceLogin>> = {
-  // Prints https://auth.openai.com/codex/device and a code that expires in 15 minutes, then waits.
-  codex: { command: ["codex", "login", "--device-auth"], lifetimeMs: 15 * 60_000 },
+/**
+ * What one `gh` run's outcome says about the GitHub login. Only the exit code is read: 0 is signed in and
+ * any other code is signed out. A missing `gh` is its own state. A timeout or abort says nothing.
+ */
+export function githubLogin(error: unknown): GithubLogin | undefined {
+  if (error === undefined) return "ok";
+  const code = (error as { code?: unknown }).code;
+  if (code === "ENOENT") return "not-installed";
+  return typeof code === "number" && code !== 0 ? "missing" : undefined;
+}
+
+export type Github = {
+  /** Whether `gh` is signed in to github.com, or undefined when the check could not tell. */
+  check(signal: AbortSignal): Promise<GithubLogin | undefined>;
+  /** Makes git use `gh` for github.com. True when it worked. */
+  setupGit(signal: AbortSignal): Promise<boolean>;
 };
 
+/** The real `gh`. Never passes --show-token, and never reads the output, which names the account. */
+export function ghCli(bin = "gh"): Github {
+  const run = async (args: readonly string[], signal: AbortSignal): Promise<unknown> => {
+    try {
+      await exec(bin, [...args], { cwd: homedir(), env: workerEnv(process.env, []), timeout: CHECK_TIMEOUT_MS, signal });
+      return undefined;
+    } catch (error) {
+      return error ?? new Error("gh failed");
+    }
+  };
+  return {
+    check: async (signal) => githubLogin(await run(["auth", "status", ...GH_HOST], signal)),
+    setupGit: async (signal) => (await run(["auth", "setup-git", ...GH_HOST], signal)) === undefined,
+  };
+}
+
+// ---- Device sign-in: the tool's own login command, read for two strings only
+
 export type DeviceCode = { url: VerificationUrl; code: UserCode };
+
+/** `read` finds the URL and code in the output. It defaults to readDeviceCode. */
+export type DeviceLogin = { command: readonly [string, ...string[]]; lifetimeMs: number; read?: (output: string) => DeviceCode | undefined };
 
 const ESCAPES = /\x1b\[[0-9;?]*[A-Za-z]/g;
 const CODE_WITHIN_MS = 30_000;
 const MAX_OUTPUT = 16 * 1024;
 const KILL_GRACE_MS = 2_000;
 
+// Complete lines only, without color codes. The last piece may still be arriving.
+const lines = (output: string): string[] => output.split(/\r\n|\r|\n/).slice(0, -1).map((line) => line.replace(ESCAPES, "").trim());
+
 /** The verification URL and user code in a device sign-in's output. Only whole lines that match exactly count. */
 export function readDeviceCode(output: string): DeviceCode | undefined {
   let url: VerificationUrl | undefined;
   let code: UserCode | undefined;
-  for (const line of output.split(/\r\n|\r|\n/).slice(0, -1)) {
-    const bare = line.replace(ESCAPES, "").trim();
+  for (const bare of lines(output)) {
     url ??= VerificationUrl.safeParse(bare).data;
     code ??= UserCode.safeParse(bare).data;
   }
   return url && code ? { url, code } : undefined;
 }
+
+const GH_CODE_LINE = /^! First copy your one-time code: (\S+)$/;
+const GH_URL_LINE = /^Open this URL to continue in your web browser: (\S+)$/;
+
+/** The URL and code in `gh auth login --web` output. Each sits at the end of one fixed line. */
+export function readGithubDeviceCode(output: string): DeviceCode | undefined {
+  let url: VerificationUrl | undefined;
+  let code: UserCode | undefined;
+  for (const bare of lines(output)) {
+    url ??= VerificationUrl.safeParse(GH_URL_LINE.exec(bare)?.[1]).data;
+    code ??= UserCode.safeParse(GH_CODE_LINE.exec(bare)?.[1]).data;
+  }
+  return url && code ? { url, code } : undefined;
+}
+
+/** Sign-ins that finish away from the computer's keyboard. Claude Code has its own browser completion. */
+export const deviceLogins: Partial<Record<LoginTarget, DeviceLogin>> = {
+  // Prints https://auth.openai.com/codex/device and a code that expires in 15 minutes, then waits.
+  codex: { command: ["codex", "login", "--device-auth"], lifetimeMs: 15 * 60_000 },
+  // With no terminal, prints a code and https://github.com/login/device on stderr, then waits. GitHub codes last 15 minutes.
+  github: {
+    command: ["gh", "auth", "login", ...GH_HOST, "--git-protocol", "https", "--web", "--skip-ssh-key"],
+    lifetimeMs: 15 * 60_000,
+    read: readGithubDeviceCode,
+  },
+};
 
 export type DeviceResult = { ok: true } | { ok: false; reason: LoginFailure };
 export type RunOptions = { signal: AbortSignal; onCode: (code: DeviceCode) => void; codeWithinMs?: number };
@@ -190,7 +253,7 @@ export const runDeviceLogin: RunDeviceLogin = (method, { signal, onCode, codeWit
     const read = (chunk: Buffer) => {
       if (shown || ended) return;
       output = (output + chunk.toString("utf8")).slice(0, MAX_OUTPUT);
-      const found = readDeviceCode(output);
+      const found = (method.read ?? readDeviceCode)(output);
       if (found) {
         shown = true;
         output = "";
@@ -218,13 +281,14 @@ export const runDeviceLogin: RunDeviceLogin = (method, { signal, onCode, codeWit
 
 // ---- The service: checks, turn evidence and device sign-ins, per tool
 
-type Flow = { id: string; tool: Tool; abort: AbortController; state: LoginFlow };
+type Flow = { id: string; tool: LoginTarget; abort: AbortController; state: LoginFlow };
 
 export type LoginsOptions = {
   store: Store;
   log?: (line: string) => void;
   check?: Check;
-  devices?: Partial<Record<Tool, DeviceLogin>>;
+  devices?: Partial<Record<LoginTarget, DeviceLogin>>;
+  github?: Github;
   run?: RunDeviceLogin;
   now?: () => Date;
   checkMs?: number;
@@ -235,30 +299,35 @@ const CHECK_EVERY_MS = 5 * 60_000;
 const CLOSE_GRACE_MS = 3_000;
 
 /**
- * Keeps each worker's login current and runs device sign-ins for the owner. The newest evidence wins: a
- * check whose tool got newer evidence while it ran is dropped. One sign-in per tool runs at a time.
+ * Keeps each worker's login and the GitHub login current, and runs device sign-ins for the owner. The newest
+ * evidence wins: a check whose tool got newer evidence while it ran is dropped. One sign-in per target runs at a time.
  */
 export class Logins {
   readonly #store: Store;
   readonly #log: (line: string) => void;
   readonly #check: Check;
-  readonly #devices: Partial<Record<Tool, DeviceLogin>>;
+  readonly #devices: Partial<Record<LoginTarget, DeviceLogin>>;
+  readonly #github: Github;
+  #githubGeneration = 0;
+  // The last GitHub status sent. The first check after start always sends one, so a dashboard learns it after a restart.
+  #githubSent: GithubLogin | undefined;
   readonly #run: RunDeviceLogin;
   readonly #now: () => Date;
   readonly #checkMs: number;
   readonly #stop = new AbortController();
   readonly #generation: Record<Tool, number> = { claude: 0, codex: 0 };
-  readonly #flows = new Map<Tool, Flow>();
-  // Each tool's sign-ins run one after another, so a canceled one has exited before the next starts.
-  readonly #queue: Record<Tool, Promise<void>> = { claude: Promise.resolve(), codex: Promise.resolve() };
+  readonly #flows = new Map<LoginTarget, Flow>();
+  // Each target's sign-ins run one after another, so a canceled one has exited before the next starts.
+  readonly #queue: Record<LoginTarget, Promise<void>> = { claude: Promise.resolve(), codex: Promise.resolve(), github: Promise.resolve() };
   #timer: NodeJS.Timeout | undefined;
   readonly #claude?: ClaudeBrowserLogin;
 
-  constructor({ store, log = () => {}, check, devices = deviceLogins, run = runDeviceLogin, now = () => new Date(), checkMs = CHECK_EVERY_MS, claude }: LoginsOptions) {
+  constructor({ store, log = () => {}, check, devices = deviceLogins, github = ghCli(), run = runDeviceLogin, now = () => new Date(), checkMs = CHECK_EVERY_MS, claude }: LoginsOptions) {
     this.#store = store;
     this.#log = log;
     this.#check = check ?? ((tool, signal) => tool === "claude" ? checkClaude(signal, "claude", store.savedClaudeLogin) : checkTool(tool, signal));
     this.#devices = devices;
+    this.#github = github;
     this.#run = run;
     this.#now = now;
     this.#checkMs = checkMs;
@@ -269,9 +338,12 @@ export class Logins {
     });
   }
 
-  /** Checks every tool now and every few minutes. Run after the workers are registered. */
+  /** Checks every tool and GitHub now and every few minutes. Run after the workers are registered. */
   start(): void {
-    const all = () => { for (const tool of tools) void this.check(tool); };
+    const all = () => {
+      for (const tool of tools) void this.check(tool);
+      void this.checkGithub();
+    };
     all();
     this.#timer = setInterval(all, this.#checkMs).unref();
   }
@@ -287,7 +359,8 @@ export class Logins {
         this.#end(message.tool, message.flow, "canceled");
         return true;
       case "login.check":
-        void this.check(message.tool, "claimed");
+        if (message.tool === "github") void this.checkGithub();
+        else void this.check(message.tool, "claimed");
         return true;
       default:
         return false;
@@ -313,6 +386,19 @@ export class Logins {
     return reading;
   }
 
+  /** Checks the GitHub login and sends its status when it changed, unless a newer check started meanwhile. */
+  async checkGithub(): Promise<GithubLogin | undefined> {
+    const generation = ++this.#githubGeneration;
+    const login = await this.#github.check(this.#stop.signal).catch(() => undefined);
+    if (login === undefined || generation !== this.#githubGeneration || this.#stop.signal.aborted) return login;
+    if (login !== this.#githubSent) {
+      this.#githubSent = login;
+      this.#store.publish({ type: "integration.update", name: "github", login });
+      this.#log(`login: github is ${login}`);
+    }
+    return login;
+  }
+
   /** Stops checks and ends any sign-in as interrupted. */
   async close(): Promise<void> {
     clearInterval(this.#timer);
@@ -331,11 +417,11 @@ export class Logins {
     this.#log(`login: ${tool} is ${login}`);
   }
 
-  #publish(tool: Tool, flow: LoginFlow): void {
+  #publish(tool: LoginTarget, flow: LoginFlow): void {
     this.#store.publish({ type: "login.flow", tool, flow });
   }
 
-  #start(tool: Tool, id: string): void {
+  #start(tool: LoginTarget, id: string): void {
     const method = this.#devices[tool];
     if (!method) return this.#publish(tool, { state: "failed", id, at: this.#now(), reason: "unsupported" });
     const running = this.#flows.get(tool);
@@ -363,12 +449,22 @@ export class Logins {
     });
     if (this.#flows.get(flow.tool) !== flow) return;
     // The tool stored a new login. The check confirms it before the owner hears it worked.
-    const reading = result.ok ? await this.check(flow.tool, "claimed") : undefined;
+    const confirmed = result.ok ? await this.#confirm(flow.tool) : false;
+    // A failed GitHub sign-in may mean gh is missing, so its status is checked again.
+    if (!result.ok && flow.tool === "github") void this.checkGithub();
     if (this.#flows.get(flow.tool) !== flow) return;
     this.#flows.delete(flow.tool);
     const at = this.#now();
     this.#publish(flow.tool, !result.ok ? { state: "failed", id: flow.id, at, reason: result.reason }
-      : reading === "valid" ? { state: "succeeded", id: flow.id, at } : { state: "failed", id: flow.id, at, reason: "tool-error" });
+      : confirmed ? { state: "succeeded", id: flow.id, at } : { state: "failed", id: flow.id, at, reason: "tool-error" });
+  }
+
+  /** After a sign-in ends well: a tool's check must find the login. GitHub must also set up git first. */
+  async #confirm(target: LoginTarget): Promise<boolean> {
+    if (target !== "github") return await this.check(target, "claimed") === "valid";
+    const ready = await this.#github.setupGit(this.#stop.signal).catch(() => false);
+    const login = await this.checkGithub();
+    return ready && login === "ok";
   }
 
   #step(flow: Flow, state: LoginFlow): void {
@@ -377,7 +473,7 @@ export class Logins {
     this.#publish(flow.tool, state);
   }
 
-  #end(tool: Tool, id: string, reason: "canceled" | "interrupted"): void {
+  #end(tool: LoginTarget, id: string, reason: "canceled" | "interrupted"): void {
     const flow = this.#flows.get(tool);
     if (flow?.id !== id) return;
     this.#flows.delete(tool);

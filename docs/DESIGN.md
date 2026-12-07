@@ -246,6 +246,16 @@ The state sequence is starting, browser, completing, then succeeded or failed. A
 
 After the CLI exits successfully and its login check passes, Pitwall records only a preference to use the saved Claude login for this installation. Future Claude worker processes and checks omit the environment token override. This does not rewrite shared shell settings, CLI settings or another installation. Existing running workers are not changed. A real tiny Claude job is still required to verify that its server accepts the login.
 
+### GitHub sign-in
+
+Workers push branches with git, which uses the GitHub CLI's login. GitHub is a login target on Tool sign-in, beside Claude Code and Codex. It is not a worker, so `--worker auto` and the worker lists never include it.
+
+The daemon runs `gh auth login --hostname github.com --git-protocol https --web --skip-ssh-key` the same way it runs Codex's device sign-in, with the same one-flow rule, cancel, expiry and restart handling. With no terminal, `gh` prints `! First copy your one-time code: ABCD-1234` and `Open this URL to continue in your web browser: https://github.com/login/device` on stderr, then waits. Pitwall reads only those two fixed lines. The URL must be `https://github.com/login/device`, and a GitHub flow may show no other page. After `gh` exits with 0, the daemon runs `gh auth setup-git --hostname github.com` once, then checks the login, and only then sends `succeeded`.
+
+The check is the exit code of `gh auth status --hostname github.com`: 0 is `ok` and any other code is `missing`. If `gh` is not installed, the state is `not-installed`. A check that times out changes nothing. Pitwall never passes `--show-token`, and never reads or keeps the account name. The daemon checks at start, every 5 minutes, when the owner asks, and after each sign-in. It sends `integration.update` with the status at start and whenever it changes.
+
+An older dashboard cannot read `integration.update` or a GitHub `login.flow`. It drops each one and still acks its seq, so the link keeps going. The hello and its capabilities are unchanged, because an older dashboard refuses a hello with an unknown capability. A newer dashboard treats a daemon that has sent no GitHub status as unable to sign in to GitHub, and asks the owner to update Pitwall on that computer.
+
 The "Worker sign-in expired" push fires when a worker's login turns `expired`. A `missing` login does not push. It means no login was ever made, or the owner signed out on the computer.
 
 ## What the owner sees
