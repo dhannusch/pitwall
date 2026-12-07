@@ -142,6 +142,30 @@ The rules:
 - The pull request is saved on the job as `pr`, which `status` shows and the dashboard receives.
 - git and gh run with the daemon's environment, without the agent variables workers also lose, and never prompt. Their output can hold credentials, so error messages are fixed and never quote it.
 
+### `pitwall prune [<job>...] [--older-than <days>] [--yes] [--force] [--agent <id>]`
+
+Removes working folders for finished jobs. The job record, thread, messages, events, result, and diff stay available in Pitwall and on the dashboard.
+
+Prune defaults to a dry run. Pass `--yes` to apply the listed removals. Pass job ids to limit the scan. Unknown ids get the skip reason `not_found`. Without ids, prune scans all jobs. `--agent` identifies the caller and uses the usual agent default.
+
+Only `completed`, `failed`, and `canceled` jobs with a managed work folder qualify. Prune skips any live run, including an idle worker process, and jobs waiting for an answer. By default the job must be more than one day old. `--older-than` accepts a nonnegative number of days. Use `0` for any age. Prune uses the newest saved event time, or the work folder's modification time if there are no events.
+
+Prune skips uncommitted or untracked changes, excluding ignored files. It also skips commits beyond the saved base unless a local remote-tracking ref contains them. It uses the refs already on disk and does not fetch. Scratch folders always require `--force`. Use `--force` to allow these three cases. The live-run and age checks still apply.
+
+For a Git worktree, the daemon removes the worktree from its main repository and runs `git worktree prune`. It deletes only the exact local branch `pitwall/<job>`. Git runs with a timeout and a filtered environment. Skip reasons omit Git output.
+
+Prune records each removal in `pruned.json` next to the work folder. Repeating prune reports `already pruned`. Replies to pruned jobs fail with `folder_pruned`. Start a new job to continue work.
+
+The single JSON result lists planned removals in dry-run mode and performed removals with `--yes`. `deleted_branch` reports branch deletion for that mode. Scratch jobs have `branch: null`.
+
+```json
+{
+  "dry_run": true,
+  "removed": [{ "job_id": "job-3f9a01bc", "branch": "pitwall/job-3f9a01bc", "deleted_branch": true }],
+  "skipped": [{ "job_id": "job-08a102ad", "reason": "unpushed commits" }]
+}
+```
+
 ### `pitwall usage`
 
 Prints each worker's latest usage readings, and the worker that `--worker auto` picks now.
@@ -345,6 +369,7 @@ Codex runs in its `workspace-write` sandbox, which keeps every `.git` folder rea
 | `dir_not_allowed` | 1 | A folder is protected, or `--dir` is outside every root in `config.json`. |
 | `not_a_repo` | 1 | `--dir` is not inside a git repo. Run `git init`, or leave out `--dir`. |
 | `folder_failed` | 1 | Git could not make the job's worktree, for example in a repo with no commits. |
+| `folder_pruned` | 1 | Prune removed the job's working folder or has started removing it. Start a new job. |
 | `job_not_found` | 1 | No job has that id. |
 | `job_closed` | 1 | The job is `canceled` or `failed`, or Pitwall did not start it, so it takes no `reply` or `stop`. |
 | `no_worker` | 1 | `--worker auto` found no worker with a working login. |

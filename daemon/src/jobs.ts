@@ -27,6 +27,7 @@ import { allowedDir, type Config } from "./config.ts";
 import { joinInstructions, publishGuidance } from "./guidance.ts";
 import { PitwallError, type RequestOf } from "./cli/wire.ts";
 import type { McpServer, Driver, DriverEvent, JobSetup, TurnOutcome } from "./drivers/driver.ts";
+import { pruneFolder, requireRunFolder } from "./prune.ts";
 import type { JobChange, Store } from "./store/store.ts";
 import { applyMove, IllegalMove, type JobMove } from "./store/transitions.ts";
 
@@ -375,6 +376,8 @@ export class Jobs {
   readonly #idleCloseMs: number;
   readonly #log: (line: string) => void;
   readonly #runs = new Map<JobId, Run>();
+  readonly #closing = new Map<JobId, number>();
+  readonly #pruning = new Set<JobId>();
   readonly #folders = new Map<JobId, Folder | undefined>();
   readonly #changed = new EventEmitter().setMaxListeners(0);
 
@@ -407,6 +410,7 @@ export class Jobs {
 
   async answerInput(id: string, text?: string): Promise<Job> {
     const job = this.get(id);
+    this.requireRunFolder(job.id);
     this.acceptAnswer(id);
     if (text !== undefined) await this.#deliver(job.id, text);
     return this.get(id);
@@ -450,6 +454,7 @@ export class Jobs {
 
   async reply({ job: id, text, agent, messageId }: RequestOf<"reply">): Promise<Job> {
     const job = this.get(id);
+    this.requireRunFolder(job.id);
     if (messageId !== undefined) {
       const old = this.#store.getMessage(messageId);
       if (old) {
@@ -519,6 +524,53 @@ export class Jobs {
     return this.#store.listEvents(id).at(-1);
   }
 
+  requireRunFolder(id: JobId): void {
+    if (this.#pruning.has(id)) throw new PitwallError("folder_pruned", "this job's working folder is being pruned; start a new job");
+    if (/^job-[a-f0-9]{8}$/.test(id)) requireRunFolder(join(this.#jobsDir, id));
+  }
+
+  async prune(options: RequestOf<"prune">) {
+    const targets = options.jobs.length ? [...new Set(options.jobs)] : this.list().map((job) => job.id);
+    const removed: { jobId: JobId; branch: string | null; deletedBranch: boolean }[] = [];
+    const skipped: { jobId: string; reason: string }[] = [];
+    const now = this.#now();
+    for (const id of targets) {
+      const job = this.#store.getJob(JobId.parse(id));
+      if (!job) {
+        skipped.push({ jobId: id, reason: "not_found" });
+        continue;
+      }
+      if (runningStates.includes(job.state) || this.#runs.has(job.id) || this.#closing.has(job.id)) {
+        skipped.push({ jobId: id, reason: "job has a live run" });
+        continue;
+      }
+      if (job.untracked || !/^job-[a-f0-9]{8}$/.test(job.id)) {
+        skipped.push({ jobId: id, reason: "no managed job folder" });
+        continue;
+      }
+      if (this.#pruning.has(job.id)) {
+        skipped.push({ jobId: id, reason: "prune already in progress" });
+        continue;
+      }
+      if (options.yes) this.#pruning.add(job.id);
+      try {
+        const outcome = await pruneFolder({
+          id: job.id,
+          root: join(this.#jobsDir, job.id),
+          folder: () => this.#folder(job.id),
+          newestEvent: () => this.#store.newestEventTime(job.id),
+          now,
+          options,
+        });
+        if ("reason" in outcome) skipped.push({ jobId: id, reason: outcome.reason });
+        else removed.push({ jobId: job.id, ...outcome });
+      } finally {
+        if (options.yes) this.#pruning.delete(job.id);
+      }
+    }
+    return { dryRun: !options.yes, removed, skipped };
+  }
+
   async branch(id: JobId): Promise<string | undefined> {
     return (await this.#folder(id))?.branch;
   }
@@ -577,6 +629,7 @@ export class Jobs {
   }
 
   async #start(run: Run, job: Job, task: string, sessionId: string | undefined): Promise<Driver> {
+    this.requireRunFolder(job.id);
     const tool = this.#toolOf(job);
     const folder = await this.#folder(job.id);
     const jobDir = join(this.#jobsDir, job.id);
@@ -651,9 +704,14 @@ export class Jobs {
   #retire(id: JobId, run: Run): Promise<void> {
     clearTimeout(run.idle);
     if (this.#runs.get(id) === run) this.#runs.delete(id);
+    this.#closing.set(id, (this.#closing.get(id) ?? 0) + 1);
     this.#changed.emit(id);
     const closing = run.instance ? run.instance.close() : run.driver.then((driver) => driver.close(), () => undefined);
-    return closing.catch((error) => this.#log(`job ${id}: close failed: ${message(error)}`));
+    return closing.catch((error) => this.#log(`job ${id}: close failed: ${message(error)}`)).finally(() => {
+      const count = this.#closing.get(id) ?? 1;
+      if (count === 1) this.#closing.delete(id);
+      else this.#closing.set(id, count - 1);
+    });
   }
 
   #update(id: JobId, change: JobChange): void {

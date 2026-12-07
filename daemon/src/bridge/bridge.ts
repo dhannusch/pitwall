@@ -104,6 +104,7 @@ export class Bridge {
 
   async reply(request: RequestOf<"reply">): Promise<Job> {
     const job = this.jobs.get(request.job);
+    this.jobs.requireRunFolder(job.id);
     if (job.untracked || ["canceled", "failed"].includes(job.state)) throw new PitwallError("job_closed", "the job is closed");
     if (request.messageId) {
       const old = this.store.getMessage(request.messageId);

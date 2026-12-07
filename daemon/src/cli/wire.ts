@@ -12,6 +12,7 @@ export const errorCodes = [
   "dir_not_allowed",
   "not_a_repo",
   "folder_failed",
+  "folder_pruned",
   "job_not_found",
   "job_closed",
   "no_worker",
@@ -46,6 +47,8 @@ const text = z.string().trim().min(1);
 /** A branch name that cannot be read as a flag or split into two arguments. */
 export const BaseBranch = z.string().regex(/^[^-\s][^\s]{0,254}$/, "a branch name without spaces that does not start with -");
 
+export const PruneAge = z.number().nonnegative().max(Number.MAX_SAFE_INTEGER);
+
 /** One request from the CLI to the daemon, sent as one JSON line over the socket. */
 export const Request = z.discriminatedUnion("op", [
   z.object({
@@ -69,6 +72,7 @@ export const Request = z.discriminatedUnion("op", [
     base: BaseBranch.optional(),
     draft: z.boolean(),
   }),
+  z.object({ op: z.literal("prune"), jobs: z.array(text), olderThan: PruneAge.default(1), yes: z.boolean(), force: z.boolean(), agent: text }),
   z.object({ op: z.literal("usage") }),
   z.object({ op: z.literal("setup-status") }),
   z.object({ op: z.literal("bridge"), call: BridgeCall }),

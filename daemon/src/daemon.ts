@@ -7,7 +7,7 @@ import { createInterface } from "node:readline";
 import { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
 import { loadConfig, type Paths } from "./config.ts";
-import { jobView, usageView } from "./cli/views.ts";
+import { jobView, pruneView, usageView } from "./cli/views.ts";
 import { PitwallError, Request, type RequestOf, type Response } from "./cli/wire.ts";
 import { ClaudeDriver } from "./drivers/claude.ts";
 import { CodexDriver } from "./drivers/codex.ts";
@@ -63,6 +63,9 @@ const ops: { [K in Request["op"]]: Op<K> } = {
   },
   async stop(jobs, { job }) {
     return full(jobs, (await jobs.stop(job)).id);
+  },
+  async prune(jobs, request) {
+    return pruneView(await jobs.prune(request));
   },
   async pr(jobs, { job, title, body, base, draft }) {
     return publishJob(jobs, job, { title, body, base, draft });
