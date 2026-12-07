@@ -105,11 +105,18 @@ const sandboxes: readonly SandboxMode[] = ["workspace-write", "read-only", "dang
 
 /** `thread/start` and `thread/resume` parameters for one run, with the loadout's model, effort, sandbox and instructions. */
 export function threadParams(dir: string, mcpServers: readonly McpServer[], setup?: JobSetup): ThreadStartParams {
+  const sandbox = sandboxes.find((mode) => mode === setup?.permissions) ?? "workspace-write";
   return {
     cwd: dir,
     approvalPolicy: "never",
-    sandbox: sandboxes.find((mode) => mode === setup?.permissions) ?? "workspace-write",
-    config: { ...mcpConfig(mcpServers), ...(setup?.effort ? { model_reasoning_effort: setup.effort } : {}) },
+    sandbox,
+    config: {
+      ...mcpConfig(mcpServers),
+      ...(setup?.effort ? { model_reasoning_effort: setup.effort } : {}),
+      // Workers research, install packages and push, so the workspace sandbox gets the network. The dotted key
+      // merges with the writable roots the daemon passes with -c. A nested sandbox_workspace_write table would replace them.
+      ...(sandbox === "workspace-write" ? { "sandbox_workspace_write.network_access": true } : {}),
+    },
     ...(setup?.model ? { model: setup.model } : {}),
     ...(setup?.instructions ? { developerInstructions: setup.instructions.text } : {}),
   };

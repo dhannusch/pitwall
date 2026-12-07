@@ -481,6 +481,8 @@ export class Owner extends DurableObject<Env> {
   }
 
   #upsertWorker(daemon: string, worker: Worker, sequence: number, previous?: Worker): void {
+    // A confirmed sign-in must not outlive a later report that the login is gone.
+    if (worker.login !== "ok") this.#sql.exec("DELETE FROM login_flows WHERE daemon = ? AND tool = ? AND json_extract(data, '$.state') = 'succeeded'", daemon, worker.tool);
     const row = this.#one<{ data: string }>("SELECT data FROM workers WHERE daemon = ? AND id = ?", daemon, worker.id);
     const computer = this.#one<{ name: string }>("SELECT name FROM daemons WHERE id = ?", daemon)?.name ?? "your computer";
     this.#push.worker(daemon, worker, sequence, computer, Date.now(), previous ?? (row ? JSON.parse(row.data) as Worker : undefined));
@@ -566,7 +568,11 @@ export class Owner extends DurableObject<Env> {
     if (selected !== null && !daemons.some(d => d.id === selected)) return null;
     if (selected) this.#expireLoginFlows(selected);
     const workers = selected ? this.#all<{ data: string }>("SELECT data FROM workers WHERE daemon = ?", selected).map(row => JSON.parse(row.data) as Worker) : [];
-    const flow = (tool: LoginTarget) => selected ? this.#loginFlow(selected, tool) : null;
+    // Show a succeeded Claude or Codex flow only while the daemon still reports that tool's login as ok.
+    const flow = (tool: LoginTarget) => {
+      const found = selected ? this.#loginFlow(selected, tool) : null;
+      return tool !== "github" && found?.state === "succeeded" && workers.find(w => w.tool === tool)?.login !== "ok" ? null : found;
+    };
     // `github` is null until the daemon reports it. Older daemons never do, and cannot sign in to GitHub.
     return { daemons, daemon: selected, workers, claudeBrowser: selected ? this.#claudeBrowser(selected) : false, github: selected ? this.#github(selected) : null, flows: { claude: flow("claude"), codex: flow("codex"), github: flow("github") } };
   }

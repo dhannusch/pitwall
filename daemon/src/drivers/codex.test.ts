@@ -62,7 +62,14 @@ const week = (usedPercent: number) => ({ window: "week", usedPercent, resetsAt: 
 
 describe("threadParams", () => {
   it("runs unattended in the workspace sandbox when the loadout sets nothing", () => {
-    expect(threadParams("/w", [])).toEqual({ cwd: "/w", approvalPolicy: "never", sandbox: "workspace-write", config: { mcp_servers: {} } });
+    expect(threadParams("/w", [])).toEqual({ cwd: "/w", approvalPolicy: "never", sandbox: "workspace-write", config: { mcp_servers: {}, "sandbox_workspace_write.network_access": true } });
+  });
+
+  it("turns on the network only for the workspace sandbox", () => {
+    const setup = (permissions: string) => ({ permissions, mcpServers: [] });
+    expect(threadParams("/w", [], setup("workspace-write")).config).toMatchObject({ "sandbox_workspace_write.network_access": true });
+    expect(threadParams("/w", [], setup("read-only")).config).not.toHaveProperty(["sandbox_workspace_write.network_access"]);
+    expect(threadParams("/w", [], setup("danger-full-access")).config).not.toHaveProperty(["sandbox_workspace_write.network_access"]);
   });
 
   it("passes the loadout's model, effort, sandbox, instructions and servers", () => {
