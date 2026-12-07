@@ -33,6 +33,12 @@ Typecheck, 472 standard tests (protocol 57, daemon 325, dashboard 90) and seven 
 
 `pitwall pr <job>` has the daemon push a finished job's `pitwall/<job>` branch to `origin` and open a pull request with the owner's `gh` login. It never forces, never pushes another branch, refuses busy and scratch jobs, and returns the open pull request when repeated. The URL is saved as the job's optional `pr` field, which older dashboards ignore. `publishJob` in `daemon/src/publish.ts` is the one entry point. The dashboard "Open PR" button and link come in PR7b and should call it through a remote command. Tests use a local bare repo and a fake `gh`; no live check has run against GitHub.
 
+### PR7b: "Open PR" on the job page
+
+Stacked on PR7a. The job page links a job's pull request, or offers an "Open PR" button for a finished job with a branch. `POST /api/job/publish` needs the owner's session and a same-origin request. The dashboard sends `job.publish` with a request id, keeps one pending request per job in `job_publishes`, and offers a retry after five minutes without an answer. `PublishCommands` in `daemon/src/publish-commands.ts` calls `publishJob` and returns `publish.result` with the pull request or a coded, fixed message.
+
+Compatibility: the daemon lists `job-publish` in a new optional `hello.features` field. Older dashboards strip unknown `hello` fields, so they keep working. Older daemons send no features, so the dashboard never sends them `job.publish` and shows "Update Pitwall on this computer to open pull requests here." The first release after 0.2.1 is the first daemon to announce the feature. No live check has run against GitHub.
+
 ### Account-level shared skill discovery
 
 The owner approved a portable skill stored in the bot platform's account-level library, outside the Grok computer. The repo supplies skills/pitwall/SKILL.md and an explicit shared-skill step in docs/INSTALLATION.md. It distinguishes local CLI setup from remote MCP access, keeps installation details separate, and uses distinct bot agent IDs. It does not register anything in Grok or assume all bots share a computer. Runtime code and package versions are unchanged. Actual library installation and discovery by a fresh Grok Bot remain unverified and require access to the owner's Grok library. Do not call this accepted from the installing bot's existing memory. No shared-library tool is available in this workspace.

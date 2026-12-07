@@ -3,7 +3,7 @@ import { Mcp } from "./mcp/index.ts";
 import { PushStore } from "./push/store.ts";
 import { z } from "zod";
 import { DurableObject } from "cloudflare:workers";
-import { LoginEnvelope, PushRegistration, emptyLoadout, parseDaemonMessage, parseTranscriptFrame, type LoginFlow, type Tool, type DashboardMessage, type ItemKey, type Loadout, type Resolution, type Worker } from "@pitwall/protocol";
+import { JobId, LoginEnvelope, PUBLISH_FEATURE, PublishError, PushRegistration, emptyLoadout, parseDaemonMessage, parseTranscriptFrame, type LoginFlow, type Tool, type DashboardMessage, type ItemKey, type JobPr, type Loadout, type Resolution, type Worker } from "@pitwall/protocol";
 import { safeEqual, bearer, json, normalizeCode, randomCode, randomToken, sha256Hex } from "./util.ts";
 
 export interface Env {
@@ -16,12 +16,20 @@ const OPEN_PAIRINGS = 10;
 const DAY_MS = 24 * 3600_000;
 const RESOLUTION_TTL_MS = 3600_000;
 const RUNNING = "('submitted', 'working', 'input-required')";
+// A publication can push for two minutes and call gh several times. After this the page offers a retry.
+const PUBLISH_TTL_MS = 5 * 60_000;
+// Jobs in these states may still be committing, so the daemon refuses to publish them.
+const BUSY = ["submitted", "working"];
 
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS job_commands (seq INTEGER PRIMARY KEY AUTOINCREMENT, daemon TEXT NOT NULL, job TEXT NOT NULL, UNIQUE(daemon, job)) STRICT;
 CREATE TABLE IF NOT EXISTS sign_in_links (token_hash TEXT PRIMARY KEY, expires_at INTEGER NOT NULL, used_at INTEGER) STRICT;
 CREATE TABLE IF NOT EXISTS sessions (id_hash TEXT PRIMARY KEY, expires_at INTEGER NOT NULL) STRICT;
 CREATE TABLE IF NOT EXISTS daemon_capabilities (daemon TEXT PRIMARY KEY, data TEXT NOT NULL) STRICT;
+CREATE TABLE IF NOT EXISTS job_publishes (
+  daemon TEXT NOT NULL, job TEXT NOT NULL, request TEXT NOT NULL, state TEXT NOT NULL, error TEXT, at INTEGER NOT NULL,
+  PRIMARY KEY (daemon, job)
+) STRICT;
 CREATE TABLE IF NOT EXISTS pairings (
   code_hash TEXT PRIMARY KEY,
   claim_hash TEXT NOT NULL UNIQUE,
@@ -71,6 +79,10 @@ export type Claim = { status: "waiting" } | { status: "paired"; daemonId: string
 export type SavedLoadout = { loadout: Loadout; restore: ItemKey[]; savedAt: number };
 export type LoadoutSave = { status: 200; revision: number } | { status: 404 | 409 | 503; error: string };
 export type ResolveStart = { status: 202; request: string } | { status: 404 | 503; error: string };
+/** The page's view of a job's latest "Open PR" request. A success clears it, because the job then carries its `pr`. */
+export type PublishView = { supported: boolean; state: "idle" | "pending" | "failed"; error?: PublishError };
+export type PublishStart = { status: 200 | 202 | 404 | 409 | 503; error?: string; pr?: JobPr };
+
 export type ResolutionState = { state: "pending" } | { state: "done"; result: Resolution };
 
 export type DaemonView = {
@@ -379,6 +391,49 @@ export class Owner extends DurableObject<Env> {
     return { status: 202 };
   }
 
+  #publishView(daemon: string, job: string): PublishView {
+    const supported = this.#can(daemon, PUBLISH_FEATURE);
+    const row = this.#one<{ state: string; error: string | null; at: number }>("SELECT state, error, at FROM job_publishes WHERE daemon = ? AND job = ?", daemon, job);
+    if (!row) return { supported, state: "idle" };
+    if (row.state === "pending") {
+      if (row.at > Date.now() - PUBLISH_TTL_MS) return { supported, state: "pending" };
+      return { supported, state: "failed", error: { code: "no_answer", message: "The computer did not answer. Check that it is online, then try again." } };
+    }
+    const error = PublishError.safeParse(JSON.parse(row.error ?? "null"));
+    return { supported, state: "failed", ...(error.success ? { error: error.data } : {}) };
+  }
+
+  /**
+   * Asks the daemon to push the job's branch and open its pull request. Repeated clicks while one
+   * request is pending return that request. A job that already has a pull request returns it.
+   * Only a daemon that announced the publish feature is ever sent the command.
+   */
+  publishJob(daemon: string, job: string): PublishStart {
+    const row = this.#one<{ data: string }>("SELECT data FROM jobs WHERE daemon = ? AND id = ?", daemon, job);
+    if (!row) return { status: 404, error: "Job not found." };
+    const data = JSON.parse(row.data) as { state: string; untracked?: boolean; pr?: JobPr; result?: { branch?: string } };
+    if (data.pr) return { status: 200, pr: data.pr };
+    if (data.untracked) return { status: 409, error: "This job was started outside Pitwall and has no branch to publish." };
+    if (!data.result?.branch) return { status: 409, error: "This job has no branch to publish." };
+    if (BUSY.includes(data.state)) return { status: 409, error: "Wait for the worker's turn to end, then open the pull request." };
+    if (!this.#can(daemon, PUBLISH_FEATURE)) return { status: 409, error: "Update Pitwall on this computer to open pull requests here." };
+    if (this.#publishView(daemon, job).state === "pending") return { status: 202 };
+    const link = this.#link(daemon);
+    if (!link) return { status: 503, error: "Computer offline. Reconnect it before opening a pull request." };
+    const request = crypto.randomUUID();
+    this.#sql.exec(
+      "INSERT INTO job_publishes (daemon, job, request, state, error, at) VALUES (?, ?, ?, 'pending', NULL, ?) ON CONFLICT DO UPDATE SET request = excluded.request, state = excluded.state, error = NULL, at = excluded.at",
+      daemon, job, request, Date.now(),
+    );
+    try {
+      link.send(JSON.stringify({ type: "job.publish", seq: 1, job: JobId.parse(job), request } satisfies DashboardMessage));
+    } catch {
+      this.#sql.exec("DELETE FROM job_publishes WHERE daemon = ? AND job = ? AND request = ?", daemon, job, request);
+      return { status: 503, error: "Computer disconnected. Reconnect it before opening a pull request." };
+    }
+    return { status: 202 };
+  }
+
   /** Applies one frame at most once and returns the highest seq now stored for the daemon. */
   #receive(daemon: string, data: string | ArrayBuffer): number {
     const acked = this.#one<{ acked_seq: number }>("SELECT acked_seq FROM daemons WHERE id = ?", daemon)?.acked_seq ?? 0;
@@ -403,7 +458,8 @@ export class Owner extends DurableObject<Env> {
       switch (message.type) {
         case "hello": {
           this.#expireLoginFlows(daemon, true);
-          this.#sql.exec("INSERT INTO daemon_capabilities VALUES (?,?) ON CONFLICT(daemon) DO UPDATE SET data = excluded.data", daemon, JSON.stringify(message.capabilities ?? []));
+          // Capabilities and features share one list. Both name what this daemon can do.
+          this.#sql.exec("INSERT INTO daemon_capabilities VALUES (?,?) ON CONFLICT(daemon) DO UPDATE SET data = excluded.data", daemon, JSON.stringify([...message.capabilities ?? [], ...message.features ?? []]));
           const previous = new Map(this.#all<{ id: string; data: string }>("SELECT id, data FROM workers WHERE daemon = ?", daemon).map(row => [row.id, JSON.parse(row.data) as Worker]));
           this.#sql.exec("UPDATE daemons SET version = ? WHERE id = ?", message.version, daemon);
           this.#sql.exec("DELETE FROM workers WHERE daemon = ?", daemon);
@@ -448,6 +504,11 @@ export class Owner extends DurableObject<Env> {
           break;
         case "remote.result":
           this.#mcp.receive(daemon, message.request, message.result);
+          break;
+        case "publish.result":
+          // Only the request the page is waiting on changes anything. A late answer to an older click is dropped.
+          if (message.result.ok) this.#sql.exec("DELETE FROM job_publishes WHERE daemon = ? AND job = ? AND request = ?", daemon, message.job, message.request);
+          else this.#sql.exec("UPDATE job_publishes SET state = 'failed', error = ? WHERE daemon = ? AND job = ? AND request = ?", JSON.stringify(message.result.error), daemon, message.job, message.request);
           break;
         case "login.flow": {
           const current = this.#loginFlow(daemon, message.tool);
@@ -566,8 +627,12 @@ export class Owner extends DurableObject<Env> {
   }
 
   #claudeBrowser(daemon: string): boolean {
+    return this.#can(daemon, "claude-browser-login");
+  }
+
+  #can(daemon: string, feature: string): boolean {
     const row = this.#one<{data:string}>("SELECT data FROM daemon_capabilities WHERE daemon = ?", daemon);
-    return !!row && JSON.parse(row.data).includes("claude-browser-login");
+    return !!row && (JSON.parse(row.data) as string[]).includes(feature);
   }
 
   /** Forward ciphertext directly to the live computer. No SQL, outbox or mutation cache. */
@@ -735,7 +800,7 @@ export class Owner extends DurableObject<Env> {
     if (!row) return null;
     const job = JSON.parse(row.data) as { worker: string };
     const worker = this.#one<{ data: string }>("SELECT data FROM workers WHERE daemon = ? AND id = ?", daemon, job.worker);
-    return { daemon: this.state().daemons.find(d => d.id === daemon), job,
+    return { daemon: this.state().daemons.find(d => d.id === daemon), job, publish: this.#publishView(daemon, id),
       worker: worker ? JSON.parse(worker.data) : null,
       events: this.events(daemon, id),
       messages: this.#all<{ data: string }>("SELECT data FROM messages WHERE daemon = ? AND job = ? ORDER BY rowid", daemon, id).map(r => JSON.parse(r.data)) };

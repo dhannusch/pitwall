@@ -3,6 +3,7 @@ import { z } from "zod";
 import { ItemKey, Loadout, LoadoutStatus, Resolution, Tool } from "./loadout.ts";
 import { LoginFlow, LoginEnvelope } from "./login.ts";
 import { DaemonId, Event, Job, JobId, Message, Worker } from "./model.ts";
+import { Features, PublishOutcome } from "./publish.ts";
 
 const seq = z.int().positive();
 
@@ -16,6 +17,8 @@ export const DaemonMessage = z.discriminatedUnion("type", [
     version: z.string(),
     workers: z.array(Worker),
     capabilities: z.array(z.enum(["claude-browser-login"])).max(1).optional(),
+    // Older dashboards drop this field, so new features are announced here, not in `capabilities`.
+    features: Features.optional(),
   }),
   z.object({ type: z.literal("worker.update"), seq, worker: Worker }),
   z.object({ type: z.literal("job.upsert"), seq, job: Job }),
@@ -29,6 +32,7 @@ export const DaemonMessage = z.discriminatedUnion("type", [
     message.tool === "claude" ? message.flow.state !== "waiting" : !["browser", "completing"].includes(message.flow.state),
     "Sign-in method does not match the tool"),
   z.object({ type: z.literal("remote.result"), seq, request: z.uuid(), result: RemoteResult }),
+  z.object({ type: z.literal("publish.result"), seq, request: z.uuid(), job: JobId, result: PublishOutcome }),
   Ack,
 ]);
 export type DaemonMessage = z.infer<typeof DaemonMessage>;
@@ -48,6 +52,8 @@ export const DashboardMessage = z.discriminatedUnion("type", [
   // Sent directly on a live link, never enqueued or replayed.
   z.object({ type: z.literal("login.complete"), seq, tool: z.literal("claude"), flow: z.uuid(), envelope: LoginEnvelope }),
   z.object({ type: z.literal("remote.request"), seq, request: z.uuid(), agent: z.string().min(1).max(100), command: RemoteRequest }),
+  // Older daemons drop this, so the dashboard sends it only to a daemon whose `hello` lists the publish feature.
+  z.object({ type: z.literal("job.publish"), seq, job: JobId, request: z.uuid() }),
   Ack,
 ]);
 export type DashboardMessage = z.infer<typeof DashboardMessage>;

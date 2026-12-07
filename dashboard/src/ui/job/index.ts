@@ -12,7 +12,7 @@ const style = `
 .job-card .notice{margin:16px 0 0;box-shadow:none;background:var(--key)}
 .job-card ul{display:flex;flex-wrap:wrap;gap:6px;padding:0;margin:0;list-style:none}
 .muted{font-size:13px;margin-top:4px}
-.stop{margin-top:18px}
+.stop,.publish{margin-top:18px}.publish .notice{margin-top:12px}
 .replay-grid{display:grid;grid-template-columns:minmax(0,1.4fr) minmax(0,1fr);gap:16px}
 .replay,.thread-list{display:grid;gap:6px;list-style:none;padding:6px;margin:16px 0 0;border-radius:18px;background:var(--well);box-shadow:var(--well-shadow)}
 .replay li,.thread-list li{min-width:0;padding:12px 14px;border-radius:13px;background:var(--raised);border:1px solid var(--edge);box-shadow:var(--raised-shadow)}
