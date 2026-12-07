@@ -22,7 +22,7 @@ Updated 2026-12-05. Whoever picks this up next, Claude Code or Codex, starts her
 | Polish | 716ca4f | Wordmark only on phones, times in the viewer's local time |
 | P12 | 1354d8c | Loadout: shared instructions, pinned skills, MCP servers and defaults, kept in `~/.pitwall/loadout/` and passed to each job. Evidence in `docs/reviews/p12/`. |
 | P13 | 261ea31 | Login health, Codex device sign-in and Claude terminal guidance. Owner approved after successful iPhone recovery and a real Codex job. Evidence in `docs/reviews/p13/`. |
-| P14 | 0eab81e, 1fc400f | OAuth remote MCP, scoped computer access, safe retries and the passed public Grok-to-Codex check. Evidence in `docs/reviews/p14/`. |
+| P14 | 0eab81e, 1fc400f | OAuth remote MCP, scoped computer access, and safe retries. The public Grok-to-Codex check passed. Evidence in `docs/reviews/p14/`. |
 | P15 | c3d782f | Guided setup and reviewed release workflow. Owner approved the final flow and wording. Version 0.1.0 is published on npm and GitHub; trusted publishing is configured. Evidence in `docs/reviews/p15/`. |
 
 Typecheck, 472 standard tests (protocol 57, daemon 325, dashboard 90) and seven release checks pass on Node 22 and 24. The source is published at https://github.com/dhannusch/pitwall with owner approval.
