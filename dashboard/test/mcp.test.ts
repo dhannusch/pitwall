@@ -72,6 +72,27 @@ describe('OAuth connector boundary',()=>{
 });
 
 describe('MCP command routing',()=>{
+  it('returns usage with and without GitHub login status', async () => {
+    const {daemonId, key} = await pairDaemon(origin, cookie);
+    const link = await openLink(origin, key);
+    await link.next();
+    try {
+      const auth = await connect(daemonId, 'pitwall:read');
+      const usage = {workers: [], auto: null};
+      const replies = [usage, {...usage, integrations: {github: {login: 'missing'}}}];
+      for (const [index, value] of replies.entries()) {
+        const request_id = crypto.randomUUID();
+        const pending = rpc(auth.access_token, 'tools/call', {name: 'pitwall_usage', arguments: {request_id}});
+        expect(await link.next()).toMatchObject({type: 'remote.request', request: request_id, command: {op: 'usage'}});
+        const result = {ok: true, result: value};
+        link.send({type: 'remote.result', seq: index + 1, request: request_id, result});
+        await link.next();
+        expect(await (await pending).json()).toHaveProperty('result.structuredContent.result', result);
+      }
+    } finally {
+      await link.close();
+    }
+  });
   it('routes one mutation to its approved computer, retries safely, and supplies card and text fallback',async()=>{
     const {daemonId,key}=await pairDaemon(origin,cookie);const link=await openLink(origin,key);await link.next();const auth=await connect(daemonId);
     const request_id=crypto.randomUUID(),args={name:'pitwall_run',arguments:{task:'tiny task',worker:'codex',request_id}};

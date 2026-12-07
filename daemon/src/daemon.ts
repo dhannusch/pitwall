@@ -33,7 +33,7 @@ const driverFor: Record<Tool, (sandbox: { writableRoots: readonly string[] }) =>
 };
 export const drivers: DriverFactory = (tool, sandbox) => driverFor[tool](sandbox);
 
-type Op<K extends Request["op"]> = (jobs: Jobs, request: RequestOf<K>, signal: AbortSignal, roots: Roots, bridge?: Bridge, loadout?: LoadoutService) => Promise<unknown>;
+type Op<K extends Request["op"]> = (jobs: Jobs, request: RequestOf<K>, signal: AbortSignal, roots: Roots, bridge?: Bridge, loadout?: LoadoutService, logins?: Logins) => Promise<unknown>;
 
 const full = async (jobs: Jobs, id: string) => {
   const job = jobs.get(id);
@@ -76,8 +76,8 @@ const ops: { [K in Request["op"]]: Op<K> } = {
   async roots(_jobs, _request, _signal, roots) { return roots.list(); },
   async allow(_jobs, request, _signal, roots) { return roots.change("allow", request.path, request.agent); },
   async disallow(_jobs, request, _signal, roots) { return roots.change("disallow", request.path, request.agent); },
-  async usage(jobs) {
-    return usageView(jobs.workers(), jobs.autoPick());
+  async usage(jobs, _request, _signal, _roots, _bridge, _loadout, logins) {
+    return usageView(jobs.workers(), jobs.autoPick(), logins?.githubStatus);
   },
 };
 
@@ -97,12 +97,12 @@ function parseJson(line: string): unknown {
 }
 
 /** Answers one request line. Every failure becomes a coded error, never a thrown one. */
-export async function answer(jobs: Jobs, line: string, signal: AbortSignal, log: (line: string) => void, roots: Roots, bridge?: Bridge, loadout?: LoadoutService): Promise<Response> {
+export async function answer(jobs: Jobs, line: string, signal: AbortSignal, log: (line: string) => void, roots: Roots, bridge?: Bridge, loadout?: LoadoutService, logins?: Logins): Promise<Response> {
   try {
     const request = Request.safeParse(parseJson(line));
     if (!request.success) return { ok: false, error: { code: "bad_args", message: z.prettifyError(request.error) } };
     const op = ops[request.data.op] as Op<Request["op"]>;
-    return { ok: true, result: await op(jobs, request.data, signal, roots, bridge, loadout) };
+    return { ok: true, result: await op(jobs, request.data, signal, roots, bridge, loadout, logins) };
   } catch (error) {
     if (error instanceof PitwallError) return { ok: false, error: { code: error.code, message: error.message, ...(error.job === undefined ? {} : { job: error.job }) } };
     log(`internal error: ${error instanceof Error ? error.stack : String(error)}`);
@@ -111,7 +111,7 @@ export async function answer(jobs: Jobs, line: string, signal: AbortSignal, log:
 }
 
 /** One JSON request line in, one JSON response line out, per connection. A closed connection cancels a `--wait`. */
-function serve(jobs: Jobs, roots: Roots, bridge: Bridge, loadout: LoadoutService, log: (line: string) => void): Server {
+function serve(jobs: Jobs, roots: Roots, bridge: Bridge, loadout: LoadoutService, logins: Logins, log: (line: string) => void): Server {
   return createServer((socket) => {
     const abort = new AbortController();
     socket.on("close", () => abort.abort());
@@ -121,7 +121,7 @@ function serve(jobs: Jobs, roots: Roots, bridge: Bridge, loadout: LoadoutService
       lines.close();
       // Keep reading, and dropping, so the client's hang-up still reaches "close".
       socket.resume();
-      const response = await answer(jobs, line, abort.signal, log, roots, bridge, loadout);
+      const response = await answer(jobs, line, abort.signal, log, roots, bridge, loadout, logins);
       if (!socket.destroyed) socket.end(`${JSON.stringify(response)}\n`);
     });
   });
@@ -214,7 +214,7 @@ export async function runDaemon(paths: Paths, log = (line: string) => console.lo
     // A broken config must not prevent status or stop from reaching existing jobs.
     log(error.message);
   }
-  const server = serve(jobs, roots, bridge, loadout, log);
+  const server = serve(jobs, roots, bridge, loadout, logins, log);
   await new Promise<void>((resolve, reject) => server.once("error", reject).listen(paths.socket, resolve));
   writeFileSync(`${paths.pid}.tmp`, `${process.pid}\n`);
   renameSync(`${paths.pid}.tmp`, paths.pid);
@@ -223,7 +223,7 @@ export async function runDaemon(paths: Paths, log = (line: string) => console.lo
   logins.start();
   const commands = new RemoteCommands({ store, execute: (command, agent, request) => {
     const payload = { ...command, agent, wait: false, ...(command.op === "reply" ? { messageId: request } : {}) };
-    return answer(jobs, JSON.stringify(payload), new AbortController().signal, log, roots, bridge);
+    return answer(jobs, JSON.stringify(payload), new AbortController().signal, log, roots, bridge, loadout, logins);
   } });
   const stopServices = startServices(paths, store, log, jobs, loadout, logins, commands);
   let stopping = false;

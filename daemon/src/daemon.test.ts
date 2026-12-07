@@ -5,7 +5,7 @@ import { basename, join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 // Black-box tests: the real CLI and daemon processes, talking over the real socket.
 
@@ -48,7 +48,7 @@ function kill(pid: number, signal: NodeJS.Signals) {
   }
 }
 
-const env = () => ({ ...process.env, PITWALL_HOME: home, CODEX_HOME: join(home, "codex"), CLAUDE_CONFIG_DIR: join(home, "claude") });
+const env = () => ({ ...process.env, PATH: `${home}:${process.env.PATH ?? ""}`, PITWALL_HOME: home, CODEX_HOME: join(home, "codex"), CLAUDE_CONFIG_DIR: join(home, "claude") });
 const pitwall = async (...args: string[]) => {
   const [bin, ...flags] = node();
   return JSON.parse((await run(bin, [...flags, ...args], { env: env() })).stdout) as unknown;
@@ -115,6 +115,18 @@ describe("the daemon", () => {
     expect(pid !== undefined && alive(pid)).toBe(true);
     const log = readFileSync(join(home, "daemon.log"), "utf8");
     expect(log.match(/listening/g)).toHaveLength(1);
+  });
+
+  it("reports the GitHub login in usage after the daemon checks gh", { timeout: 20_000 }, async () => {
+    writeFileSync(join(home, "gh"), '#!/bin/sh\nprintf "%s\\n" "fixture-account"\nexit 0\n', { mode: 0o700 });
+    const server = daemon();
+    await vi.waitFor(() => expect(server.output()).toContain("login: github is ok"), { timeout: 5000 });
+
+    expect(await pitwall("usage")).toEqual({
+      workers: expect.any(Array),
+      auto: expect.toBeOneOf(["claude", "codex", null]),
+      integrations: { github: { login: "ok" } },
+    });
   });
 
   it("replaces the socket and pid file a killed daemon left behind", { timeout: 20_000 }, async () => {

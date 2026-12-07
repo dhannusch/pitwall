@@ -7,7 +7,7 @@ const protocols = ['2025-11-25','2025-06-18','2025-03-26'];
 const descriptions: Record<RemoteRequest['op'],string> = {
   run:'Start a worker job on the approved computer. Return immediately, then poll status. Use a new request_id UUID for each new job and reuse it for retries.',
   status:'Read one job or list jobs on the approved computer.', reply:'Answer or steer a job. Use a stable request_id UUID to retry safely.',
-  stop:'Stop a job on the approved computer. Use a stable request_id UUID for retries.', usage:'Read worker login state, plan capacity and automatic worker selection.',
+  stop:'Stop a job on the approved computer. Use a stable request_id UUID for retries.', usage:'Read worker login state, plan capacity, and automatic worker selection. Includes GitHub CLI login status when known.',
   inbox:'Read messages for this connector, after an optional cursor.', thread:'Read a job thread on the approved computer.',
   roots:'List allowed folders on the approved computer.', allow:'Allow a folder. Requires the separate folder-management permission and a stable request_id.', disallow:'Remove a folder from the allowed list. Requires folder-management permission and a stable request_id.',
 };
