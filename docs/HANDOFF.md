@@ -29,6 +29,10 @@ Typecheck, 472 standard tests (protocol 57, daemon 325, dashboard 90) and seven 
 
 ## In flight
 
+### Version 0.2.2 release preparation
+
+Version 0.2.2 is prepared and has not yet been published to npm or GitHub Releases. The [release notes](../README.md) cover the changes since 0.2.1. Update the dashboard and daemon together for **Open PR**, which requires the daemon to announce `job-publish`. Mixed versions still work.
+
 ### PR7a: `pitwall pr`
 
 `pitwall pr <job>` has the daemon push a finished job's `pitwall/<job>` branch to `origin` and open a pull request with the owner's `gh` login. It never forces, never pushes another branch, refuses busy and scratch jobs, and returns the open pull request when repeated. The URL is saved as the job's optional `pr` field, which older dashboards ignore. `publishJob` in `daemon/src/publish.ts` is the one entry point. The dashboard "Open PR" button in PR7b calls it through `job.publish`. Tests use a local bare repo and a fake `gh`; no live check has run against GitHub.
