@@ -154,6 +154,8 @@ Pitwall writes the loadout into its own folder, `~/.pitwall/loadout/`, and hands
 | Model, effort | `--model`, `--effort` | `model` on `thread/start`, `model_reasoning_effort` override |
 | Permissions | `--permission-mode bypassPermissions` or `dontAsk` | `sandbox` `workspace-write`, `read-only` or `danger-full-access` |
 
+A Codex job in `workspace-write` also gets the network, so it can research, install packages and push. The driver sends `sandbox_workspace_write.network_access` as a dotted override, which keeps the writable roots passed with `-c`. Files stay limited to the workspace and the job's git paths, and `read-only` stays offline. The sandbox keeps the repo's `config` read only, so `git push -u` pushes the branch but cannot record its upstream.
+
 Skill packages are stored once in `loadout/skills/<name>-<commit>-<digest>/`, read only by convention and never changed in place. Each job gets a pinned copy of the instructions and links to the packages it started with, under `jobs/<id>/loadout/`, so a later save never changes a running job. A resumed job reads the same pinned setup.
 
 Evidence, checked on 2026-12-03 with Claude Code 2.1.104 and Codex 0.172.0 on macOS, using tiny runs:
