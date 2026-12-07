@@ -116,6 +116,8 @@ Pitwall does not use the Claude Agent SDK. Anthropic's terms say third-party dev
 
 Each job runs in its own git worktree or scratch folder. The daemon refuses folders outside an allowlist.
 
+A job in a repo gets a worktree on branch `pitwall/<job id>`. The daemon adds short guidance to that worker's instructions, after the loadout's own. It names the branch and the repo, and says how to publish: commit on the branch, `git push -u origin HEAD`, and `gh pr create --base <default branch> --head pitwall/<job id>`. It says to publish only when the task asks, never merge, never push to the default branch, never force-push, put the pull request URL in the summary, and not try to sign in when `gh` or the push is refused. On every start and resume the daemon writes `<jobs>/<id>/instructions.md`, outside the worktree: the job's pinned instructions, then the guidance. Claude gets that file with `--append-system-prompt-file`, and Codex gets its text as `developerInstructions`. The pin itself never changes. A scratch job has no branch and gets no guidance.
+
 ## The bridge
 
 Each job has one thread. Everything agents say to each other about a job is a message in that thread.
@@ -148,7 +150,7 @@ Pitwall writes the loadout into its own folder, `~/.pitwall/loadout/`, and hands
 
 | | Claude Code | Codex |
 | --- | --- | --- |
-| Instructions | `loadout/claude/CLAUDE.md`, passed with `--append-system-prompt-file` | `loadout/codex/AGENTS.md`, sent as `developerInstructions` on `thread/start` and `thread/resume` |
+| Instructions | `loadout/claude/CLAUDE.md` plus the daemon's branch guidance, in the job's `instructions.md`, passed with `--append-system-prompt-file` | `loadout/codex/AGENTS.md`, plus the daemon's branch guidance, sent as `developerInstructions` on `thread/start` and `thread/resume` |
 | Skills | `--plugin-dir` on a per-job plugin whose `skills/` links to the stored packages | `skills/extraRoots/set` on the job's app-server, pointed at that same `skills/` folder |
 | MCP servers | added to the per-job `--mcp-config` | added to the per-job `mcp_servers` config override |
 | Model, effort | `--model`, `--effort` | `model` on `thread/start`, `model_reasoning_effort` override |

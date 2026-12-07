@@ -4,7 +4,7 @@ import { EventEmitter } from "node:events";
 import { existsSync } from "node:fs";
 import { copyFile, mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join, relative, resolve } from "node:path";
+import { basename, dirname, join, relative, resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { promisify } from "node:util";
 import { z } from "zod";
@@ -23,6 +23,7 @@ import {
   type WorkerLimit,
 } from "@pitwall/protocol";
 import { allowedDir, type Config } from "./config.ts";
+import { joinInstructions, publishGuidance } from "./guidance.ts";
 import { PitwallError, type RequestOf } from "./cli/wire.ts";
 import type { McpServer, Driver, DriverEvent, JobSetup, TurnOutcome } from "./drivers/driver.ts";
 import type { JobChange, Store } from "./store/store.ts";
@@ -193,6 +194,31 @@ async function gitWritableRoots({ workdir, branch }: Folder): Promise<string[]> 
     join(common, "logs", "refs", "heads", refDir),
     ...tracking,
   ].filter((path) => existsSync(path));
+}
+
+/** The daemon's publishing guidance for a job on a branch, naming the main repo the worktree belongs to. */
+async function folderGuidance({ workdir, branch }: Folder): Promise<string | undefined> {
+  if (branch === undefined) return undefined;
+  const common = (await git(workdir, ["rev-parse", "--path-format=absolute", "--git-common-dir"])).trim();
+  return publishGuidance(branch, basename(common) === ".git" ? dirname(common) : common);
+}
+
+/**
+ * The setup for one run: the pinned setup, with its instructions replaced by `<jobs>/<id>/instructions.md`.
+ * That file holds the loadout's instructions and then the daemon's guidance. It sits outside the worktree
+ * and is rewritten on every start and resume, so the pin stays as it was. With neither text, it is removed.
+ */
+async function runSetup(jobDir: string, setup: JobSetup, folder: Folder | undefined): Promise<JobSetup> {
+  const { instructions: pinned, ...rest } = setup;
+  const text = joinInstructions(pinned?.text, folder ? await folderGuidance(folder) : undefined);
+  const file = join(jobDir, "instructions.md");
+  if (text === undefined) {
+    await rm(file, { force: true });
+    return rest;
+  }
+  await writeFile(`${file}.tmp`, text);
+  await rename(`${file}.tmp`, file);
+  return { ...rest, instructions: { file, text } };
 }
 
 // ---- The reducer: what each step of a run writes
@@ -541,7 +567,8 @@ export class Jobs {
   async #start(run: Run, job: Job, task: string, sessionId: string | undefined): Promise<Driver> {
     const tool = this.#toolOf(job);
     const folder = await this.#folder(job.id);
-    const setup = await this.#setup(job, tool, join(this.#jobsDir, job.id));
+    const jobDir = join(this.#jobsDir, job.id);
+    const setup = await runSetup(jobDir, await this.#setup(job, tool, jobDir), folder);
     const driver = this.#drivers(tool, { writableRoots: folder ? await gitWritableRoots(folder) : [] });
     if (this.#runs.get(job.id) !== run) throw new Error("job retired before driver start");
     run.instance = driver;
