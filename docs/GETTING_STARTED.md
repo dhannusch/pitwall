@@ -55,6 +55,34 @@ Replace `~/code/my-app` with an existing Git repository. Pitwall creates a separ
 
 See the [CLI reference](../daemon/CLI.md) for replies, stopping, inbox messages, webhooks, allowed roots and daemon lifecycle. In that reference, substitute `node daemon/src/cli/main.ts` for the future installed `pitwall` command when running from this checkout.
 
+## Working with GitHub and several projects
+
+Connect GitHub first if workers should push or open pull requests. See [Connect GitHub](INSTALLATION.md#connect-github). The commands below use the installed `pitwall` command. From this checkout, use `node daemon/src/cli/main.ts` instead.
+
+Grant each project folder once, with the owner's approval:
+
+```sh
+pitwall allow ~/code/my-app
+pitwall allow ~/code/my-api
+```
+
+Then pick the project for each job with `--dir`:
+
+```sh
+pitwall run "Fix the flaky date test" --worker codex --dir ~/code/my-app
+pitwall run "Add a health check route" --worker claude --dir ~/code/my-api
+```
+
+Each job gets its own branch, `pitwall/<job id>`, in its own worktree. Jobs on the same project do not touch each other's files or your checkout.
+
+To publish a finished job, use one of these:
+
+- Run `pitwall pr <job id>`. The daemon pushes the job's branch to `origin` and opens a pull request with `gh`. Add `--draft`, `--title`, `--body` or `--base` as needed. Running it again is safe.
+- Press **Open PR** on the job page in the dashboard. It does the same thing.
+- Ask the worker in the task to push and open the pull request itself. Workers in a project job are told how: `git push -u origin HEAD`, then `gh pr create`.
+
+Pitwall never merges. Review each pull request and merge it yourself. See [GitHub access](../SECURITY.md#github-access) and the [`pr` reference](../daemon/CLI.md).
+
 ## Host your own dashboard
 
 This step creates resources in your Cloudflare account. Review the [Worker configuration](../dashboard/wrangler.jsonc) and choose a unique Worker name before deploying. Follow Cloudflare's current account and billing requirements for Workers and SQLite Durable Objects.

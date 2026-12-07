@@ -23,6 +23,18 @@ Pitwall is personal infrastructure for an owner and their trusted hiring agents.
 - **Transcripts are sensitive.** Full transcripts stay on the daemon computer and stream on demand. Job metadata, summaries, messages and diffs can reach the dashboard. Known secret patterns are masked before delivery, but masking cannot recognize every secret. Review output before sharing it.
 - **Local data needs protection.** Keep `~/.pitwall`, alternate `PITWALL_HOME` directories, local environment files and backups private. They contain job history and connection credentials, even though they do not contain CLI login tokens.
 
+## GitHub access
+
+Connecting GitHub is optional. It signs the GitHub CLI, `gh`, in on one worker computer. See [Connect GitHub](docs/INSTALLATION.md#connect-github).
+
+- **The login is broad.** It is an OAuth token with `gh`'s default scopes: `repo`, `read:org` and `gist`. It can reach every repository the GitHub account can reach. It works only on that computer.
+- **`gh` stores it, not Pitwall.** The token stays in `gh`'s own storage on the computer. Without a system keyring, `gh` keeps it in a plain text file. The dashboard never receives or stores it, and the daemon never reads it.
+- **Workers can use it.** Any worker in any job can push to any repository the account can reach. Only grant project folders and hire agents you trust.
+- **Pitwall does not merge.** The `pitwall pr` command and the Open PR button push only the job's `pitwall/<job id>` branch. They never push to the default branch and never force-push. A worker with shell access can still run any git command. Review every pull request before you merge it.
+- **Environment tokens are removed.** The daemon removes secret-looking variables, including `GH_TOKEN` and `GITHUB_TOKEN`, from worker environments. `gh` and git use the login on disk instead.
+- **Revoke it at any time.** Run `gh auth logout` on the computer. Or open GitHub Settings, then Applications, and revoke GitHub CLI.
+- **Limit it if needed.** For stricter scope, use a separate GitHub account with access to only the repositories Pitwall should touch, or use GitHub's fine-grained access controls.
+
 ## Repository checks
 
 CI runs type checks, tests, documentation checks, a dependency audit and a redacted history secret scan. These are safeguards, not a guarantee that a change is secure. Exact historical test-fixture exceptions are documented in [docs/OPEN_SOURCE_READINESS.md](docs/OPEN_SOURCE_READINESS.md). New secrets must be removed and rotated, not allowlisted.
