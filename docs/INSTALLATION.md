@@ -90,9 +90,9 @@ This step is optional. Do it after the coding tools are signed in. Workers need 
 First install the GitHub CLI, `gh`, on the worker computer. Follow the instructions at [cli.github.com](https://cli.github.com). Then:
 
 1. Open the dashboard's Tool sign-in page. The GitHub card shows the computer's status: Signed in, Sign-in needed or GitHub CLI not installed. If it says Update needed, update Pitwall on that computer and restart its daemon.
-2. Press **Sign in to GitHub**. The card shows a one-time code.
+2. Press **Sign in to GitHub**. If the card says **Signed in**, press **Sign in again**. The card shows a one-time code.
 3. Open [github.com/login/device](https://github.com/login/device) on any computer or phone and enter the code. Approve the GitHub CLI.
-4. Pitwall then runs `gh auth setup-git`, so `git push` on that computer uses the same login. The card shows Connected.
+4. Pitwall runs `gh auth setup-git --hostname github.com` so Git can use the same login for GitHub HTTPS remotes. The card shows **Connected** after Pitwall verifies the login.
 
 Press **Check sign-in** to refresh the status, for example after installing `gh`.
 
@@ -100,7 +100,7 @@ An agent on the worker computer can do the same without the dashboard. Run:
 
 ```sh
 gh auth login --hostname github.com --git-protocol https --web --skip-ssh-key
-gh auth setup-git
+gh auth setup-git --hostname github.com
 ```
 
 The first command prints a one-time code. Give it to the owner, who enters it at github.com/login/device. Never ask for, copy or print the resulting token. The login stays with `gh` on that computer. See [GitHub access](../SECURITY.md#github-access) for what it allows.

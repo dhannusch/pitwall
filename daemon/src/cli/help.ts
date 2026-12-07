@@ -8,6 +8,7 @@ Usage:
   pitwall status [<job>]
   pitwall reply <job> <message> [--wait] [--timeout <seconds>] [--agent <id>]
   pitwall stop <job>
+  pitwall pr <job> [--title <t>] [--body <b>] [--base <branch>] [--draft]
   pitwall usage
   pitwall allow <path> [--agent <id>]
   pitwall disallow <path> [--agent <id>]
@@ -40,10 +41,12 @@ const jobShape = `The job is printed as:
     "branch": "pitwall/job-3f9a01bc",
     "session_id": "<the tool's session id>",
     "requested_by": "grok",
+    "pr": { "url": "https://github.com/owner/repo/pull/42", "number": 42 },
     "activity": { "at": "...", "kind": "tool", "line": "$ npm test" },
     "result": { "summary": "<the worker's last message>", "files": ["src/date.test.ts"], "diff": "..." }
   }
-Keys without a value are left out. "result" describes the last finished turn.`;
+Keys without a value are left out. "result" describes the last finished turn.
+"pr" is the pull request "pitwall pr" opened for the job's branch.`;
 
 const commands: Record<string, string> = {
   init: `pitwall init <dashboard-url> [--worker auto|claude|codex]
@@ -125,6 +128,40 @@ wrote stay in its folder. A job that is not running is printed unchanged, so
 running stop twice is safe.
 
 Prints the job.`,
+
+  pr: `pitwall pr <job> [flags]
+
+Pushes the job's branch, pitwall/<job>, to origin and opens a pull request with
+the GitHub CLI, gh, signed in on this computer. The daemon does this itself, not
+the worker. Only jobs started with --dir have a branch. The job must not be
+submitted or working.
+
+Only commits on the branch are pushed. Uncommitted changes in the job's folder
+are left out, and the answer warns about them. The push is never forced and goes
+only to the job's own branch on origin. Running pr again is safe: it pushes any
+new commits and returns the open pull request instead of opening another.
+
+Flags:
+  --title <t>
+      The title. Defaults to the task's first line, cut to 72 characters.
+  --body <b>
+      The body. Pass "-" to read it from stdin. Defaults to the job's result
+      summary and a line naming the job.
+  --base <branch>
+      The branch to merge into. Defaults to origin's default branch.
+  --draft
+      Open the pull request as a draft.
+
+Prints:
+  { "job_id": "job-3f9a01bc", "branch": "pitwall/job-3f9a01bc", "base": "main",
+    "pr_url": "https://github.com/owner/repo/pull/42", "pr_number": 42,
+    "created": true, "pushed": true, "warnings": [] }
+"created" is false when an open pull request already existed. Each warning has
+a "code", such as "uncommitted", and a "message". "pitwall status <job>" then
+shows the pull request as "pr".
+
+Errors: no_branch, job_running, no_commits, no_remote, gh_missing,
+gh_signed_out, push_failed, pr_failed.`,
 
   usage: `pitwall usage
 

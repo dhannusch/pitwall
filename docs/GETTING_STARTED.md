@@ -78,10 +78,10 @@ Each job gets its own branch, `pitwall/<job id>`, in its own worktree. Jobs on t
 To publish a finished job, use one of these:
 
 - Run `pitwall pr <job id>`. The daemon pushes the job's branch to `origin` and opens a pull request with `gh`. Add `--draft`, `--title`, `--body` or `--base` as needed. Running it again is safe.
-- Press **Open PR** on the job page in the dashboard. It does the same thing.
+- Press **Open PR** on the job page in the dashboard to publish with the default options. Once the pull request is open, the job page links to it.
 - Ask the worker in the task to push and open the pull request itself. Workers in a project job are told how: `git push -u origin HEAD`, then `gh pr create`.
 
-Pitwall never merges. Review each pull request and merge it yourself. See [GitHub access](../SECURITY.md#github-access) and the [`pr` reference](../daemon/CLI.md).
+Pitwall never merges. Review each pull request and merge it yourself. See [GitHub access](../SECURITY.md#github-access) and the [`pr` reference](../daemon/CLI.md#pitwall-pr-job).
 
 ## Host your own dashboard
 

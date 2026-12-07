@@ -52,6 +52,15 @@ function rewrite(name: string, edit: (lines: Record<string, unknown>[]) => unkno
 }
 
 const turnEnd = (event: DriverEvent) => event.type === "turn-end";
+
+/** The params of every request with this method that the driver sent to the replayed app-server. */
+const sent = (method: string): Record<string, unknown>[] =>
+  readFileSync(join(dir, "requests.jsonl"), "utf8")
+    .split("\n")
+    .filter(Boolean)
+    .map((line) => JSON.parse(line) as { method?: string; params?: Record<string, unknown> })
+    .filter((request) => request.method === method)
+    .map((request) => request.params ?? {});
 const tool = (pattern: RegExp) => (event: DriverEvent) =>
   event.type === "activity" && event.kind === "tool" && pattern.test(event.line);
 const lines = (seen: DriverEvent[]) => seen.flatMap((e) => (e.type === "activity" ? [`${e.kind} ${e.line}`] : []));
@@ -62,7 +71,14 @@ const week = (usedPercent: number) => ({ window: "week", usedPercent, resetsAt: 
 
 describe("threadParams", () => {
   it("runs unattended in the workspace sandbox when the loadout sets nothing", () => {
-    expect(threadParams("/w", [])).toEqual({ cwd: "/w", approvalPolicy: "never", sandbox: "workspace-write", config: { mcp_servers: {} } });
+    expect(threadParams("/w", [])).toEqual({ cwd: "/w", approvalPolicy: "never", sandbox: "workspace-write", config: { mcp_servers: {}, "sandbox_workspace_write.network_access": true } });
+  });
+
+  it("turns on the network only for the workspace sandbox", () => {
+    const setup = (permissions: string) => ({ permissions, mcpServers: [] });
+    expect(threadParams("/w", [], setup("workspace-write")).config).toMatchObject({ "sandbox_workspace_write.network_access": true });
+    expect(threadParams("/w", [], setup("read-only")).config).not.toHaveProperty(["sandbox_workspace_write.network_access"]);
+    expect(threadParams("/w", [], setup("danger-full-access")).config).not.toHaveProperty(["sandbox_workspace_write.network_access"]);
   });
 
   it("passes the loadout's model, effort, sandbox, instructions and servers", () => {
@@ -72,6 +88,7 @@ describe("threadParams", () => {
     expect(params.config).toMatchObject({ model_reasoning_effort: "high", mcp_servers: { playwright: { command: "npx", default_tools_approval_mode: "approve" } } });
     expect(threadParams("/w", [], { ...setup, permissions: "anything else" }).sandbox).toBe("workspace-write");
   });
+
 });
 
 describe("CodexDriver on recorded app-server output", () => {
@@ -180,7 +197,7 @@ describe("CodexDriver on recorded app-server output", () => {
     expect(await first.ended()).toBe(true);
 
     const second = replay(fixture("resume-2"));
-    await second.start("Create b.txt with the same word.", sessionId);
+    await second.start("Create b.txt with the same word.", sessionId, { instructions: { file: "/jobs/j/instructions.md", text: "Commit on pitwall/job-1." }, mcpServers: [] });
     expect((await second.until(turnEnd)).at(-1)).toEqual({
       type: "turn-end",
       outcome: "completed",
@@ -188,6 +205,7 @@ describe("CodexDriver on recorded app-server output", () => {
     });
     expect(second.driver.sessionId).toBe("01a22e63-534d-7a71-81bb-70de0c8e2e93");
     expect(second.driver.sessionId).toBe(sessionId);
+    expect(sent("thread/resume")).toEqual([expect.objectContaining({ threadId: sessionId, developerInstructions: "Commit on pitwall/job-1." })]);
     await second.driver.close();
   });
 });

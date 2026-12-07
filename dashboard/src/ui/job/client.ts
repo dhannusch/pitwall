@@ -17,6 +17,7 @@ async function refresh() {
     for(const detail of panel.querySelectorAll('details[data-preserve]'))detail.open=expanded.includes(detail.dataset.preserve);
     if(focusStop)panel.querySelector('[data-stop]')?.focus({preventScroll:true});
     if(notice.textContent.startsWith('Stop requested.')&&!panel.querySelector('[data-stop]'))notice.textContent='Job '+panel.querySelector('[data-state]').dataset.state+'.';
+    if(notice.textContent.startsWith('Pushing the branch')){if(panel.querySelector('[data-pr]'))notice.textContent='Pull request opened.';else if(panel.querySelector('[data-publish-error]'))notice.textContent='';}
     if(notice.dataset.connection==='lost'){notice.textContent='';delete notice.dataset.connection;}
   } catch {notice.dataset.connection='lost';notice.textContent='Connection lost. Showing last known job details. Retrying…';}
 }
@@ -36,6 +37,19 @@ dialog.addEventListener('close',async()=>{
     await refresh();
   }catch{notice.textContent='Could not confirm the stop. Check the job state before trying again.';}
   finally{const button=panel.querySelector('[data-stop]');if(button)button.disabled=false;}
+});
+panel.addEventListener('click',async event=>{
+  const button=event.target.closest('[data-publish]');
+  if(!button||button.disabled)return;
+  button.disabled=true;notice.textContent='Opening pull request…';
+  try {
+    const response=await fetch('/api/job/publish?'+query,{method:'POST',signal:AbortSignal.timeout(8000)});
+    const result=await response.json();
+    if(!response.ok){notice.textContent=result.error||'Could not open the pull request. Try again.';return;}
+    notice.textContent=response.status===202?'Pushing the branch and opening the pull request on your computer…':'This job already has a pull request.';
+    await refresh();
+  }catch{notice.textContent='Could not confirm the request. Check the job before trying again.';}
+  finally{if(button.isConnected)button.disabled=false;}
 });
 let socket;
 const output=document.querySelector('#transcript-text');

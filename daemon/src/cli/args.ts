@@ -2,7 +2,7 @@ import { resolve } from "node:path";
 import { parseArgs, type ParseArgsOptionsConfig } from "node:util";
 import { expandHome } from "../config.ts";
 import { helpFor } from "./help.ts";
-import { PitwallError, WorkerChoice, type Request } from "./wire.ts";
+import { BaseBranch, PitwallError, WorkerChoice, type Request } from "./wire.ts";
 
 export type Command = { kind: "init"; dashboardUrl: string; worker: "auto" | "claude" | "codex" } | { kind: "help"; text: string } | { kind: "daemon" } | { kind: "pair"; dashboardUrl: string } | { kind: "call"; request: Request };
 
@@ -102,6 +102,25 @@ const specs: Record<string, Spec> = {
     },
   },
   stop: { options: {}, build: (_, positionals) => call({ op: "stop", job: jobArg(positionals, "stop") }) },
+  pr: {
+    options: { title: { type: "string" }, body: { type: "string" }, base: { type: "string" }, draft: { type: "boolean" } },
+    build: (values, positionals, ctx) => {
+      const job = jobArg(positionals, "pr");
+      const title = string(values, "title");
+      const body = string(values, "body");
+      const base = string(values, "base");
+      if (title !== undefined && (!title.trim() || title.length > 256)) throw bad("--title needs 1 to 256 characters");
+      if (base !== undefined && !BaseBranch.safeParse(base).success) throw bad("--base needs a branch name without spaces that does not start with -");
+      const bodyText = body === "-" ? ctx.stdin() : body;
+      if (bodyText !== undefined && bodyText.length > 65536) throw bad("--body is longer than 65536 characters");
+      return call({
+        op: "pr", job, draft: values.draft === true,
+        ...(title === undefined ? {} : { title }),
+        ...(bodyText === undefined ? {} : { body: bodyText }),
+        ...(base === undefined ? {} : { base }),
+      });
+    },
+  },
   usage: {
     options: {},
     build: (_, positionals) => {
@@ -159,7 +178,7 @@ export function parseCommand(argv: readonly string[], ctx: ArgsContext): Command
   if (name === undefined || name === "--help" || name === "-h") return { kind: "help", text: helpFor() };
   if (name === "help") return { kind: "help", text: helpFor(rest[0]) };
   const spec = specs[name];
-  if (!spec) throw bad(`unknown command ${name}. Commands: init, run, status, reply, stop, usage, allow, disallow, roots, pair, inbox, thread. Run pitwall --help.`);
+  if (!spec) throw bad(`unknown command ${name}. Commands: init, run, status, reply, stop, pr, usage, allow, disallow, roots, pair, inbox, thread. Run pitwall --help.`);
   if (rest.includes("--help") || rest.includes("-h")) return { kind: "help", text: helpFor(name) };
   let parsed: { values: Values; positionals: string[] };
   try {

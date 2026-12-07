@@ -45,7 +45,8 @@ reply. Failed and canceled jobs cannot be resumed.
 Omit the project directory for scratch tasks. Get owner approval before adding
 project folders. Workers run in separate worktrees and do not inherit uncommitted
 changes from the original checkout. Review results before any merge or delivery
-requiring owner approval. Give the owner a summary and dashboard link even when
+requiring owner approval. When the owner asks for a pull request, `pitwall pr <job>`
+pushes the job's committed branch and opens one. It is safe to repeat. Give the owner a summary and dashboard link even when
 the host renders an MCP App card.
 
 Never inspect or copy CLI login tokens. If sign-in is needed, direct the owner to

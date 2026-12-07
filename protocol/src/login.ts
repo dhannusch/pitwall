@@ -2,11 +2,28 @@ import { z } from "zod";
 
 const isoDate = z.iso.datetime().transform((s) => new Date(s));
 
+/**
+ * What the owner can sign in to from Tool sign-in. Claude Code and Codex are also workers. GitHub is not a
+ * worker: its login is the GitHub CLI's, which git uses to push.
+ */
+export const LoginTarget = z.enum(["claude", "codex", "github"]);
+export type LoginTarget = z.infer<typeof LoginTarget>;
+
 /** The pages a device sign-in may send the owner to. A daemon cannot point the owner's phone anywhere else. */
-export const VerificationUrl = z.enum(["https://auth.openai.com/codex/device"]);
+export const VerificationUrl = z.enum(["https://auth.openai.com/codex/device", "https://github.com/login/device"]);
 export type VerificationUrl = z.infer<typeof VerificationUrl>;
 
-/** A one-time device code, such as J1Q7-EWUDN. It is short by design, so no token can pass for one. */
+/** The one page each device sign-in may show. Claude Code has none. */
+export const deviceUrls: Partial<Record<LoginTarget, VerificationUrl>> = {
+  codex: "https://auth.openai.com/codex/device",
+  github: "https://github.com/login/device",
+};
+
+/** Whether the GitHub CLI on the computer is signed in. Never the account name. */
+export const GithubLogin = z.enum(["ok", "missing", "not-installed"]);
+export type GithubLogin = z.infer<typeof GithubLogin>;
+
+/** A one-time device code, such as J1Q7-EWUDN from Codex or ABCD-1234 from GitHub. It is short by design, so no token can pass for one. */
 export const UserCode = z.string().regex(/^[A-Z0-9]{4,6}-[A-Z0-9]{4,6}$/);
 export type UserCode = z.infer<typeof UserCode>;
 

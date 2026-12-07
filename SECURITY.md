@@ -23,6 +23,20 @@ Pitwall is personal infrastructure for an owner and their trusted hiring agents.
 - **Transcripts are sensitive.** Full transcripts stay on the daemon computer and stream on demand. Job metadata, summaries, messages and diffs can reach the dashboard. Known secret patterns are masked before delivery, but masking cannot recognize every secret. Review output before sharing it.
 - **Local data needs protection.** Keep `~/.pitwall`, alternate `PITWALL_HOME` directories, local environment files and backups private. They contain job history and connection credentials, even though they do not contain CLI login tokens.
 
+## Worker environment
+
+Workers start from the daemon's environment. Before a worker starts, Pitwall removes variables that look like secrets:
+
+- names ending in `_TOKEN`, `_SECRET`, `_SECRETS`, `_PASSWORD`, `_API_KEY`, `_PRIVATE_KEY`, `_ACCESS_KEY` or `_CREDENTIALS`, and names containing `SECRET`;
+- well-known names such as `GH_TOKEN`, `GITHUB_TOKEN`, `NPM_TOKEN`, `CLOUDFLARE_API_TOKEN`, `OPENAI_API_KEY`, `AWS_SECRET_ACCESS_KEY` and `AWS_SESSION_TOKEN`;
+- every name listed in `CLOUD_AGENT_INJECTED_SECRET_NAMES`, and that variable itself.
+
+Pitwall also removes `CLAUDECODE`, `CLAUDE_*`, `MCP_*` and `ANTHROPIC_*`. The Claude driver keeps `CLAUDE_CODE_OAUTH_TOKEN` when the owner has no saved Claude login.
+
+To give workers a variable that matches the scrub, list its name in the daemon's `PITWALL_WORKER_ENV_ALLOW`, separated by commas or spaces. For example, `PITWALL_WORKER_ENV_ALLOW="NPM_TOKEN"`. The allowlist does not pass the Claude, MCP or Anthropic variables. If you sign in to Codex with an API key in the environment, add `OPENAI_API_KEY` here or use the Codex login flow instead.
+
+Logins stored on disk are unaffected. `gh`, Git credential helpers, SSH keys and the CLIs' own logins keep working. The scrub matches names, so it cannot catch every secret. Keep secrets you do not want workers to use out of the daemon's environment.
+
 ## GitHub access
 
 Connecting GitHub is optional. It signs the GitHub CLI, `gh`, in on one worker computer. See [Connect GitHub](docs/INSTALLATION.md#connect-github).
@@ -31,7 +45,7 @@ Connecting GitHub is optional. It signs the GitHub CLI, `gh`, in on one worker c
 - **`gh` stores it, not Pitwall.** The token stays in `gh`'s own storage on the computer. Without a system keyring, `gh` keeps it in a plain text file. The dashboard never receives or stores it, and the daemon never reads it.
 - **Workers can use it.** Any worker in any job can push to any repository the account can reach. Only grant project folders and hire agents you trust.
 - **Pitwall does not merge.** The `pitwall pr` command and the Open PR button push only the job's `pitwall/<job id>` branch. They never push to the default branch and never force-push. A worker with shell access can still run any git command. Review every pull request before you merge it.
-- **Environment tokens are removed.** The daemon removes secret-looking variables, including `GH_TOKEN` and `GITHUB_TOKEN`, from worker environments. `gh` and git use the login on disk instead.
+- **Environment tokens are removed.** See [Worker environment](#worker-environment) for which variables Pitwall removes and how to allow them.
 - **Revoke it at any time.** Run `gh auth logout` on the computer. Or open GitHub Settings, then Applications, and revoke GitHub CLI.
 - **Limit it if needed.** For stricter scope, use a separate GitHub account with access to only the repositories Pitwall should touch, or use GitHub's fine-grained access controls.
 

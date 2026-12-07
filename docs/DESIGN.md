@@ -45,6 +45,7 @@ One install on the agent's computer.
 
 - `pitwall run "task" --worker claude|codex|auto --dir ~/repo` starts a job. `--detach` returns `{ job_id }` at once. `--wait` blocks and returns the result.
 - `pitwall status`, `pitwall reply <job> "..."`, `pitwall stop <job>`, `pitwall usage`.
+- `pitwall pr <job>` has the daemon, not the worker, push the job's branch to `origin` and open a pull request with the owner's `gh` login. It never forces a push, never pushes another branch, and returns the open pull request when run again. The dashboard's "Open PR" button calls the same daemon function.
 - `pitwall mcp` offers the same operations as MCP tools.
 - A log tailer reads each tool's own session logs, so runs started without Pitwall still show up.
 - The daemon opens one outgoing WebSocket to the dashboard. Live updates, stop, loadout changes and transcript streaming share it. The agent's computer needs no open ports.
@@ -81,6 +82,7 @@ type Job = {
   state: JobState
   untracked?: boolean
   result?: { summary: string; files: string[]; diff?: string; branch?: string }
+  pr?: { url: string; number?: number }
 }
 
 type Message = {
@@ -110,11 +112,13 @@ The daemon runs each job through a driver with four methods: start, send, interr
 - **Claude Code.** The driver runs the installed `claude` binary in print mode with streaming JSON in and out. A message sent mid-run is applied after the current step, with no restart.
 - **Codex.** The driver runs `codex app-server` over stdio. It steers within the same turn, stops in about 50 ms and keeps the process alive, and reports used percent and reset time for each usage window. `codex exec --json` passed too, but it can only steer by killing and resuming the run, and it reports no usage windows.
 
-Before it starts a worker, the daemon removes `CLAUDECODE`, `CLAUDE_*`, `MCP_*` and `ANTHROPIC_*` variables from the worker's environment, keeping only `CLAUDE_CODE_OAUTH_TOKEN`. The Claude driver also turns off the built-in question tool, which nobody can answer in print mode. Changed files come from `git status` after each turn, because Codex often writes files through shell commands that produce no file events.
+Before it starts a worker, the daemon removes `CLAUDECODE`, `CLAUDE_*`, `MCP_*` and `ANTHROPIC_*` variables from the worker's environment, keeping only `CLAUDE_CODE_OAUTH_TOKEN`. It also removes secret-looking variables by default: names ending in `_TOKEN`, `_SECRET`, `_PASSWORD`, `_API_KEY` and similar, names containing `SECRET`, well-known names such as `GH_TOKEN` and `CLOUDFLARE_API_TOKEN`, and every name in `CLOUD_AGENT_INJECTED_SECRET_NAMES`. Names in the daemon's `PITWALL_WORKER_ENV_ALLOW` pass this secret scrub. See [SECURITY.md](../SECURITY.md#worker-environment). The Claude driver also turns off the built-in question tool, which nobody can answer in print mode. Changed files come from `git status` after each turn, because Codex often writes files through shell commands that produce no file events.
 
 Pitwall does not use the Claude Agent SDK. Anthropic's terms say third-party developers may not offer claude.ai login or route requests through subscription credentials, and must not collect or store those credentials. An end user signing in to the unmodified Claude Code binary is allowed. So Pitwall drives the tools the owner installed and logged in to, and never touches a token.
 
 Each job runs in its own git worktree or scratch folder. The daemon refuses folders outside an allowlist.
+
+A job in a repo gets a worktree on branch `pitwall/<job id>`. The daemon adds short guidance to that worker's instructions, after the loadout's own. It names the branch and the repo, and says how to publish: commit on the branch, `git push -u origin HEAD`, and `gh pr create --base <default branch> --head pitwall/<job id>`. It says to publish only when the task asks, never merge, never push to the default branch, never force-push, put the pull request URL in the summary, and not try to sign in when `gh` or the push is refused. On every start and resume the daemon writes `<jobs>/<id>/instructions.md`, outside the worktree: the job's pinned instructions, then the guidance. Claude gets that file with `--append-system-prompt-file`, and Codex gets its text as `developerInstructions`. The pin itself never changes. A scratch job has no branch and gets no guidance.
 
 ## The bridge
 
@@ -148,11 +152,13 @@ Pitwall writes the loadout into its own folder, `~/.pitwall/loadout/`, and hands
 
 | | Claude Code | Codex |
 | --- | --- | --- |
-| Instructions | `loadout/claude/CLAUDE.md`, passed with `--append-system-prompt-file` | `loadout/codex/AGENTS.md`, sent as `developerInstructions` on `thread/start` and `thread/resume` |
+| Instructions | `loadout/claude/CLAUDE.md` plus the daemon's branch guidance, in the job's `instructions.md`, passed with `--append-system-prompt-file` | `loadout/codex/AGENTS.md`, plus the daemon's branch guidance, sent as `developerInstructions` on `thread/start` and `thread/resume` |
 | Skills | `--plugin-dir` on a per-job plugin whose `skills/` links to the stored packages | `skills/extraRoots/set` on the job's app-server, pointed at that same `skills/` folder |
 | MCP servers | added to the per-job `--mcp-config` | added to the per-job `mcp_servers` config override |
 | Model, effort | `--model`, `--effort` | `model` on `thread/start`, `model_reasoning_effort` override |
 | Permissions | `--permission-mode bypassPermissions` or `dontAsk` | `sandbox` `workspace-write`, `read-only` or `danger-full-access` |
+
+A Codex job in `workspace-write` also gets the network, so it can research, install packages and push. The driver sends `sandbox_workspace_write.network_access` as a dotted override, which keeps the writable roots passed with `-c`. Files stay limited to the workspace and the job's git paths, and `read-only` stays offline. The sandbox keeps the repo's `config` read only, so `git push -u` pushes the branch but cannot record its upstream.
 
 Skill packages are stored once in `loadout/skills/<name>-<commit>-<digest>/`, read only by convention and never changed in place. Each job gets a pinned copy of the instructions and links to the packages it started with, under `jobs/<id>/loadout/`, so a later save never changes a running job. A resumed job reads the same pinned setup.
 
@@ -244,6 +250,18 @@ The state sequence is starting, browser, completing, then succeeded or failed. A
 
 After the CLI exits successfully and its login check passes, Pitwall records only a preference to use the saved Claude login for this installation. Future Claude worker processes and checks omit the environment token override. This does not rewrite shared shell settings, CLI settings or another installation. Existing running workers are not changed. A real tiny Claude job is still required to verify that its server accepts the login.
 
+### GitHub sign-in
+
+Workers push branches with git, which uses the GitHub CLI's login. GitHub is a login target on Tool sign-in, beside Claude Code and Codex. It is not a worker, so `--worker auto` and the worker lists never include it.
+
+The daemon runs `gh auth login --hostname github.com --git-protocol https --web --skip-ssh-key` the same way it runs Codex's device sign-in, with the same one-flow rule, cancel, expiry and restart handling. With no terminal, `gh` prints `! First copy your one-time code: ABCD-1234` and `Open this URL to continue in your web browser: https://github.com/login/device` on stderr, then waits. Pitwall reads only those two fixed lines. The URL must be `https://github.com/login/device`, and a GitHub flow may show no other page. After `gh` exits with 0, the daemon runs `gh auth setup-git --hostname github.com` once, then checks the login, and only then sends `succeeded`.
+
+The check is the exit code of `gh auth status --hostname github.com`: 0 is `ok` and any other code is `missing`. If `gh` is not installed, the state is `not-installed`. A check that times out changes nothing. Pitwall never passes `--show-token`, and never reads or keeps the account name. The daemon checks at start, every 5 minutes, when the owner asks, and after each sign-in. It sends `integration.update` with the status at start and whenever it changes.
+
+An older dashboard cannot read `integration.update` or a GitHub `login.flow`. It drops each one and still acks its seq, so the link keeps going. The hello and its capabilities are unchanged, because an older dashboard refuses a hello with an unknown capability. A newer dashboard treats a daemon that has sent no GitHub status as unable to sign in to GitHub, and asks the owner to update Pitwall on that computer.
+
+The GitHub card on Tool sign-in takes its label from the stored status: Signed in, Sign-in needed or GitHub CLI not installed. When the CLI is missing it offers no sign-in, only a link to install it and Check sign-in. It shows "Connected" only while a succeeded flow and an `ok` status agree. A later status that is not `ok` deletes the stored success.
+
 The "Worker sign-in expired" push fires when a worker's login turns `expired`. A `missing` login does not push. It means no login was ever made, or the owner signed out on the computer.
 
 ## What the owner sees
@@ -251,6 +269,7 @@ The "Worker sign-in expired" push fires when a worker's login turns `expired`. A
 - **The floor.** A live card for each worker with the current job, the agent that asked, one line on what it is doing, and elapsed time.
 - **Meters.** The 5-hour and weekly windows for each plan, with reset times.
 - **Job replay.** The ask, the plan, the commands, the files, and the result with its diff.
+- **Pull requests.** A finished job with a branch shows an "Open PR" button. The dashboard sends `job.publish` with a request id, and the daemon answers with `publish.result`: the pull request, or an error code and a fixed message that never quotes git or gh. The job's `pr` then arrives with the normal job update, and the page links only `https://github.com` pull request URLs. Repeated clicks while one request is pending send nothing new. The dashboard sends `job.publish` only to a daemon whose `hello` lists the `job-publish` feature. New abilities go in `hello.features`, not `capabilities`, because older dashboards reject unknown capability values but drop unknown fields.
 - **Shift report.** A daily digest of jobs per plan and what kind of work they were.
 - **Sign-in.** Each tool's login on the plan capacity tiles and the Loadout page, with a way to sign in again from a phone.
 - **Notifications.** A push when a job finishes or fails, a login expires, or a window passes 80%.
