@@ -1,7 +1,7 @@
 import { RemoteRequest, RemoteResult } from "./remote.ts";
 import { z } from "zod";
-import { ItemKey, Loadout, LoadoutStatus, Resolution, Tool } from "./loadout.ts";
-import { LoginFlow, LoginEnvelope } from "./login.ts";
+import { ItemKey, Loadout, LoadoutStatus, Resolution } from "./loadout.ts";
+import { GithubLogin, LoginFlow, LoginEnvelope, LoginTarget, deviceUrls } from "./login.ts";
 import { DaemonId, Event, Job, JobId, Message, Worker } from "./model.ts";
 import { Features, PublishOutcome } from "./publish.ts";
 
@@ -28,9 +28,14 @@ export const DaemonMessage = z.discriminatedUnion("type", [
   z.object({ type: z.literal("loadout.status"), seq, status: LoadoutStatus }),
   z.object({ type: z.literal("loadout.request"), seq, request: z.uuid() }),
   z.object({ type: z.literal("loadout.resolved"), seq, request: z.uuid(), result: Resolution }),
-  z.object({ type: z.literal("login.flow"), seq, tool: Tool, flow: LoginFlow }).refine(message =>
+  z.object({ type: z.literal("login.flow"), seq, tool: LoginTarget, flow: LoginFlow }).refine(message =>
     message.tool === "claude" ? message.flow.state !== "waiting" : !["browser", "completing"].includes(message.flow.state),
-    "Sign-in method does not match the tool"),
+    "Sign-in method does not match the tool").refine(message =>
+    message.flow.state !== "waiting" || message.flow.url === deviceUrls[message.tool],
+    "Sign-in page does not match the tool"),
+  // Sent at start and whenever it changes. Its presence also tells the dashboard this daemon can sign in to GitHub.
+  // An older dashboard drops it as unreadable and still acks its seq, so the link keeps going.
+  z.object({ type: z.literal("integration.update"), seq, name: z.literal("github"), login: GithubLogin }),
   z.object({ type: z.literal("remote.result"), seq, request: z.uuid(), result: RemoteResult }),
   z.object({ type: z.literal("publish.result"), seq, request: z.uuid(), job: JobId, result: PublishOutcome }),
   Ack,
@@ -46,9 +51,9 @@ export const DashboardMessage = z.discriminatedUnion("type", [
   z.object({ type: z.literal("loadout.snapshot"), seq, request: z.uuid(), loadout: Loadout }),
   z.object({ type: z.literal("loadout.resolve"), seq, request: z.uuid(), url: z.string().max(500) }),
   // `login.check` follows the owner's "I signed in", so a login found on the computer counts as working.
-  z.object({ type: z.literal("login.start"), seq, tool: Tool, flow: z.uuid() }),
-  z.object({ type: z.literal("login.cancel"), seq, tool: Tool, flow: z.uuid() }),
-  z.object({ type: z.literal("login.check"), seq, tool: Tool }),
+  z.object({ type: z.literal("login.start"), seq, tool: LoginTarget, flow: z.uuid() }),
+  z.object({ type: z.literal("login.cancel"), seq, tool: LoginTarget, flow: z.uuid() }),
+  z.object({ type: z.literal("login.check"), seq, tool: LoginTarget }),
   // Sent directly on a live link, never enqueued or replayed.
   z.object({ type: z.literal("login.complete"), seq, tool: z.literal("claude"), flow: z.uuid(), envelope: LoginEnvelope }),
   z.object({ type: z.literal("remote.request"), seq, request: z.uuid(), agent: z.string().min(1).max(100), command: RemoteRequest }),

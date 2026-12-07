@@ -100,7 +100,8 @@ const daemonSamples: ByType<DaemonMessage> = {
   "loadout.status": { type: "loadout.status", seq: 7, status },
   "loadout.resolved": { type: "loadout.resolved", seq: 8, request, result: { ok: true, skill } },
   "login.flow": { type: "login.flow", seq: 9, tool: "codex", flow: waiting },
-  "publish.result": { type: "publish.result", seq: 12, request, job: jobId, result: { ok: true, pr: { url: "https://github.com/o/r/pull/7", number: 7 } } },
+  "publish.result": { type: "publish.result", seq: 13, request, job: jobId, result: { ok: true, pr: { url: "https://github.com/o/r/pull/7", number: 7 } } },
+  "integration.update": { type: "integration.update", seq: 12, name: "github", login: "ok" },
   ack: { type: "ack", upTo: 10 },
 };
 
@@ -163,6 +164,36 @@ describe("parseDaemonMessage", () => {
 
   it("rejects a dashboard message", () => {
     expect(rejectedPaths(parseDaemonMessage(dashboardSamples["job.stop"]))).toEqual(["type"]);
+  });
+});
+
+describe("GitHub sign-in on the wire", () => {
+  const github = { ...waiting, url: "https://github.com/login/device" as const, code: "ABCD-1234" };
+
+  it("accepts a GitHub device flow and its status", () => {
+    expect(parseDaemonMessage(overWire({ type: "login.flow", seq: 1, tool: "github", flow: github })).ok).toBe(true);
+    for (const login of ["ok", "missing", "not-installed"]) expect(parseDaemonMessage({ type: "integration.update", seq: 1, name: "github", login }).ok).toBe(true);
+    for (const type of ["login.start", "login.cancel"]) expect(parseDashboardMessage({ type, seq: 1, tool: "github", flow: request }).ok).toBe(true);
+    expect(parseDashboardMessage({ type: "login.check", seq: 1, tool: "github" }).ok).toBe(true);
+  });
+
+  it("ties each device page to its own tool", () => {
+    expect(parseDaemonMessage(overWire({ type: "login.flow", seq: 1, tool: "github", flow: waiting })).ok).toBe(false);
+    expect(parseDaemonMessage(overWire({ type: "login.flow", seq: 1, tool: "codex", flow: github })).ok).toBe(false);
+    expect(parseDaemonMessage(overWire({ type: "login.flow", seq: 1, tool: "github", flow: { ...github, url: "https://github.com/login/device?x=1" } })).ok).toBe(false);
+  });
+
+  it("never carries an account name or an unknown status", () => {
+    expect(parseDaemonMessage({ type: "integration.update", seq: 1, name: "github", login: "octocat" }).ok).toBe(false);
+    expect(parseDaemonMessage({ type: "integration.update", seq: 1, name: "gitlab", login: "ok" }).ok).toBe(false);
+    expect(parseDaemonMessage({ type: "integration.update", seq: 1, name: "github", login: "ok", account: "octocat" })).toEqual({
+      ok: true, message: { type: "integration.update", seq: 1, name: "github", login: "ok" },
+    });
+  });
+
+  it("keeps GitHub out of the worker tools and the Claude completion", () => {
+    expect(parseDaemonMessage({ ...overWire(daemonSamples["worker.update"]) as object, worker: { ...worker, tool: "github" } }).ok).toBe(false);
+    expect(parseDashboardMessage({ ...overWire(dashboardSamples["login.complete"]) as object, tool: "github" }).ok).toBe(false);
   });
 });
 

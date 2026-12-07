@@ -6,7 +6,7 @@ const at = "2026-12-04T15:30:00.000Z";
 const waiting = { state: "waiting", id, at, url: "https://auth.openai.com/codex/device", code: "J1Q7-EWUDN", expiresAt: "2026-12-04T15:45:00.000Z" };
 
 describe("UserCode", () => {
-  it.each(["J1Q7-EWUDN", "J1NQ-5D79I", "ABCD-EFGH", "ABCDEF-123456"])("accepts the device code %s", (code) => {
+  it.each(["J1Q7-EWUDN", "J1NQ-5D79I", "ABCD-EFGH", "ABCDEF-123456", "ABCD-1234", "3F2A-9C1B"])("accepts the device code %s", (code) => {
     expect(UserCode.safeParse(code).success).toBe(true);
   });
 
@@ -26,7 +26,14 @@ describe("UserCode", () => {
 describe("VerificationUrl", () => {
   it("accepts only the listed pages, exactly", () => {
     expect(VerificationUrl.safeParse("https://auth.openai.com/codex/device").success).toBe(true);
+    expect(VerificationUrl.safeParse("https://github.com/login/device").success).toBe(true);
     for (const url of [
+      "http://github.com/login/device",
+      "https://github.com/login/device/",
+      "https://github.com/login/device?user_code=ABCD-1234",
+      "https://github.com.evil.example/login/device",
+      "https://gist.github.com/login/device",
+      "https://github.com/login/oauth/authorize",
       "http://auth.openai.com/codex/device",
       "https://auth.openai.com/codex/device?code=J1Q7-EWUDN",
       "https://auth.openai.com/codex/device/",
