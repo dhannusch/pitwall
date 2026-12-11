@@ -289,7 +289,9 @@ The "Worker sign-in expired" push fires when a worker's login turns `expired`. A
 - **Sign-in.** Each tool's login on the plan capacity tiles and the Loadout page, with a way to sign in again from a phone.
 - **Notifications.** A push when a job finishes or fails, a login expires, or a window passes 80%.
 
-Grok Bot doesn't render MCP Apps cards for custom connectors. Tack's server never received the request for its card. So in chat, the agent gives the owner a plain-text update with a link to the job. MCP results still include a card for clients that render one.
+A live connector call to `pitwall_run` rendered the Pitwall MCP App card in Grok Bot on 2026-12-11 (job-490e1ab3). The card polls `pitwall_status` through the host's `tools/call` bridge. It uses `pitwall_request_status` while waiting for a pending run to return a job ID. Polling backs off from 3 to 15 seconds, pauses while hidden, and stops when the job completes, fails, or is canceled. It also stops after one hour.
+
+The card tries the bridge even if the host omits `serverTools` during initialization. An explicit `false` or `null` skips the call. If the bridge is unavailable, the card keeps the latest snapshot and job link. The card's CSP declares no connection or resource domains. The agent still gives a plain-text update with the job link because card support varies by host.
 
 ## Owner access
 
@@ -317,7 +319,7 @@ The tools offer the CLI's run, status, reply, stop, usage, inbox, thread, roots,
 
 Every mutation needs a stable UUID request id. The dashboard binds it to the grant, computer and command. The daemon stores an intent before executing it and stores the masked result with its outgoing notice. A reconnect repeats unresolved ids. Completed ids return their saved result. If a daemon crashed during execution, that id returns interrupted and tells the caller to inspect status before making another request. The daemon does not silently execute an uncertain mutation twice.
 
-OAuth uses public-client registration, exact redirect matching, PKCE S256 and resource binding to this dashboard's MCP URL. Consent is one-time and tied to the owner's session. Access tokens expire after one hour. Refresh tokens rotate and expire after thirty days; reuse revokes the grant. Only hashes of Pitwall-issued codes and tokens are stored. This does not read or copy the tools' own login credentials. This implementation supports the 2025 MCP transport versions through 2025-11-25. Client ID metadata documents are not fetched; Grok compatibility must pass the P14 live check before landing.
+OAuth uses public-client registration, exact redirect matching, PKCE S256 and resource binding to this dashboard's MCP URL. Consent is one-time and tied to the owner's session. After device sign-in, the server and browser both check that the return URL is a relative path on this dashboard with the exact pathname `/oauth/authorize`. Access tokens expire after one hour. Refresh tokens rotate and expire after thirty days; reuse revokes the grant. Only hashes of Pitwall-issued codes and tokens are stored. This does not read or copy the tools' own login credentials. This implementation supports the 2025 MCP transport versions through 2025-11-25. Client ID metadata documents are not fetched; Grok compatibility must pass the P14 live check before landing.
 
 ## Tack
 

@@ -177,7 +177,7 @@ Every PR has the same base checks, so each section lists only what it adds.
 
 - [ ] **Waits for:** P8 and P6.
 - [ ] **Files:** `dashboard/src/mcp/`.
-- [ ] **Change:** an MCP endpoint on the dashboard with OAuth. It offers the same operations as the CLI and passes them to the daemon over its WebSocket. This lets an agent use Pitwall as a Grok custom connector, which must be on the public internet. Results include a card for clients that render MCP Apps, with a text and link fallback.
+- [ ] **Change:** an MCP endpoint on the dashboard with OAuth. It offers the same operations as the CLI and passes them to the daemon over its WebSocket. This lets an agent use Pitwall as a Grok custom connector, which must be on the public internet. Results include a card that tries to poll for job updates through the host. Results also include text and a job link.
 - [ ] **Result:** an agent can hire workers through a connector, not only through a shell.
 - [ ] **Live:** add the endpoint as a custom connector in Grok and have the agent start a job. It shows up on the floor.
 
@@ -210,6 +210,8 @@ Approved 2026-12-05. Complete before the remaining Claude part of P16.
 
 ## P16. Smoke test on the real Grok Bot computer
 
+Grok Bot rendered the card for `pitwall_run` job-490e1ab3 on 2026-12-11. A live host check of the new polling behavior remains open.
+
 - [ ] **Waits for:** P15.
 - [ ] **Change:** none in code, unless the smoke test fails.
 - [ ] **Live:** your Grok Bot installs Pitwall, hires each worker once, answers one `ask`, and you stop one job from your phone. Record the OS, the shell, and whether routine webhooks carry the request body.
@@ -238,7 +240,6 @@ Approved 2026-12-05. Complete before the remaining Claude part of P16.
 - What OS and shell the Grok Bot computer runs, and how Grok Bot's shell calls handle a detached command. P16 settles it. The container is a stand-in until then.
 - Whether Grok Bot routine webhooks pass the request body. P6 sends a short wake-up that works either way.
 - A used percent for Claude. P9 shows status and reset time unless another source turns up.
-- Whether Grok accepts Pitwall as a custom connector with OAuth. Tack's experience suggests yes. P14 checks it.
 - Driver behavior on full-size models. P3 and P4 rerun the spike on default models.
 
 ## Owner decisions before P9
