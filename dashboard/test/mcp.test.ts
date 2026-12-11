@@ -183,6 +183,79 @@ describe('MCP job card', () => {
     return card;
   }
 
+  it('renders a single title with inline markdown and a four-line clamp', () => {
+    const card = runCard(script);
+    card.initialize();
+    const longLine = 'Long title '.repeat(25).trim();
+    card.notify(result({...submitted, task: 'Run `git log --oneline -3`\n```text\n- **Review**\n```\n'
+      + '[Docs](https://example.com/) [Insecure](http://example.com/)\n' + longLine}));
+    const title = card.element('title');
+    expect(title.children.map(child => child.tree())).toEqual([
+      ['code', 'git log --oneline -3'], ['strong', 'Review'], ['a', 'Docs'],
+    ]);
+    expect(title.children[2]?.href).toBe('https://example.com/');
+    expect(title.textContent).toBe('Run git log --oneline -3 - Review Docs Insecure ' + longLine);
+    expect(title.attributes.get('title')).toBe(title.textContent);
+    const titleCss = /#title\s*\{([^}]+)\}/.exec(resource.text)?.[1];
+    for (const rule of ['display:-webkit-box', '-webkit-box-orient:vertical', '-webkit-line-clamp:4', 'overflow:hidden']) {
+      expect(titleCss).toContain(rule);
+    }
+
+    card.notify(result({...submitted, task: ''}));
+    expect(title.tree()).toEqual(['h2', 'Pitwall']);
+  });
+
+  it.each([
+    ['Reply with ```text three lines ``` and **bold**', 'Reply with three lines and bold', [['strong', 'bold']]],
+    ['Run ```text\nfoo\n``` now', 'Run foo now', []],
+    ['Try ~~~~js this ~~~ and `git log --oneline -3`', 'Try this and git log --oneline -3', [['code', 'git log --oneline -3']]],
+  ])('removes stray fences anywhere in the title %j', (task, expected, children) => {
+    const card = runCard(script);
+    card.initialize();
+    card.notify(result({...submitted, task}));
+    const title = card.element('title');
+    expect(title.textContent).toBe(expected);
+    expect(title.children.map(child => child.tree())).toEqual(children);
+  });
+
+  it.each([
+    ['submitted', 'Waiting for a worker…'],
+    ['working', 'Working…'],
+    ['input-required', 'Waiting for an answer…'],
+    ['completed', 'No summary.'],
+    ['failed', 'Job failed.'],
+    ['canceled', 'Job canceled.'],
+  ])('shows the right fallback for a %s job', (state, description) => {
+    const card = runCard(script);
+    card.initialize();
+    card.notify(result({...submitted, state}));
+    expect(card.element('summary').textContent).toBe(description);
+  });
+
+  it.each(['completed', 'failed', 'canceled'])('prefers the final summary for a %s job', state => {
+    const card = runCard(script);
+    card.initialize();
+    const job = {...working, state};
+    const finished = {...job, result: {summary: 'Final summary'}};
+    card.notify(result(finished));
+    expect(card.element('summary').textContent).toBe('Final summary');
+    card.notify(result(job));
+    expect(card.element('summary').textContent).toBe(working.activity.line);
+  });
+
+  it('describes pending requests, job lists, and errors', () => {
+    const card = runCard(script);
+    card.initialize();
+    card.notify(pending);
+    expect(card.element('summary').textContent).toBe('Waiting for the computer to respond…');
+    card.notify({structuredContent: {status: 'done', result: {ok: true, result: {jobs: [submitted]}}}});
+    expect(card.element('state').textContent).toBe('Jobs');
+    expect(card.element('summary').textContent).toBe('1 job on this computer.');
+    card.notify({isError: true, content: [{type: 'text', text: 'Computer offline.'}]});
+    expect(card.element('state').textContent).toBe('Request failed');
+    expect(card.element('summary').textContent).toBe('Computer offline.');
+  });
+
   it('keeps each commit on its own line in a fenced code block', () => {
     const commits = [
       'a5ac31c feat(daemon): add user daemon autostart (#40)',

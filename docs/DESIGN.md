@@ -293,7 +293,7 @@ A live connector call to `pitwall_run` rendered the Pitwall MCP App card in Grok
 
 The card tries the bridge even if the host omits `serverTools` during initialization. An explicit `false` or `null` skips the call. If the bridge is unavailable, the card keeps the latest snapshot and job link. The card's CSP declares no connection or resource domains. The agent still gives a plain-text update with the job link because card support varies by host.
 
-The card preserves line breaks and formats code, lists, and bold text in summaries and activity. Links open only for HTTPS URLs. Long text starts clipped and can be expanded with **Show more**. Polling keeps that choice for the same job.
+The card formats inline code and bold text in the title. It clips the title to four lines and puts the full title in a tooltip. The card shows progress while a job is active and uses the final summary when it is available. Summaries and activity preserve line breaks and format code, lists, and bold text. Links open only for HTTPS URLs. Long summaries start clipped and can be expanded with **Show more**. Polling keeps that choice for the same job.
 
 ## Owner access
 
