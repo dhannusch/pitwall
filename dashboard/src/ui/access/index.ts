@@ -2,6 +2,7 @@ import { codeInput } from '../material/code-input.ts';
 import qr from "qrcode-generator";
 import { page } from "../material/shell.ts";
 import { esc } from "../floor/html.ts";
+import { connectReturn } from "../../access/connect-return.ts";
 import type { AccessNotice, Device } from "../../access/store.ts";
 
 const head =
@@ -93,12 +94,16 @@ let code;document.querySelector('#review-form').onsubmit=run(async()=>{code=docu
 `,
   });
 }
-export function deviceSignIn(renew = false): Response {
+export function deviceSignIn(renew = false, url?: URL): Response {
+  const target = !renew && url ? connectReturn(url.searchParams.get("return"), url.origin) : null;
+  const destination = target === null
+    ? JSON.stringify(renew ? "/devices" : "/notifications")
+    : `(${connectReturn.toString()})(${JSON.stringify(target).replaceAll("<", "\\u003c")}, location.origin) ?? "/notifications"`;
   const body = `<h1>${renew ? "Renew this device" : "Sign in with a device"}</h1><p>${renew ? "Another signed-in device must approve renewal. This device cannot approve itself." : "Approve this app from a device where you are already signed in."}</p><div class="actions"><button class="primary" id="start">${renew ? "Get renewal code" : "Get sign-in code"}</button></div><section id="waiting" hidden><div class="codebox" id="device-code"></div><p>On your other signed-in device, open <b>Settings → Devices → Approve a device</b> and enter this code.</p><p id="remaining" role="status"></p></section><p class="fine">Keep this app open while waiting. Codes expire after five minutes.</p><a href="${renew ? "/devices" : "/recover"}">${renew ? "Back to Devices" : "Recover access"}</a><p id="feedback" role="status"></p>`;
   const script =
     common +
     `
-let active=false;document.querySelector('#start').onclick=run(async()=>{if(active)return;const data=await post('start',{request:Array.from(crypto.getRandomValues(new Uint8Array(32)),b=>b.toString(16).padStart(2,'0')).join(''),standalone:standalone(),renew:${renew}});active=true;document.querySelector('#device-code').textContent=data.code;document.querySelector('#waiting').hidden=false;document.querySelector('#start').hidden=true;const poll=async()=>{if(Date.now()>=data.expiresAt){active=false;location.href='/sign-in-expired';return}document.querySelector('#remaining').textContent='Waiting for approval · '+Math.ceil((data.expiresAt-Date.now())/1000)+' seconds left';try{const result=await post('claim',{claim:data.claim});if(result.state==='done'){active=false;location.href=${renew ? "'/devices'" : "'/notifications'"};return}if(result.state==='gone'){active=false;location.href='/sign-in-expired';return}}catch(e){say(e.message)}if(active)setTimeout(poll,2000)};poll()});
+let active=false;document.querySelector('#start').onclick=run(async()=>{if(active)return;const data=await post('start',{request:Array.from(crypto.getRandomValues(new Uint8Array(32)),b=>b.toString(16).padStart(2,'0')).join(''),standalone:standalone(),renew:${renew}});active=true;document.querySelector('#device-code').textContent=data.code;document.querySelector('#waiting').hidden=false;document.querySelector('#start').hidden=true;const poll=async()=>{if(Date.now()>=data.expiresAt){active=false;location.href='/sign-in-expired';return}document.querySelector('#remaining').textContent='Waiting for approval · '+Math.ceil((data.expiresAt-Date.now())/1000)+' seconds left';try{const result=await post('claim',{claim:data.claim});if(result.state==='done'){active=false;location.href=${destination};return}if(result.state==='gone'){active=false;location.href='/sign-in-expired';return}}catch(e){say(e.message)}if(active)setTimeout(poll,2000)};poll()});
 `;
   return renew
     ? page({
