@@ -1,6 +1,6 @@
 export const appUri = 'ui://pitwall/job.html';
 
-export const app = `<!doctype html>
+export const app = String.raw`<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
@@ -11,13 +11,20 @@ p,ul{overflow-wrap:anywhere}
 p:empty,ul:empty{display:none}
 a{color:light-dark(#364fc0,#bbc4ff)}
 ul{padding-left:18px}
+#summary{overflow-wrap:anywhere}
+#summary p,#summary li{white-space:pre-wrap}
+#summary pre{white-space:pre;overflow-x:auto;max-width:100%;box-sizing:border-box;padding:8px;border-radius:4px;background:light-dark(#0000000d,#ffffff14)}
+#summary code{font-family:monospace}
+#summary.collapsed{max-height:18em;overflow:clip}
+#summary-toggle{font:inherit;color:inherit;margin:4px 0 8px}
 #state,#notice{font-size:12px;opacity:.7}
 </style>
 </head>
 <body>
 <p id="state">Waiting for result</p>
 <h2 id="title">Pitwall</h2>
-<p id="summary"></p>
+<div id="summary"></div>
+<button id="summary-toggle" type="button" aria-controls="summary" hidden>Show more</button>
 <ul id="files"></ul>
 <p id="notice" role="status"></p>
 <a id="link" target="_blank" rel="noopener noreferrer" hidden>Open job in Pitwall</a>
@@ -37,6 +44,95 @@ let pollTimer;
 let deadlineTimer;
 let inFlight;
 let nextId = 2;
+let summaryJob;
+let expanded = false;
+
+const summaryBox = element('summary');
+const summaryToggle = element('summary-toggle');
+
+function updateSummaryToggle() {
+  summaryBox.className = !summaryToggle.hidden && !expanded ? 'collapsed' : '';
+  summaryToggle.textContent = expanded ? 'Show less' : 'Show more';
+  summaryToggle.setAttribute('aria-expanded', String(expanded));
+}
+
+summaryToggle.addEventListener('click', () => {
+  expanded = !expanded;
+  updateSummaryToggle();
+});
+
+function appendText(container, tag, value) {
+  const child = document.createElement(tag);
+  child.textContent = value;
+  container.append(child);
+  return child;
+}
+
+function appendLink(container, label, destination) {
+  try {
+    const url = new URL(destination);
+    if (url.protocol === 'https:') {
+      const link = appendText(container, 'a', label);
+      link.href = url.href;
+      link.target = '_blank';
+      link.rel = 'noopener noreferrer';
+      return;
+    }
+  } catch {}
+  container.append(label);
+}
+
+function appendInline(container, line) {
+  const tokens = /(?<!\x60)\x60(?<code>[^\x60]+)\x60(?!\x60)|\[(?<label>[^\[\]]+)\]\((?<url>(?:[^\s()]|\([^\s()]*\))*)\)|(?<bold>\*\*|__)(?<strong>.+?)\k<bold>|<[^>]*>|(?<bare>\b[a-z][a-z\d+.-]*:\/\/[^\s<>"\x60]+)/gi;
+  let end = 0;
+  for (const match of line.matchAll(tokens)) {
+    const {code, label, url, strong, bare} = match.groups;
+    container.append(line.slice(end, match.index));
+    if (code !== undefined) appendText(container, 'code', code);
+    else if (label !== undefined) appendLink(container, label, url);
+    else if (strong !== undefined) appendText(container, 'strong', strong);
+    else if (bare !== undefined) appendLink(container, bare, bare);
+    else container.append(match[0]);
+    end = match.index + match[0].length;
+  }
+  container.append(line.slice(end));
+}
+
+function renderSummary(value, jobId) {
+  if (jobId !== summaryJob) {
+    summaryJob = jobId;
+    expanded = false;
+  }
+  const lines = value.split(/\r\n?|\n/);
+  summaryToggle.hidden = value.length <= 600 && lines.length <= 12;
+  updateSummaryToggle();
+  summaryBox.replaceChildren();
+
+  let paragraph;
+  let list;
+  for (let index = 0; index < lines.length; index++) {
+    const line = lines[index];
+    const fence = /^\s*(\x60{3,}|~{3,})[ \t]*[^\s\x60~]*\s*$/.exec(line)?.[1];
+    const item = /^\s*([-*+]|\d+\.)[ \t]+(.*)$/.exec(line);
+    if (fence || item || !line.trim()) paragraph = undefined;
+    const listTag = item && (item[1].endsWith('.') ? 'ol' : 'ul');
+    if (list?.localName !== listTag) list = undefined;
+
+    if (fence) {
+      const closing = new RegExp('^\\s*' + fence[0] + '{' + fence.length + ',}\\s*$');
+      const code = [];
+      while (++index < lines.length && !closing.test(lines[index])) code.push(lines[index]);
+      appendText(appendText(summaryBox, 'pre', ''), 'code', code.join('\n'));
+    } else if (item) {
+      list ??= appendText(summaryBox, listTag, '');
+      appendInline(appendText(list, 'li', ''), item[2]);
+    } else if (line.trim()) {
+      if (paragraph) paragraph.append('\n');
+      else paragraph = appendText(summaryBox, 'p', '');
+      appendInline(paragraph, line);
+    }
+  }
+}
 
 function render(data) {
   const job = jobOf(data);
@@ -48,10 +144,11 @@ function render(data) {
   element('title').textContent = text(job?.task) || 'Pitwall';
   const summary = text(job?.result?.summary);
   const activity = text(job?.activity?.line);
-  element('summary').textContent = (terminal.has(state) ? summary || activity : activity || summary)
+  const description = (terminal.has(state) ? summary || activity : activity || summary)
     || text(data?.result?.error?.message)
     || (Array.isArray(job?.jobs) ? job.jobs.length + ' jobs on this computer'
       : data?.status === 'pending' ? 'The request is still running.' : 'Request finished.');
+  renderSummary(description, text(job?.job_id) || pendingId(data));
   const files = element('files');
   files.replaceChildren();
   if (Array.isArray(job?.result?.files)) {
