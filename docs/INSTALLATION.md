@@ -120,6 +120,8 @@ Keep a separate, non-secret installation note alongside the shared skill using t
 
 Do not include tokens, session cookies, pairing data, recovery keys or private sign-in links. Paths identify an installation only on its named computer. Bots sharing one installation keep its existing state and pairing and use distinct, stable agent IDs. Bots on another computer need an approved remote connector or their own authorized setup. Do not rerun `init` just to introduce another bot to an existing installation.
 
+If the connector's Connect window asks you to sign in, choose **Sign in with a device**. Approve the code from a signed-in device to resume the connection in the original window.
+
 Verify discovery with a newly created bot, not the bot that installed Pitwall. Ask: “Without installing anything or starting a job, find our Pitwall instructions and identify the dashboard, worker computer and access method available to you. Report anything missing.” Check that it finds the shared skill, uses the intended installation and does not assume access from another bot's memory. Record the result before calling shared discovery complete. Exact Grok library controls and propagation to new bots still need to be verified in the owner's account.
 
 ## Updates

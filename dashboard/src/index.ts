@@ -101,7 +101,7 @@ async function route(request: Request, env: Env, adminKey: string): Promise<Resp
     return new Response(null, { status: 303, headers: { location: signed.recovered ? "/devices?recovered=1" : "/", "set-cookie": sessionCookie(url, signed.session), "cache-control": "no-store" } });
   }
   if (method === 'GET' && path === '/recover') return accessUi.recoveryPage();
-  if (method === 'GET' && path === '/device-sign-in') return accessUi.deviceSignIn();
+  if (method === 'GET' && path === '/device-sign-in') return accessUi.deviceSignIn(false, url);
   if (method === 'GET' && path === '/sign-in-expired') return accessUi.expired();
   if (path.startsWith('/api/access/')) return accessApi(request,url,owner,adminKey);
   if (path === "/auth/sign-out" && method === "POST") {
