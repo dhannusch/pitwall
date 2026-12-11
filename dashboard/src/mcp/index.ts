@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { RemoteRequest, RemoteResult, type RemoteResult as Result } from "@pitwall/protocol";
 import { bearer, json } from "../util.ts";
+import { app, appUri } from "./card.ts";
 import { OAuth, type Grant } from "./oauth.ts";
 
 const protocols = ['2025-11-25','2025-06-18','2025-03-26'];
@@ -19,13 +20,12 @@ const inputSchema = (schema: z.ZodObject, op: string) => {
   shape.request_id = mutation(op) ? z.uuid() : z.uuid().optional();
   return z.toJSONSchema(z.object(shape),{target:'draft-7'});
 };
+const pollingToolUi = {resourceUri:appUri,visibility:['model','app']};
 const hasScope = (grant: Grant, scope: string) => grant.scope.split(' ').includes(scope);
 const Packet = z.object({jsonrpc:z.literal('2.0'),id:z.union([z.string().max(200),z.number().finite()]).optional(),method:z.string().max(100),params:z.record(z.string(),z.unknown()).optional()});
 const Call = z.object({name:z.string(),arguments:z.record(z.string(),z.unknown()).default({})});
 const Args = z.object({request_id:z.uuid().optional()});
 const schema = `CREATE TABLE IF NOT EXISTS mcp_requests (id TEXT PRIMARY KEY, grant_id TEXT NOT NULL, daemon TEXT NOT NULL, agent TEXT NOT NULL, command TEXT NOT NULL, result TEXT, created INTEGER NOT NULL) STRICT;`;
-const appUri = 'ui://pitwall/job.html';
-const app = `<!doctype html><html><head><meta charset="utf-8"><style>body{font:14px/1.5 system-ui;margin:20px;color:light-dark(#202633,#eee);color-scheme:light dark}h2{font-size:18px;margin:8px 0}p{overflow-wrap:anywhere}a{color:light-dark(#364fc0,#bbc4ff)}ul{padding-left:18px;overflow-wrap:anywhere}#state{font-size:12px;text-transform:capitalize;opacity:.7}</style></head><body><p id="state">Waiting for result</p><h2 id="title">Pitwall</h2><p id="summary"></p><ul id="files"></ul><a id="link" target="_blank" rel="noopener noreferrer" hidden>Open job in Pitwall</a><script>addEventListener('message',event=>{if(event.source!==parent)return;const m=event.data;if(m?.method==='ui/notifications/tool-result'){const data=m.params?.structuredContent;const job=data?.result?.result;document.getElementById('state').textContent=job?.state?.replaceAll('-',' ')||data?.status||'Result';document.getElementById('title').textContent=job?.task||'Pitwall';document.getElementById('summary').textContent=job?.result?.summary||job?.activity?.line||data?.result?.error?.message||(Array.isArray(job?.jobs)?job.jobs.length+' jobs on this computer':data?.status==='pending'?'The request is still running. Check its status to continue.':'Request finished.');const files=document.getElementById('files');files.replaceChildren();for(const file of job?.result?.files||[]){const li=document.createElement('li');li.textContent=file;files.append(li)}if(data?.url){try{const u=new URL(data.url);if(u.protocol==='https:'||u.hostname==='127.0.0.1'){const a=document.getElementById('link');a.href=u.href;a.hidden=false}}catch{}}}if(m?.id===1&&m.result)parent.postMessage({jsonrpc:'2.0',method:'ui/notifications/initialized'},'*')});parent.postMessage({jsonrpc:'2.0',id:1,method:'ui/initialize',params:{appInfo:{name:'Pitwall',version:'0.0.0'},appCapabilities:{},protocolVersion:'2026-01-26'}},'*');</script></body></html>`;
 
 type Options = ConstructorParameters<typeof OAuth>[0] & { send: (daemon:string,message:unknown)=>boolean };
 export class Mcp {
@@ -57,7 +57,23 @@ export class Mcp {
     const fail=(code:number,message:string)=>json({jsonrpc:'2.0',id,error:{code,message}});
     if(method==='initialize')return reply({protocolVersion:protocols.includes(String(params?.protocolVersion))?params!.protocolVersion:protocols[0],capabilities:{tools:{},resources:{}},serverInfo:{name:'pitwall',version:'0.0.0'},instructions:'Pitwall operates on the one computer you approved. Start jobs with a stable request_id, then check status. Replies and status include a job URL. Full transcripts remain on the computer.'});
     if(method==='ping')return reply({});
-    if(method==='tools/list')return reply({tools:[...schemas].filter(([op])=>hasScope(grant,scopeFor(op))).map(([op,schema])=>({name:'pitwall_'+op,description:descriptions[op],inputSchema:inputSchema(schema,op),annotations:{readOnlyHint:!mutation(op),destructiveHint:['stop','disallow'].includes(op),idempotentHint:true,openWorldHint:true},_meta:{ui:{resourceUri:appUri}}})).concat([{name:'pitwall_request_status',description:'Read the result of a pending command using its request_id.',inputSchema:z.toJSONSchema(z.object({request_id:z.uuid()}),{target:'draft-7'}),annotations:{readOnlyHint:true,destructiveHint:false,idempotentHint:true,openWorldHint:false},_meta:{ui:{resourceUri:appUri}}}])});
+    if(method==='tools/list') {
+      const tools=[...schemas].filter(([op])=>hasScope(grant,scopeFor(op))).map(([op,schema])=>({
+        name:'pitwall_'+op,
+        description:descriptions[op],
+        inputSchema:inputSchema(schema,op),
+        annotations:{readOnlyHint:!mutation(op),destructiveHint:['stop','disallow'].includes(op),idempotentHint:true,openWorldHint:true},
+        _meta:{ui:op==='status'?pollingToolUi:{resourceUri:appUri}},
+      }));
+      tools.push({
+        name:'pitwall_request_status',
+        description:'Read the result of a pending command using its request_id.',
+        inputSchema:z.toJSONSchema(z.object({request_id:z.uuid()}),{target:'draft-7'}),
+        annotations:{readOnlyHint:true,destructiveHint:false,idempotentHint:true,openWorldHint:false},
+        _meta:{ui:pollingToolUi},
+      });
+      return reply({tools});
+    }
     if(method==='resources/list')return reply({resources:[{uri:appUri,name:'Pitwall job',mimeType:'text/html;profile=mcp-app'}]});
     if(method==='resources/read')return params?.uri===appUri?reply({contents:[{uri:appUri,mimeType:'text/html;profile=mcp-app',text:app,_meta:{ui:{csp:{connectDomains:[],resourceDomains:[]}}}}]}):fail(-32602,'Unknown resource');
     if(method!=='tools/call')return fail(-32601,'Method not found');

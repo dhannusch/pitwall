@@ -288,7 +288,9 @@ The "Worker sign-in expired" push fires when a worker's login turns `expired`. A
 - **Sign-in.** Each tool's login on the plan capacity tiles and the Loadout page, with a way to sign in again from a phone.
 - **Notifications.** A push when a job finishes or fails, a login expires, or a window passes 80%.
 
-Grok Bot doesn't render MCP Apps cards for custom connectors. Tack's server never received the request for its card. So in chat, the agent gives the owner a plain-text update with a link to the job. MCP results still include a card for clients that render one.
+A live connector call to `pitwall_run` rendered the Pitwall MCP App card in Grok Bot on 2026-12-11 (job-490e1ab3). The card polls `pitwall_status` through the host's `tools/call` bridge. It uses `pitwall_request_status` while waiting for a pending run to return a job ID. Polling backs off from 3 to 15 seconds, pauses while hidden, and stops when the job completes, fails, or is canceled. It also stops after one hour.
+
+The card tries the bridge even if the host omits `serverTools` during initialization. An explicit `false` or `null` skips the call. If the bridge is unavailable, the card keeps the latest snapshot and job link. The card's CSP declares no connection or resource domains. The agent still gives a plain-text update with the job link because card support varies by host.
 
 ## Owner access
 

@@ -1,6 +1,6 @@
 # Handoff
 
-Updated 2026-12-05. Whoever picks this up next, Claude Code or Codex, starts here. Keep this file to the current state. History lives in git and in `docs/reviews/`.
+Updated 2026-12-11. Whoever picks this up next, Claude Code or Codex, starts here. Keep this file to the current state. History lives in git and in `docs/reviews/`.
 
 ## Landed on main
 
@@ -79,7 +79,7 @@ The real workerd upgrade check passed using the verified 0.1.0 release. It prese
 
 The owner completed the isolated review's iPhone Home Screen sign-in, three security alerts, idle-alert opening, renewal with laptop approval and Cloudflare recovery. Recovery revoked both review sessions and removed push subscriptions. The clean mobile screenshot is docs/reviews/owner-access/settings-phone-clean.jpg. Do not treat these review tests as production phone acceptance. Review private state /tmp/pitwall-access-deploy/private.json contains only the consumed bootstrap key, not the owner's rotated recovery key.
 
-Remaining P16: a real Claude job, ask/reply and owner phone stop. The real Grok Bot computer reports Debian 13, bash 5.2, Node 24, Claude Code 2.1.332 and Codex 0.172.0. Its state is /home/box/pitwall-homes/pitwall-dhannusch-workers-dev, daemon 1c97a9bb-99b3-49eb-8e5a-4485eb6590f5. Initial Codex job job-a55cce55 returned PITWALL-READY. Keep that state and pairing. After publication, have the Bot update its package to 0.2.1 in the same install location. Run only tiny sequential scratch jobs because memory is shared. Do not use a local Mac job or the Grok web connector as evidence for this computer. Direct access to the real Bot is unavailable from this chat; the owner must relay the test prompt. Also record routine-webhook request-body support and reconnect evidence where available. Replacement-disk persistence remains assumed, not tested. MCP App card rendering remains unverified.
+Remaining P16: a real Claude job, ask/reply and owner phone stop. The real Grok Bot computer reports Debian 13, bash 5.2, Node 24, Claude Code 2.1.332 and Codex 0.172.0. Its state is /home/box/pitwall-homes/pitwall-dhannusch-workers-dev, daemon 1c97a9bb-99b3-49eb-8e5a-4485eb6590f5. Initial Codex job job-a55cce55 returned PITWALL-READY. Keep that state and pairing. After publication, have the Bot update its package to 0.2.1 in the same install location. Run only tiny sequential scratch jobs because memory is shared. Do not use a local Mac job or the Grok web connector as evidence for this computer. Direct access to the real Bot is unavailable from this chat; the owner must relay the test prompt. Also record routine-webhook request-body support and reconnect evidence where available. Replacement-disk persistence remains assumed, not tested.
 
 Local typecheck, 472 standard tests, documentation links and seven release checks pass. Hosted Node 22, Node 24 and secret scanning passed for PR #11. The protected release verify and publish jobs both passed. Existing artifacts: /tmp/pitwall-v0.2.0-review and /tmp/pitwall-v0.2.0-retry. Private production install metadata: /Users/dennis/.pitwall/install/0d04a88575fb0c7279bf9564e2085dcf/pitwall.json. Never print its retired admin key.
 
@@ -98,7 +98,7 @@ Fresh container `pitwall-p15-check` uses image `pitwall-live`, has no mounted vo
 
 The exact tested release artifacts remain in `/tmp/pitwall-v0.1.0-review`. Their manifest hashes, package identity and public registry integrity were verified. Tarball: `dhannusch-pitwall-0.1.0.tgz`. npm is now authenticated through the official CLI. Never read the npm credential file or print a login token. Source tag `v0.1.0` remains on `c3d782f`; do not move it. The initial manual bootstrap has no OIDC provenance claim. Follow the protected release workflow for the next approved version.
 
-The owner reports that Grok Bot now supports MCP App UI cards. Pitwall already supplies a card. Verify its rendering during P16, while retaining the text and link fallback. Do not mark that rendering check passed based on the report alone.
+Grok Bot rendered the MCP App card for `pitwall_run` job-490e1ab3 through the live connector on 2026-12-11. The card now polls through the host's `tools/call` bridge. Local tests cover polling and the snapshot fallback. The new polling behavior still needs a live Grok Bot check after deployment.
 
 
 Open-source preparation landed at `2bb7621`, based on `e606862`, with the owner's MIT license choice. It added contributor and security guidance, third-party notices, screenshots, CI and secret scanning. The public repository is https://github.com/dhannusch/pitwall. Private vulnerability reporting, dependency alerts, secret scanning, push protection and branch protections are enabled. Hosted Node 22/24 checks passed. The subsequent P15 release is recorded above; P16 remains next.
@@ -111,7 +111,7 @@ P14 landed on main on 2026-12-04 after typecheck, all 436 tests, the local real-
 
 Grok's **Pitwall review** connector is connected to the owner-approved isolated test container `pitwall-p13-check`, with read and job permissions only. It started `job-28e797c1`, which completed with `GROK-PITWALL-OK` and no changed files. The public floor showed the same job. Pitwall's database records exactly one tracked connector job and a cached mutation result. See `docs/reviews/p14/README.md`, `grok-live.json` and `grok-job-success.jpg`.
 
-The isolated public review dashboard runs source `1fc400f`, version `65d26376-4ea7-4cea-af13-64e8ab9565aa`, at https://pitwall-review-5c5d05.dhannusch.workers.dev. The callback fix allows only the registered client origin on its OAuth consent page; other forms keep the same-origin policy. Public discovery and authentication checks pass. The optional card's contract and script syntax are checked, but rendering in a separate MCP Apps host is not verified. Grok's text/link fallback passed.
+The isolated public review dashboard runs source `1fc400f`, version `65d26376-4ea7-4cea-af13-64e8ab9565aa`, at https://pitwall-review-5c5d05.dhannusch.workers.dev. The callback fix allows only the registered client origin on its OAuth consent page; other forms keep the same-origin policy. Public discovery and authentication checks pass. Grok's text and link fallback passed in that review. The later real Bot check confirmed card rendering.
 
 Private public-review metadata is `/tmp/pitwall-p14-public.json`, mode 0600. Local P14 review is http://127.0.0.1:64421/connectors with metadata `/tmp/pitwall-p14-review.json`. Deployment config is `/tmp/pitwall-p14-review-config.json`. The admin secret remains `/tmp/pitwall-p11-secrets.json`, mode 0600. Never print or commit these sign-in links or the secret. Full-suite evidence is `/tmp/pitwall-p14-callback-full-tests.log`.
 

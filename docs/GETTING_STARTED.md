@@ -117,12 +117,11 @@ Back up state privately and protect the computer's user account. Do not commit r
 
 ## Current limitations
 
-- Installation passed live checks with a fresh container and an owner-approved isolated Worker. The final real-agent-computer check remains P16.
-- The final smoke test on the real Grok Bot computer is pending P16.
+- Installation passed live checks with a fresh container and an owner-approved isolated Worker. The real Grok Bot computer completed its first Codex job. The Claude job, ask and reply, and phone stop checks remain open in P16.
 - A dashboard data reset restarts Loadout revisions; recovery when the daemon holds a higher revision is not implemented.
 - A job pinning a skill package at the exact moment an apply removes it is not verified.
 - Loadout and the current material have not completed Safari and iPhone review.
 - Worker protocol compatibility can change with CLI updates. No native Windows support has been verified.
-- The owner reports that Grok Bot now supports MCP App cards. Pitwall already offers a card; its rendering in Grok Bot is queued for P16 verification. The text and link fallback passed.
+- Grok Bot rendered the Pitwall job card from a live connector call on December 11, 2026. The card tries to follow the job through the host. If live updates are unavailable, the card keeps its last snapshot and job link. The text and job link fallback passed.
 
 See [HANDOFF.md](HANDOFF.md) for detailed development evidence. Historical review deployments and temporary paths there are development context, not services or credentials for new installations.
