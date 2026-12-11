@@ -7,6 +7,7 @@ export const app = String.raw`<!doctype html>
 <style>
 body{font:14px/1.5 system-ui;margin:20px;color:light-dark(#202633,#eee);color-scheme:light dark}
 h2{font-size:18px;margin:8px 0}
+#title{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:4;overflow:hidden;overflow-wrap:anywhere}
 p,ul{overflow-wrap:anywhere}
 p:empty,ul:empty{display:none}
 a{color:light-dark(#364fc0,#bbc4ff)}
@@ -21,7 +22,7 @@ ul{padding-left:18px}
 </style>
 </head>
 <body>
-<p id="state">Waiting for result</p>
+<p id="state">Waiting for Pitwall…</p>
 <h2 id="title">Pitwall</h2>
 <div id="summary"></div>
 <button id="summary-toggle" type="button" aria-controls="summary" hidden>Show more</button>
@@ -31,6 +32,14 @@ ul{padding-left:18px}
 <script>
 const element = id => document.getElementById(id);
 const terminal = new Set(['completed', 'failed', 'canceled']);
+const stateDescriptions = new Map([
+  ['submitted', 'Waiting for a worker…'],
+  ['working', 'Working…'],
+  ['input-required', 'Waiting for an answer…'],
+  ['completed', 'No summary.'],
+  ['failed', 'Job failed.'],
+  ['canceled', 'Job canceled.'],
+]);
 const unavailable = 'Live updates are not available here. Open the job to follow it.';
 const limitReached = 'Still running. Open the job for live updates.';
 const send = message => parent.postMessage({jsonrpc: '2.0', ...message}, '*');
@@ -134,20 +143,42 @@ function renderSummary(value, jobId) {
   }
 }
 
-function render(data) {
+function renderTitle(task) {
+  const title = element('title');
+  title.replaceChildren();
+  const lines = task.split(/\r\n?|\n/)
+    .map(line => line.replace(/^\s*\x60{3,}(?:[\w.+#-]+(?=\s|$))?/, '').trim())
+    .filter(Boolean);
+  if (!lines.length) title.append('Pitwall');
+  for (const [index, line] of lines.entries()) {
+    if (index) title.append(' ');
+    appendInline(title, line);
+  }
+  title.setAttribute('title', title.textContent);
+}
+
+function render(data, response) {
   const job = jobOf(data);
   const state = text(job?.state);
   const elapsed = live ? Math.floor((Date.now() - live.started) / 1000) : 0;
-  const label = state.replaceAll('-', ' ') || text(data?.status) || 'Result';
+  const failed = response?.isError || data?.result?.ok === false;
+  const errorContent = failed && Array.isArray(response?.content)
+    ? response.content.find(item => item?.type === 'text') : undefined;
+  const error = text(data?.result?.error?.message) || text(errorContent?.text);
+  const jobs = Array.isArray(job?.jobs) ? job.jobs.length : undefined;
+  const pending = data?.status === 'pending';
+  const label = state.replaceAll('-', ' ') || (failed ? 'Request failed' : pending ? 'Pending'
+    : jobs !== undefined ? 'Jobs' : 'Pitwall');
   element('state').textContent = label[0].toUpperCase() + label.slice(1)
     + (live && !terminal.has(state) ? ' · ' + Math.floor(elapsed / 60) + 'm ' + elapsed % 60 + 's elapsed' : '');
-  element('title').textContent = text(job?.task) || 'Pitwall';
+  renderTitle(text(job?.task));
   const summary = text(job?.result?.summary);
   const activity = text(job?.activity?.line);
-  const description = (terminal.has(state) ? summary || activity : activity || summary)
-    || text(data?.result?.error?.message)
-    || (Array.isArray(job?.jobs) ? job.jobs.length + ' jobs on this computer'
-      : data?.status === 'pending' ? 'The request is still running.' : 'Request finished.');
+  const description = terminal.has(state) ? summary || activity || stateDescriptions.get(state)
+    : state ? (state === 'submitted' ? '' : activity) || stateDescriptions.get(state) || 'Waiting for a job update…'
+    : failed ? error || 'The Pitwall request failed.'
+    : jobs !== undefined ? (jobs === 0 ? 'No jobs on this computer.' : jobs + (jobs === 1 ? ' job' : ' jobs') + ' on this computer.')
+    : pending ? 'Waiting for the computer to respond…' : 'No job details available.';
   renderSummary(description, text(job?.job_id) || pendingId(data));
   const files = element('files');
   files.replaceChildren();
@@ -255,7 +286,7 @@ addEventListener('message', event => {
       live = {jobId, requestId, started, deadline: started + 3600000, delay: 3000, retried: false, snapshot: data};
       deadlineTimer = setTimeout(() => stop(limitReached), 3600000);
     }
-    render(data);
+    render(data, message.params);
     schedule();
     return;
   }

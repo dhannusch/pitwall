@@ -73,7 +73,7 @@ export function runCard(script: string) {
   function element(id: string) {
     const existing = elements.get(id);
     if (existing) return existing;
-    const created = new Element(id === 'summary' ? 'div' : id === 'summary-toggle' ? 'button' : id);
+    const created = new Element(id === 'summary' ? 'div' : id === 'summary-toggle' ? 'button' : id === 'title' ? 'h2' : id);
     elements.set(id, created);
     return created;
   }
