@@ -2,7 +2,7 @@
 import { readFileSync } from "node:fs";
 import { pitwallPaths } from "../config.ts";
 import { parseCommand } from "./args.ts";
-import { call } from "./client.ts";
+import { call, start } from "./client.ts";
 import { PitwallError, type ErrorBody } from "./wire.ts";
 
 // Exit codes are set, never forced with process.exit, so a large answer on a pipe is written in full.
@@ -23,6 +23,12 @@ try {
   } else if (command.kind === "init") {
     const { initialize } = await import("../onboarding.ts");
     const result = await initialize(paths, command.dashboardUrl, command.worker);
+    process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
+  } else if (command.kind === "start") {
+    process.stdout.write(`${JSON.stringify(await start(paths))}\n`);
+  } else if (command.kind === "autostart") {
+    const { autostart } = await import("./autostart.ts");
+    const result = await autostart(paths, command, new URL(import.meta.url));
     process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
   } else if (command.kind === "daemon") {
     const { runDaemon } = await import("../daemon.ts");

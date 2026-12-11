@@ -52,6 +52,8 @@ Ask your agent to follow the [setup guide](docs/INSTALLATION.md). It deploys the
 pitwall init https://your-pitwall.example.workers.dev
 ```
 
+Run `pitwall start` to start the daemon on demand. Use `pitwall autostart install` to set up [automatic startup](docs/INSTALLATION.md#keep-the-daemon-running-after-a-restart).
+
 For multiple bots, add the [portable Pitwall skill](skills/pitwall/SKILL.md) to your agent platform's account-level shared library. This lives outside the worker computer. Keep machine details in a separate installation note and [verify discovery with a new bot](docs/INSTALLATION.md#make-pitwall-discoverable-to-other-bots). `init` writes a local skill; it does not register shared skills for you.
 
 Use **Node.js 22.18 or later**, npm and Git on macOS or Linux. Native Windows is not verified. Real jobs use your installed Claude Code or Codex and your own login.

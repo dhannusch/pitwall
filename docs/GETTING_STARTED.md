@@ -109,6 +109,13 @@ Replace the example URL with your actual deployment. The command prints a pairin
 
 Use Loadout to review instructions and permissions. Use Connectors to approve an agent's access to a specific computer and its required scopes. For phone notifications, install the dashboard to the Home Screen on a supported device and allow notifications. Do not share the owner link as a public demo.
 
+## Start after a restart
+
+Use `node daemon/src/cli/main.ts start` to start the daemon now. For automatic
+startup on the worker computer, follow the [autostart setup](INSTALLATION.md#keep-the-daemon-running-after-a-restart).
+If you run from source, use `node daemon/src/cli/main.ts` in place of `pitwall`
+for service setup. Shell hooks need `pitwall` on the shell's `PATH`.
+
 ## Where data lives
 
 The daemon uses `~/.pitwall` by default. `PITWALL_HOME` selects another private state directory. It stores local job history, connection state and logs. Full transcripts stay on the worker computer and stream on request; metadata and results are sent to the dashboard. The dashboard stores its state in the configured Durable Object.

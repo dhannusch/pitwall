@@ -4,6 +4,8 @@ const overview = `pitwall hires the Claude Code and Codex CLIs on this computer 
 
 Usage:
   pitwall init <dashboard-url> [--worker auto|claude|codex]
+  pitwall start
+  pitwall autostart [status|install|remove] [--shell-hook]
   pitwall run <task> [--worker auto|claude|codex] [--dir <path>] [--detach | --wait] [--timeout <seconds>] [--agent <id>]
   pitwall status [<job>]
   pitwall reply <job> <message> [--wait] [--timeout <seconds>] [--agent <id>]
@@ -27,7 +29,8 @@ A job moves through these states:
   submitted -> working -> completed | failed | canceled
   A reply to a completed job moves it back to working.
 
-The first command starts the background daemon if it is not running.
+Job commands start the background daemon on demand. Use "pitwall autostart"
+to check how this computer starts it after a restart.
 State lives in $PITWALL_HOME, which defaults to ~/.pitwall.
 Run "pitwall <command> --help" for a command's flags and output.
 `;
@@ -60,6 +63,28 @@ The default worker is auto. At least one CLI must be installed and logged in.
 Setup state is durable. Rerunning reuses the same pairing and test job, including
 when the previous command lost its response. A failed test is reported and is
 not repeated automatically. Read the security model before running workers.`,
+  start: `pitwall start
+
+Ensures the local daemon is running. Safe to repeat.
+Prints {"running":true,"pid":123,"started":true}. The pid can be null.
+"started" is false when a daemon was already listening or another start won the race.`,
+  autostart: `pitwall autostart [status|install|remove] [--shell-hook]
+
+Manages startup for this $PITWALL_HOME. The default action, status, reads
+the configuration and checks the daemon without starting it.
+
+Install uses systemd user services on Linux or a LaunchAgent on macOS.
+To start a Linux user service without a login, run loginctl enable-linger $USER.
+Without a working service manager, install returns no_service_manager.
+Pitwall commands still start the daemon on demand.
+
+With --shell-hook, install adds shell startup hooks and remove limits cleanup
+to those hooks. A shell hook needs pitwall on PATH and runs only when a login
+or interactive shell starts. It does not run at boot. The dashboard shows this
+computer offline while the daemon is down.
+
+Prints method, installed, daemon_running, files and hints. Install and remove
+also print changed, the paths whose files or registration changed.`,
   run: `pitwall run <task> [flags]
 
 Starts a job: one task for one worker. Quote the task. Pass "-" to read it from stdin.

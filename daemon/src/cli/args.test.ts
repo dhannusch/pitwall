@@ -159,3 +159,18 @@ describe("prune", () => {
     expect(parse("prune", "--help")).toMatchObject({ kind: "help", text: expect.stringContaining("The default is a dry run.") });
   });
 });
+
+describe("daemon startup commands", () => {
+  it("parses start and autostart actions", () => {
+    expect(parse("start")).toEqual({ kind: "start" });
+    expect(parse("autostart")).toEqual({ kind: "autostart", action: "status", shellHook: false });
+    expect(parse("autostart", "install", "--shell-hook")).toEqual({ kind: "autostart", action: "install", shellHook: true });
+    expect(parse("autostart", "remove")).toEqual({ kind: "autostart", action: "remove", shellHook: false });
+  });
+
+  it("rejects extra arguments and unknown actions", () => {
+    for (const args of [["start", "now"], ["autostart", "enable"], ["autostart", "status", "remove"], ["autostart", "--bad"]]) {
+      expect(() => parse(...args)).toThrow(expect.objectContaining({ code: "bad_args" }));
+    }
+  });
+});

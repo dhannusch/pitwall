@@ -79,6 +79,15 @@ async function listening(output: () => string) {
 }
 
 describe("the daemon", () => {
+  it("starts on request and reuses the same daemon", { timeout: 20_000 }, async () => {
+    expect(readPid()).toBeUndefined();
+    const answer = await pitwall("start");
+    const pid = readPid();
+    expect(pid).toBeGreaterThan(0);
+    expect(answer).toEqual({ running: true, pid, started: true });
+    expect(await pitwall("start")).toEqual({ running: true, pid, started: false });
+  });
+
   it("manages roots over the socket without losing access when config is invalid", { timeout: 20_000 }, async () => {
     const folder = mkdtempSync(join(tmpdir(), "pw-allowed-"));
     try {
@@ -108,11 +117,15 @@ describe("the daemon", () => {
   });
 
   it("starts once when several commands find no daemon at the same time", { timeout: 20_000 }, async () => {
-    const answers = await Promise.all([pitwall("status"), pitwall("usage"), pitwall("status")]);
+    const answers = await Promise.all([pitwall("status"), pitwall("usage"), pitwall("start"), pitwall("start")]);
     expect(answers[0]).toEqual({ jobs: [] });
     expect(answers[1]).toMatchObject({ auto: "codex" });
     const pid = readPid();
     expect(pid !== undefined && alive(pid)).toBe(true);
+    expect(answers.slice(2)).toEqual([
+      { running: true, pid, started: expect.any(Boolean) },
+      { running: true, pid, started: expect.any(Boolean) },
+    ]);
     const log = readFileSync(join(home, "daemon.log"), "utf8");
     expect(log.match(/listening/g)).toHaveLength(1);
   });
