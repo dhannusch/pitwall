@@ -147,7 +147,7 @@ function renderTitle(task) {
   const title = element('title');
   title.replaceChildren();
   const lines = task.split(/\r\n?|\n/)
-    .map(line => line.replace(/^\s*\x60{3,}(?:[\w.+#-]+(?=\s|$))?/, '').trim())
+    .map(line => line.replace(/[ \t]*(?:\x60{3,}|~{3,})[\w.+#-]*[ \t]*/g, ' ').trim())
     .filter(Boolean);
   if (!lines.length) title.append('Pitwall');
   for (const [index, line] of lines.entries()) {

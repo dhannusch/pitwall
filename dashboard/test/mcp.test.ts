@@ -206,6 +206,19 @@ describe('MCP job card', () => {
   });
 
   it.each([
+    ['Reply with ```text three lines ``` and **bold**', 'Reply with three lines and bold', [['strong', 'bold']]],
+    ['Run ```text\nfoo\n``` now', 'Run foo now', []],
+    ['Try ~~~~js this ~~~ and `git log --oneline -3`', 'Try this and git log --oneline -3', [['code', 'git log --oneline -3']]],
+  ])('removes stray fences anywhere in the title %j', (task, expected, children) => {
+    const card = runCard(script);
+    card.initialize();
+    card.notify(result({...submitted, task}));
+    const title = card.element('title');
+    expect(title.textContent).toBe(expected);
+    expect(title.children.map(child => child.tree())).toEqual(children);
+  });
+
+  it.each([
     ['submitted', 'Waiting for a worker…'],
     ['working', 'Working…'],
     ['input-required', 'Waiting for an answer…'],
