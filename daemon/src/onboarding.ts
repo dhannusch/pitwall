@@ -31,6 +31,10 @@ description: Hire the owner's Claude Code and Codex workers and follow their job
 
 Use the installed pitwall CLI. Each command returns JSON. On failure, inspect error.code.
 Start with pitwall usage and pitwall roots. Never add a folder without the owner's approval.
+Use pitwall start to bring the daemon online. Check startup with pitwall autostart status.
+With the owner's approval, use pitwall autostart install for startup after a restart.
+A shell hook runs only when a login or interactive shell starts. The dashboard shows the
+computer offline while the daemon is down.
 
 - Hire: pitwall run "<task>" --worker auto --dir <approved-repo> --agent <your-id>
 - Check: pitwall status <job-id>

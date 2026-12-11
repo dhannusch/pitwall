@@ -30,6 +30,10 @@ Keep dashboard URLs, computer labels and local paths in a separate installation
 note. Never put credentials, pairing codes or private sign-in links in this skill.
 Computer-specific capacity limits belong in that note, not in the shared skill.
 
+Use `pitwall start` on the worker computer to bring its daemon online. Check
+automatic startup with `pitwall autostart status`. Get the owner's approval
+before changing startup settings. See the [autostart setup](https://github.com/dhannusch/pitwall/blob/main/docs/INSTALLATION.md#keep-the-daemon-running-after-a-restart).
+
 ## Hire and follow workers
 
 Start with `usage` and `roots` on the selected installation. Use a stable, distinct

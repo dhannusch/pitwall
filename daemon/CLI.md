@@ -8,7 +8,7 @@
 - A wait timeout prints the error on stderr with the current job in `error.job`. The job keeps running.
 - A failed command prints `{"error": {"code": "...", "message": "..."}}` on stderr. It exits 2 for `bad_args` and 1 for every other code. The `code` values in [Error codes](#error-codes) are stable. The `message` is for people and can change.
 - `--help` after any command prints plain text, not JSON.
-- The first command starts the background daemon if it is not running. The CLI and the daemon talk over the Unix socket `$PITWALL_HOME/pitwall.sock`.
+- Commands that use the daemon start it in the background when needed. The CLI and the daemon talk over the Unix socket `$PITWALL_HOME/pitwall.sock`.
 - `$PITWALL_HOME` defaults to `~/.pitwall`.
 - `--agent <id>` names who is asking. It defaults to `$PITWALL_AGENT`, then to `agent`. The job keeps it as `requested_by`.
 - A task or message can be `-`, which reads it from stdin. Words after the task are joined with spaces, but quote the task anyway.
@@ -240,6 +240,23 @@ The daemon picks up pairing without a restart. It streams saved jobs, workers, m
 
 The daemon also watches the CLIs' session log folders and records runs started without Pitwall as untracked jobs. It skips sessions it started itself. `CODEX_HOME` and `CLAUDE_CONFIG_DIR` select alternate CLI data folders.
 
+### `pitwall start`
+
+Ensures the daemon is running and prints `{"running":true,"pid":123,"started":true}`.
+The pid can be null. Repeated calls reuse the daemon and return `started: false`.
+When two calls race, only the call that started the listening process reports `started: true`.
+
+### `pitwall autostart [status|install|remove] [--shell-hook]`
+
+Manages startup for the current `PITWALL_HOME`. The default action, `status`,
+checks the daemon without starting it. It returns `method`, `installed`,
+`daemon_running`, `files`, and `hints`. Install and remove also return
+`changed`, the paths whose files or registration changed.
+
+Methods are `systemd-user`, `launchd`, `shell-hook`, and `none`.
+Use `--shell-hook` to install or remove shell hooks alone. A shell hook runs
+only when a login or interactive shell starts. See the [autostart setup](../docs/INSTALLATION.md#keep-the-daemon-running-after-a-restart).
+
 ### `pitwall daemon`
 
 Runs the daemon in the foreground and logs to stdout. Other commands start it in the background, logging to `$PITWALL_HOME/daemon.log`. A second daemon for the same `$PITWALL_HOME` exits at once with code 0, so starting it twice leaves one daemon. Stop it with `kill $(cat ~/.pitwall/daemon.pid)`.
@@ -383,6 +400,8 @@ Codex runs in its `workspace-write` sandbox, which keeps every `.git` folder rea
 | `gh_signed_out` | 1 | `gh` is not signed in to origin's host. The owner runs `gh auth login`. |
 | `push_failed` | 1 | `git push` failed or was refused. Nothing was forced. |
 | `pr_failed` | 1 | The branch is pushed, but `gh` could not open or find the pull request. Running `pr` again is safe. |
+| `no_service_manager` | 1 | Autostart install needs a working user service manager or `--shell-hook`. |
+| `autostart_failed` | 1 | The startup configuration could not be changed. |
 | `internal` | 1 | A bug. The daemon log has the stack. |
 
 ## Files under `$PITWALL_HOME`

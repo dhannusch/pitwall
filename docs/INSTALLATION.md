@@ -83,6 +83,44 @@ The test asks for `PITWALL-READY` without commands or file changes. It uses one 
 
 On `ready`, have the hiring agent read the returned skill path: `$PITWALL_HOME/skills/pitwall/SKILL.md`. Setup does not modify the agent's unrelated instructions or grant any project folders. Add narrowly scoped roots only with the person's approval. The agent can use the local CLI or connect to the dashboard's OAuth MCP endpoint. A card can show job status in clients that support MCP Apps; keep a text and link fallback.
 
+### Keep the daemon running after a restart
+
+Run these commands on the worker computer with the same `PITWALL_HOME` you used
+for setup. The default is `~/.pitwall`. Autostart installation keeps its files
+and Pitwall state under your user home.
+
+```sh
+pitwall autostart status
+pitwall autostart install
+```
+
+Status checks whether autostart is installed and whether the daemon is running.
+It does not start the daemon. Use `pitwall start` to start the daemon now.
+Repeating `pitwall start` reuses the running daemon.
+
+- **Linux with a working systemd user manager.** Pitwall enables a user service.
+  To start it at boot and keep it running after logout, run
+  `loginctl enable-linger "$USER"` if your computer allows it. Pitwall prints a
+  hint and leaves the linger setting to you.
+- **macOS with an active login session.** Pitwall loads a LaunchAgent that starts
+  the daemon when you log in. Its output goes to `$PITWALL_HOME/daemon.log`.
+- **Without a working service manager.** Install reports `no_service_manager`.
+  Use `pitwall autostart install --shell-hook` if you want a partial fallback
+  in a compatible shell. It adds hooks to `~/.profile` and to the Bash and Zsh
+  startup files that apply. Your shell must read one of those files and have
+  `pitwall` on its `PATH`. A shell hook runs only when a login or interactive
+  shell starts. It does not run at boot.
+
+When a service manager launches Pitwall, the worker CLIs need to be on its
+`PATH`. If a daemon is already running, the service leaves it in place.
+The registered service can start the daemon at the next boot or login.
+
+Run `pitwall autostart remove` to remove autostart for this `PITWALL_HOME`.
+Removing a service also stops its daemon if the service started it.
+For shell hooks alone, add `--shell-hook`.
+While the daemon is down, the dashboard shows the computer offline.
+A command that needs the daemon, such as `pitwall status`, starts it on demand.
+
 ### Connect GitHub
 
 This step is optional. Do it after the coding tools are signed in. Workers need it only to push branches, open pull requests and read private repositories. Jobs on local folders work without it.

@@ -8,6 +8,8 @@ export const errorCodes = [
   "bridge_denied",
   "message_conflict",
   "daemon_unavailable",
+  "no_service_manager",
+  "autostart_failed",
   "dir_not_found",
   "dir_not_allowed",
   "not_a_repo",

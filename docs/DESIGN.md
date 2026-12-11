@@ -44,6 +44,7 @@ Pitwall is open source and self-hosted. It works on its own. It also works with 
 One install on the agent's computer.
 
 - `pitwall run "task" --worker claude|codex|auto --dir ~/repo` starts a job. `--detach` returns `{ job_id }` at once. `--wait` blocks and returns the result.
+- `pitwall start` ensures the daemon is running. `pitwall autostart` checks, installs, or removes startup configuration for the selected Pitwall home.
 - `pitwall status`, `pitwall reply <job> "..."`, `pitwall stop <job>`, `pitwall usage`.
 - `pitwall pr <job>` has the daemon, not the worker, push the job's branch to `origin` and open a pull request with the owner's `gh` login. It never forces a push, never pushes another branch, and returns the open pull request when run again. The dashboard's "Open PR" button calls the same daemon function.
 - `pitwall mcp` offers the same operations as MCP tools.
