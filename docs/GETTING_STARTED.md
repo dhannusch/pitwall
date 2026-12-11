@@ -122,6 +122,6 @@ Back up state privately and protect the computer's user account. Do not commit r
 - A job pinning a skill package at the exact moment an apply removes it is not verified.
 - Loadout and the current material have not completed Safari and iPhone review.
 - Worker protocol compatibility can change with CLI updates. No native Windows support has been verified.
-- Grok Bot rendered the Pitwall job card from a live connector call on December 11, 2026. The card can follow a job when the host supports server tool calls. The text and job link fallback passed.
+- Grok Bot rendered the Pitwall job card from a live connector call on December 11, 2026. The card tries to follow the job through the host. If live updates are unavailable, the card keeps its last snapshot and job link. The text and job link fallback passed.
 
 See [HANDOFF.md](HANDOFF.md) for detailed development evidence. Historical review deployments and temporary paths there are development context, not services or credentials for new installations.

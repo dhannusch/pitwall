@@ -31,7 +31,7 @@ const text = value => typeof value === 'string' ? value : '';
 const jobOf = data => data?.result?.result;
 const pendingId = data => data?.status === 'pending' ? text(data.request_id) : '';
 
-let serverTools;
+let allowToolPolling;
 let live;
 let pollTimer;
 let deadlineTimer;
@@ -84,8 +84,8 @@ function schedule() {
   clearTimeout(pollTimer);
   if (!live) return;
   if (Date.now() >= live.deadline) return stop(limitReached);
-  if (serverTools === false) return stop(unavailable);
-  if (!serverTools || document.hidden || inFlight) return;
+  if (allowToolPolling === false) return stop(unavailable);
+  if (!allowToolPolling || document.hidden || inFlight) return;
   pollTimer = setTimeout(poll, live.delay);
 }
 
@@ -138,7 +138,7 @@ function update(message) {
 }
 
 const initializeTimeout = setTimeout(() => {
-  serverTools = false;
+  allowToolPolling = false;
   schedule();
 }, 20000);
 
@@ -167,7 +167,7 @@ addEventListener('message', event => {
   if (message.id === 1) {
     clearTimeout(initializeTimeout);
     const capability = message.result?.hostCapabilities?.serverTools;
-    serverTools = !!capability && typeof capability === 'object';
+    allowToolPolling = !!message.result && capability !== false && capability !== null;
     if (message.result) send({method: 'ui/notifications/initialized'});
     schedule();
     return;

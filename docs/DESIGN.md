@@ -290,7 +290,7 @@ The "Worker sign-in expired" push fires when a worker's login turns `expired`. A
 
 A live connector call to `pitwall_run` rendered the Pitwall MCP App card in Grok Bot on 2026-12-11 (job-490e1ab3). The card polls `pitwall_status` through the host's `tools/call` bridge. It uses `pitwall_request_status` while waiting for a pending run to return a job ID. Polling backs off from 3 to 15 seconds, pauses while hidden, and stops when the job completes, fails, or is canceled. It also stops after one hour.
 
-If the host declines the call or lacks the bridge, the card keeps the latest snapshot and job link. The card's CSP declares no connection or resource domains. The agent still gives a plain-text update with the job link because card support varies by host.
+The card tries the bridge even if the host omits `serverTools` during initialization. An explicit `false` or `null` skips the call. If the bridge is unavailable, the card keeps the latest snapshot and job link. The card's CSP declares no connection or resource domains. The agent still gives a plain-text update with the job link because card support varies by host.
 
 ## Owner access
 

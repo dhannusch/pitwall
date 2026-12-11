@@ -177,7 +177,7 @@ Every PR has the same base checks, so each section lists only what it adds.
 
 - [ ] **Waits for:** P8 and P6.
 - [ ] **Files:** `dashboard/src/mcp/`.
-- [ ] **Change:** an MCP endpoint on the dashboard with OAuth. It offers the same operations as the CLI and passes them to the daemon over its WebSocket. This lets an agent use Pitwall as a Grok custom connector, which must be on the public internet. Results include a card that polls for job updates when the host supports server tool calls. Results also include text and a job link.
+- [ ] **Change:** an MCP endpoint on the dashboard with OAuth. It offers the same operations as the CLI and passes them to the daemon over its WebSocket. This lets an agent use Pitwall as a Grok custom connector, which must be on the public internet. Results include a card that tries to poll for job updates through the host. Results also include text and a job link.
 - [ ] **Result:** an agent can hire workers through a connector, not only through a shell.
 - [ ] **Live:** add the endpoint as a custom connector in Grok and have the agent start a job. It shows up on the floor.
 

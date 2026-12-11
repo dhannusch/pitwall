@@ -260,9 +260,10 @@ describe('MCP job card', () => {
 
   it.each(['refusal', 'tool error', 'timeout'])('keeps the snapshot and link after a %s', failure => {
     const card = runCard(script);
-    card.initialize();
+    card.initialize({});
     card.notify(result(working));
     vi.advanceTimersByTime(3000);
+    expect(card.calls()).toHaveLength(1);
     const id = card.calls()[0]?.id;
     if (failure === 'refusal') card.deliver({id, error: {code: -32000, message: 'Denied'}});
     if (failure === 'tool error') card.deliver({id, result: {isError: true}});
@@ -292,17 +293,36 @@ describe('MCP job card', () => {
     expect(card.element('notice').textContent).toContain('Live updates are not available here.');
   });
 
-  it('keeps the snapshot, hides an unsafe link, and never polls without serverTools', () => {
+  it('polls a host that omits serverTools and renders the reply', () => {
     const card = runCard(script);
-    card.initialize({});
+    card.initialize({serverResources: {}});
     card.notify(result());
-    expect(card.element('link').hidden).toBe(false);
-    card.notify(result(submitted, 'http://pitwall.example/job'));
-    expect(card.element('link')).toMatchObject({href: '', hidden: true});
+    vi.advanceTimersByTime(3000);
+    expect(card.calls()).toHaveLength(1);
+    expect(card.calls()[0]?.params).toEqual({name: 'pitwall_status', arguments: {job: 'job-live'}});
+    card.deliver({id: card.calls()[0]?.id, result: result(working)});
+    expect(card.element('summary').textContent).toBe('Reading README.md');
+    expect(card.element('notice').textContent).toBe('');
+  });
+
+  it.each([false, null])('keeps the snapshot and skips polling when serverTools is %s', serverTools => {
+    const card = runCard(script);
+    card.initialize({serverTools});
+    card.notify(result());
+    expect(card.element('link')).toMatchObject({href: jobUrl, hidden: false});
     expect(card.element('state').textContent).toContain('Submitted');
     expect(card.element('notice').textContent).toContain('Live updates are not available here.');
     vi.advanceTimersByTime(60000);
     expect(card.calls()).toHaveLength(0);
+  });
+
+  it('hides an unsafe link', () => {
+    const card = runCard(script);
+    card.initialize();
+    card.notify(result());
+    expect(card.element('link').hidden).toBe(false);
+    card.notify(result(submitted, 'http://pitwall.example/job'));
+    expect(card.element('link')).toMatchObject({href: '', hidden: true});
   });
 
   it('ignores messages from another window', () => {
