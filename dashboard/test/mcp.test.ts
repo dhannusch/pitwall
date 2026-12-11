@@ -163,7 +163,7 @@ describe('MCP job card', () => {
       mimeType: 'text/html;profile=mcp-app',
       _meta: {ui: {csp: {connectDomains: [], resourceDomains: []}}},
     });
-    expect(script).not.toMatch(/fetch\s*\(|XMLHttpRequest|innerHTML|\beval\b|new\s+Function/);
+    expect(script).not.toMatch(/fetch\s*\(|XMLHttpRequest|innerHTML|outerHTML|insertAdjacentHTML|\beval\b|new\s+Function/);
     const ui = {resourceUri: uri, visibility: ['model', 'app']};
     expect(tools.find(tool => tool.name === 'pitwall_status')).toMatchObject({
       _meta: {ui},
@@ -173,6 +173,89 @@ describe('MCP job card', () => {
       _meta: {ui},
       inputSchema: {required: ['request_id']},
     });
+  });
+
+  function showSummary(summary: string) {
+    const card = runCard(script);
+    card.initialize();
+    const job = {...submitted, state: 'completed', result: {summary}};
+    card.notify(result(job));
+    return card;
+  }
+
+  it('keeps each commit on its own line in a fenced code block', () => {
+    const commits = [
+      'a5ac31c feat(daemon): add user daemon autostart (#40)',
+      '4adf78e feat(mcp): keep the job card live (#39)',
+      '5433bef fix(oauth): resume connect after device sign-in (#38)',
+    ].join('\n');
+    const card = showSummary('```text\n' + commits + '\n```');
+    expect(card.element('summary').tree()).toEqual(['div', ['pre', ['code', commits]]]);
+  });
+
+  it('preserves line breaks and formats paragraphs, lists, inline code, and bold', () => {
+    const card = showSummary('First\r\nSecond\n\nRun `git log` for **details** and leave `open\n'
+      + '- One\n  * Two\n+ Three\n1. First\n2. Second\n\n~~~text\n**literal**');
+    expect(card.element('summary').tree()).toEqual(['div',
+      ['p', 'First', '\n', 'Second'],
+      ['p', 'Run ', ['code', 'git log'], ' for ', ['strong', 'details'], ' and leave `open'],
+      ['ul', ['li', 'One'], ['li', 'Two'], ['li', 'Three']],
+      ['ol', ['li', 'First'], ['li', 'Second']],
+      ['pre', ['code', '**literal**']],
+    ]);
+  });
+
+  it('opens HTTPS markdown and bare links in a separate tab', () => {
+    const card = showSummary('[Docs](https://example.com/docs) https://example.com/');
+    expect(card.element('summary').children[0]?.children).toMatchObject([
+      {localName: 'a', textContent: 'Docs', href: 'https://example.com/docs', target: '_blank', rel: 'noopener noreferrer'},
+      {localName: 'a', textContent: 'https://example.com/', href: 'https://example.com/', target: '_blank', rel: 'noopener noreferrer'},
+    ]);
+  });
+
+  it.each(['javascript:alert(1)', 'data:text/html,x', 'http://evil.example', '//evil.example', 'https://'])('renders %s links as text', url => {
+    const card = showSummary('[x](' + url + ') ' + url);
+    expect(card.element('summary').children[0]?.children).toEqual([]);
+    expect(card.element('summary').textContent).toBe('x ' + url);
+  });
+
+  it('keeps HTML, entities, and event attributes inert in text and code', () => {
+    const markup = '<script>alert(1)</script> <img src=x onerror=alert(1)> '
+      + '<a href="javascript:alert(1)">x</a> <iframe src="https://evil.example"></iframe> &lt;img&gt;';
+    const card = showSummary(markup + '\n\n```html\n' + markup + '\n```');
+    const [paragraph, block] = card.element('summary').children;
+    expect(paragraph?.textContent).toBe(markup);
+    expect(paragraph?.children).toEqual([]);
+    expect(block?.tree()).toEqual(['pre', ['code', markup]]);
+  });
+
+  it.each(['x'.repeat(601), 'line\n'.repeat(12) + 'end'])('clips long text and keeps the toggle across polls', activity => {
+    const card = runCard(script);
+    card.initialize();
+    const job = {...working, activity: {line: activity}};
+    card.notify(result(job));
+    const summary = card.element('summary');
+    const toggle = card.element('summary-toggle');
+    expect(summary.className).toBe('collapsed');
+    expect(toggle).toMatchObject({hidden: false, textContent: 'Show more'});
+    toggle.click();
+    vi.advanceTimersByTime(3000);
+    card.deliver({id: card.calls()[0]?.id, result: result(job)});
+    expect(summary.className).toBe('');
+    expect(toggle.textContent).toBe('Show less');
+    expect(toggle.attributes.get('aria-expanded')).toBe('true');
+    toggle.click();
+    expect(summary.className).toBe('collapsed');
+    expect(toggle.textContent).toBe('Show more');
+    toggle.click();
+    card.notify(result({...job, job_id: 'job-other'}));
+    expect(summary.className).toBe('collapsed');
+  });
+
+  it('hides the toggle for a short summary', () => {
+    const card = showSummary('Short summary');
+    expect(card.element('summary').className).toBe('');
+    expect(card.element('summary-toggle').hidden).toBe(true);
   });
 
   it('renders submitted, polls with backoff, and settles on the final summary and files', () => {
