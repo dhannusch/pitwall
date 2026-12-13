@@ -1,3 +1,4 @@
+import { dashboardOrigin } from "./origin.ts";
 import { hostname } from "node:os";
 import { setTimeout as sleep } from "node:timers/promises";
 import { z } from "zod";
@@ -25,11 +26,11 @@ const Started = z.object({ code: z.string(), claim: z.string() });
 const Claimed = z.object({ daemonId: DaemonId, key: z.string() });
 
 const post = (url: string, body: unknown) =>
-  fetch(url, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+  fetch(url, { method: "POST", redirect: "error", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
 
 /** Pairs this computer with the dashboard and saves the daemon key under `home`. */
 export async function pair({ home, dashboardUrl, showCode, name = hostname(), pollMs = 2000 }: PairOptions): Promise<DaemonId> {
-  const origin = new URL(dashboardUrl).origin;
+  const origin = dashboardOrigin(dashboardUrl);
   const start = await post(`${origin}/pair/start`, { name });
   if (start.status !== 201) throw new PairingFailed(start.status, await start.text());
   const { code, claim } = Started.parse(await start.json());

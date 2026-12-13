@@ -1,3 +1,4 @@
+import { pair } from "./pair.ts";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -19,6 +20,19 @@ describe("backoffMs", () => {
 });
 
 describe("startLink", () => {
+  it("rejects remote HTTP before pairing or loading saved credentials", async () => {
+    const home = mkdtempSync(join(tmpdir(), "pitwall-link-"));
+    const store = Store.open(join(home, "store.db"));
+    const dashboardUrl = "http://dashboard.example";
+    try {
+      await expect(pair({ home, dashboardUrl, showCode: () => {} })).rejects.toThrow(/HTTPS/);
+      expect(() => startLink({ store, home, dashboardUrl })).toThrow(/HTTPS/);
+    } finally {
+      store.close();
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
+
   it("refuses to start before this computer is paired", () => {
     const home = mkdtempSync(join(tmpdir(), "pitwall-link-"));
     const store = Store.open(join(home, "store.db"));
