@@ -1,6 +1,9 @@
 import { noComputers } from '../material/empty.ts';
 import { meters, workerName } from "../meters/index.ts";
+import { jobTitle } from "@pitwall/protocol";
 import { esc, inlineCode, short } from "./html.ts";
+import { renderDetails, renderPrompt } from "../prompt/index.ts";
+import { prLink } from "../job/pr.ts";
 import { logos } from "./logos.ts";
 import { active, states, type FloorState } from "./model.ts";
 import { ago, elapsed, RECENT_ACTIVITY_MS } from "../material/live.ts";
@@ -45,7 +48,7 @@ function row(state: FloorState, job: Job, now: number): string {
   const seen = active(job) && lastAt ? `${activityHtml(lastAt, now)} · ` : "";
   return `<button type="button" class="job${recentClass(job, lastAt, now)}" data-recent-host data-job="${esc(job.id)}" data-state="${job.state}" data-key="${key(job)}" data-tool="${worker?.tool ?? "unknown"}" aria-pressed="false">
     ${worker ? `<img class="job-icon" src="${logos[worker.tool]}" alt="${workerName(worker)}" width="28" height="28">` : '<span class="job-icon" aria-hidden="true">?</span>'}
-    <span class="job-text"><span class="job-title">${inlineCode(job.task, 180)}</span><span class="meta">${esc(job.requestedBy)} · ${job.untracked ? "Outside Pitwall · " : ""}${seen}${inlineCode(line, 160)}</span></span>
+    <span class="job-text"><span class="job-title">${inlineCode(jobTitle(job))}</span><span class="meta">${esc(job.requestedBy)} · ${job.untracked ? "Outside Pitwall · " : ""}${seen}${inlineCode(line, 160)}</span></span>
     <span class="job-state">${badge(job)}${clockHtml(clock, now)}</span><span class="chevron">${chevron}</span></button>`;
 }
 
@@ -54,11 +57,14 @@ function detail(state: FloorState, job: Job, now: number): string {
   const activity = signal(state, job);
   const clock = timing(state, job, now);
   return `<div data-detail="${key(job)}" data-recent-host class="${recentClass(job, activity?.lastAt, now).trim()}" hidden><div class="inspector-head"><button type="button" class="back" data-back>‹ All jobs</button><h2>Job details</h2><span class="job-id">${esc(short(job.id, 24))}</span></div>
-    <div class="detail-body">${badge(job)}<h3>${inlineCode(job.task)}</h3><p class="detail-meta"><span>${worker ? workerName(worker) : esc(job.worker)}</span><span>Hired by ${esc(job.requestedBy)}</span><span>${clockHtml(clock, now)} · ${clock.label.toLowerCase()}</span></p>
-    <p class="detail-path">${esc(job.dir)}${job.untracked ? " · Outside Pitwall" : ""}</p>
+    <div class="detail-body"><h3 class="detail-title">${inlineCode(jobTitle(job))}</h3>
+    <p class="status-row">${badge(job)}<span>${worker ? workerName(worker) : esc(job.worker)}</span>${clockHtml(clock, now)}<span>Hired by ${esc(job.requestedBy)}</span>${job.untracked ? "<span>Outside Pitwall</span>" : ""}</p>
     ${job.state === "input-required" ? '<div class="question"><strong>Waiting for the hiring agent</strong><p>The worker needs an answer before continuing.</p></div>' : ""}
     <h4>${active(job) ? "Latest activity" : "Result"}</h4><p class="latest">${inlineCode(!active(job) ? job.result?.summary || states[job.state].line : activity?.line || states[job.state].line)}</p>
-    ${activity ? `<p class="detail-meta">Last activity <time datetime="${activity.lastAt.toISOString()}" data-local>${esc(activity.lastAt.toUTCString())}</time>${active(job) ? ` · ${activityHtml(activity.lastAt, now)}` : ""}</p>` : ""}</div>
+    ${activity ? `<p class="detail-meta">Last activity <time datetime="${activity.lastAt.toISOString()}" data-local>${esc(activity.lastAt.toUTCString())}</time>${active(job) ? ` · ${activityHtml(activity.lastAt, now)}` : ""}</p>` : ""}
+    ${prLink(job)}
+    ${renderPrompt(job.task, `floor:${job.daemon}:${job.id}`, "h4")}
+    ${renderDetails([["Job", job.id], ["Folder", job.dir], ["Branch", job.result?.branch], ["Session", job.sessionId], ["Handed off from", job.parent]], `floor:${job.daemon}:${job.id}`)}</div>
     <div class="detail-footer"><span>Full transcripts stay on your computer.</span><a class="button small" href="/job?daemon=${encodeURIComponent(job.daemon)}&amp;job=${encodeURIComponent(job.id)}">Open full job →</a></div></div>`;
 }
 

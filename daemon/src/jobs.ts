@@ -449,14 +449,14 @@ export class Jobs {
     }
   }
 
-  async run({ task, worker, dir, agent, parent }: RequestOf<"run">): Promise<Job> {
+  async run({ task, title, worker, dir, agent, parent }: RequestOf<"run">): Promise<Job> {
     if (parent !== undefined) this.get(parent);
     const allowed = dir === undefined ? undefined : allowedDir(dir, this.#config().roots, this.#dataHome);
     const workerId = worker === "auto" ? pickWorker(this.#store.listWorkers(), this.#now()) : WorkerId.parse(worker);
     const id = JobId.parse(`job-${randomBytes(4).toString("hex")}`);
     const folder = await prepareFolder(this.#jobsDir, id, allowed);
     this.#folders.set(id, folder);
-    const job = this.#store.createJob({ id, requestedBy: AgentId.parse(agent), worker: workerId, parent: parent === undefined ? undefined : JobId.parse(parent), task, dir: folder.workdir });
+    const job = this.#store.createJob({ id, requestedBy: AgentId.parse(agent), worker: workerId, parent: parent === undefined ? undefined : JobId.parse(parent), ...(title === undefined ? {} : { title: title.replace(/\s+/g, " ").trim() }), task, dir: folder.workdir });
     this.#launch(job, task, undefined);
     return job;
   }

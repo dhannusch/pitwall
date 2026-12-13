@@ -7,7 +7,7 @@ export const app = (origin: string) => String.raw`<!doctype html>
 <style>
 body{font:14px/1.5 system-ui;margin:20px;color:light-dark(#202633,#eee);color-scheme:light dark}
 h2{font-size:18px;margin:8px 0}
-#title{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:4;overflow:hidden;overflow-wrap:anywhere}
+#title{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;overflow-wrap:anywhere}
 p,ul{overflow-wrap:anywhere}
 p:empty,ul:empty{display:none}
 a{color:light-dark(#364fc0,#bbc4ff)}
@@ -197,10 +197,11 @@ function renderSummary(value, jobId) {
   }
 }
 
-function renderTitle(task) {
+// Newer daemons send a short title. For older ones, the task's lines stand in, clamped by CSS.
+function renderTitle(given, task) {
   const title = element('title');
   title.replaceChildren();
-  const lines = task.split(/\r\n?|\n/)
+  const lines = (given.trim() ? given : task).split(/\r\n?|\n/)
     .map(line => line.replace(/[ \t]*(?:\x60{3,}|~{3,})[\w.+#-]*[ \t]*/g, ' ').trim())
     .filter(Boolean);
   if (!lines.length) title.append('Pitwall');
@@ -225,7 +226,7 @@ function render(data, response) {
     : jobs !== undefined ? 'Jobs' : 'Pitwall');
   element('state').textContent = label[0].toUpperCase() + label.slice(1)
     + (live && !terminal.has(state) ? ' · ' + Math.floor(elapsed / 60) + 'm ' + elapsed % 60 + 's elapsed' : '');
-  renderTitle(text(job?.task));
+  renderTitle(text(job?.title), text(job?.task));
   const summary = text(job?.result?.summary);
   const activity = text(job?.activity?.line);
   const description = terminal.has(state) ? summary || activity || stateDescriptions.get(state)

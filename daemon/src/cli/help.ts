@@ -9,7 +9,7 @@ Usage:
   pitwall hooks remove <agent>
   pitwall hooks list
   pitwall autostart [status|install|remove] [--shell-hook]
-  pitwall run <task> [--worker auto|claude|codex] [--dir <path>] [--detach | --wait] [--timeout <seconds>] [--agent <id>]
+  pitwall run <task> [--title <t>] [--worker auto|claude|codex] [--dir <path>] [--detach | --wait] [--timeout <seconds>] [--agent <id>]
   pitwall status [<job>]
   pitwall reply <job> <message> [--wait] [--timeout <seconds>] [--agent <id>]
   pitwall stop <job>
@@ -43,6 +43,7 @@ const jobShape = `The job is printed as:
     "job_id": "job-3f9a01bc",
     "state": "completed",
     "worker": "codex",
+    "title": "Add a test for parseDate",
     "task": "Add a test for parseDate",
     "dir": "<where the worker runs>",
     "branch": "pitwall/job-3f9a01bc",
@@ -53,6 +54,7 @@ const jobShape = `The job is printed as:
     "result": { "summary": "<the worker's last message>", "files": ["src/date.test.ts"], "diff": "..." }
   }
 Keys without a value are left out. "result" describes the last finished turn.
+"title" is the title given with --title, else a generated or derived one.
 "pr" is the pull request "pitwall pr" opened for the job's branch.`;
 
 const commands: Record<string, string> = {
@@ -100,6 +102,10 @@ also print changed, the paths whose files or registration changed.`,
 Starts a job: one task for one worker. Quote the task. Pass "-" to read it from stdin.
 
 Flags:
+  --title <t>
+      A short title for the owner's job list, 3 to 8 words, at most 120 characters.
+      Without it, Pitwall generates one in the background, using the task's first
+      sentence until it arrives.
   --worker auto|claude|codex
       The worker to hire. The default, auto, picks the worker with the most room
       in its 5-hour usage window. "pitwall usage" shows the readings and the pick.

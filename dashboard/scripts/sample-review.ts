@@ -31,9 +31,25 @@ const workers = [
   { id: "claude", tool: "claude", plan: "Max", login: "ok", limits: [{ window: "5h", status: "allowed", resetsAt: inMinutes(133) }, { window: "week", status: "allowed_warning", resetsAt: inMinutes(4 * 1440 + 300) }] },
   { id: "codex", tool: "codex", plan: "Pro", login: "ok", limits: [{ window: "5h", usedPercent: 38, resetsAt: inMinutes(95) }, { window: "week", usedPercent: 71, resetsAt: inMinutes(2 * 1440 + 60) }] },
 ];
+// Long prompts the way hiring agents write them, to review titles and the collapsed Prompt section.
+const webhookTask = `Add retries to webhook delivery in \`bridge/webhook.ts\`. Today a single failed POST drops the notice, so the hiring bot never wakes up.
+
+Requirements:
+1. Retry up to three times with exponential backoff, capped at 30 seconds.
+2. Treat these responses as final:
+   - 2xx: delivered
+   - 410: the hook is gone, so stop retrying it
+3. Keep delivery idempotent. Reuse the notice \`id\` as \`X-Pitwall-Id\`.
+
+\`\`\`ts
+await deliver(notice, { attempts: 3, maxDelayMs: 30_000 });
+\`\`\`
+
+Run \`npm test -- bridge\` before you finish. Do not push. Report what changed and how you checked it. Treat <script>alert(1)</script> in payloads as text.`;
+const exportTask = "Build the daily usage export for the ledger app: one row per worker per day with tokens, cost and the plan window. Read ledger/usage.ts first. Ask before choosing a file format.\n\nKeep the export under 200 lines.";
 const jobs = [
-  { id: "job-188", requestedBy: "grok", worker: "claude", task: "Add retries to webhook delivery in `bridge/webhook.ts`", dir: "/Users/owner/code/pitwall", state: "working" },
-  { id: "job-187", requestedBy: "grok", worker: "codex", task: "Build the daily usage export", dir: "/Users/owner/code/ledger", state: "input-required" },
+  { id: "job-188", requestedBy: "grok", worker: "claude", title: "Retry webhook delivery", task: webhookTask, dir: "/Users/owner/code/pitwall", state: "working", sessionId: "3d7429be-3d9f-4e78-8c9b-dbed317460f4" },
+  { id: "job-187", requestedBy: "grok", worker: "codex", generatedTitle: "Daily usage export", task: exportTask, dir: "/Users/owner/code/ledger", state: "input-required" },
   { id: "job-190", requestedBy: "grok", worker: "codex", task: "Recover replay after a reconnect", dir: "/Users/owner/code/pitwall", state: "submitted" },
   { id: "job-185", requestedBy: "grok", worker: "claude", task: "Fix the flaky clock test", dir: "/Users/owner/code/pitwall", state: "completed",
     result: { summary: "Replaced the wall clock with an injected clock. `npm test` passes 20 times in a row.", files: ["daemon/src/clock.ts", "daemon/test/clock.test.ts"], branch: "fix/flaky-clock",

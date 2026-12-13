@@ -33,6 +33,10 @@ Typecheck, 472 standard tests (protocol 57, daemon 325, dashboard 90) and seven 
 
 Loadout, Jobs, the job page and Tool sign-in now refresh through one shared loop in `dashboard/src/ui/material/live.ts`. It recovers on wake, focus and network changes, and the header shows Live or Reconnecting… with the age of the last update. Pages show a computer offline only after 15 seconds without its link. Job clocks tick in the browser. The Tool updates card has one row per tool with an Update button, and manual commands only when Pitwall cannot update the tool. The daemon reports npm commands pinned to the exact version. Evidence: docs/reviews/live-status/. Not deployed; the owner rolls it out after review.
 
+### Job titles and the prompt on the job page
+
+The owner asked for short, chat-style job titles and a calmer job page. Every job now has a title. The order is the hiring agent's `title` (`pitwall_run`, `run --title`), then one the daemon generated, then the task's first sentence. `jobTitle` in `protocol/src/title.ts` is the one rule. The daemon's `Titles` service in `daemon/src/titles.ts` asks the job's own tool for a title once per job, in the background, with no tools and no saved session. Set `generateTitles: false` in `config.json` to turn it off. List rows show one line. The job page and inspector lead with the title and status, then the outcome. The prompt sits in a collapsed Prompt section, rendered as escaped Markdown, followed by a Details list. Older daemons and dashboards ignore the new optional fields. The live tool calls were checked with Claude Code 2.1.332 and Codex 0.172.0. No real job has run through the updated daemon. Screenshots are on the pull request.
+
 ### Version 0.2.2 release preparation
 
 Version 0.2.2 is prepared and has not yet been published to npm or GitHub Releases. The [release notes](../README.md) cover the changes since 0.2.1. Update the dashboard and daemon together for **Open PR**, which requires the daemon to announce `job-publish`. Mixed versions still work.

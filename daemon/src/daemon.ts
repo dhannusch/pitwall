@@ -23,6 +23,7 @@ import { PublishCommands } from "./publish-commands.ts";
 import { Roots } from "./roots.ts";
 import { ToolUpdateService } from "./tool-updates/service.ts";
 import { Store } from "./store/store.ts";
+import { Titles, cliGenerate } from "./titles.ts";
 
 const driverFor: Record<Tool, (sandbox: { writableRoots: readonly string[] }) => Driver> = {
   claude: () => new ClaudeDriver(),
@@ -233,6 +234,11 @@ export async function runDaemon(paths: Paths, log = (line: string) => console.lo
   loadout.start();
   updates.start();
   logins.start();
+  const titles = new Titles({
+    store, log, generate: cliGenerate({ dir: join(paths.home, "titles") }),
+    enabled: () => { try { return loadConfig(paths.config).generateTitles !== false; } catch { return false; } },
+  });
+  titles.start();
   const commands = new RemoteCommands({ store, execute: (command, agent, request) => {
     const payload = { ...command, agent, wait: false, ...(command.op === "reply" ? { messageId: request } : {}) };
     return answer(jobs, JSON.stringify(payload), new AbortController().signal, log, roots, bridge, loadout, logins);
@@ -248,6 +254,7 @@ export async function runDaemon(paths: Paths, log = (line: string) => console.lo
     rmSync(paths.pid, { force: true });
     await bridge.close();
     await commands.close();
+    await titles.close();
     await updates.close();
     await jobs.close();
     await loadout.close();

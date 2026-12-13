@@ -31,6 +31,10 @@ describe("run", () => {
 
   it("joins an unquoted task and reads - from stdin", () => {
     expect(request("run", "fix", "the", "bug")).toMatchObject({ task: "fix the bug" });
+    expect(request("run", "fix", "--title", "Fix the bug")).toMatchObject({ task: "fix", title: "Fix the bug" });
+    expect(request("run", "fix")).not.toHaveProperty("title");
+    expect(() => request("run", "fix", "--title", " ")).toThrow(/--title/);
+    expect(() => request("run", "fix", "--title", "x".repeat(121))).toThrow(/--title/);
     expect(request("run", "-")).toMatchObject({ task: "task from stdin\n" });
   });
 });

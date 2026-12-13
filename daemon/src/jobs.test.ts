@@ -559,6 +559,22 @@ describe("handoff parent", () => {
 });
 
 
+describe("job titles", () => {
+  withJobs();
+  const request = (body: unknown) => answer(jobs, JSON.stringify(body), new AbortController().signal, () => {}, new Roots(pitwallPaths({ PITWALL_HOME: root }), store));
+
+  it("stores an explicit title with collapsed spaces and prints it, or a derived one, over the request boundary", async () => {
+    const titled = await request({ ...runRequest(), title: "Fix the\nlogin   flake" });
+    expect(titled).toMatchObject({ ok: true, result: { title: "Fix the login flake", task: "add a test" } });
+    const stored = jobs.list().find((j) => j.title !== undefined)!;
+    expect(stored.title).toBe("Fix the login flake");
+    const untitled = await request({ ...runRequest(), task: "Add a test for parseDate. Then run the suite." });
+    expect(untitled).toMatchObject({ ok: true, result: { title: "Add a test for parseDate" } });
+    expect(jobs.list().filter((j) => j.title === undefined)).toHaveLength(1);
+    expect(await request({ ...runRequest(), title: "x".repeat(121) })).toMatchObject({ ok: false, error: { code: "bad_args" } });
+  });
+});
+
 describe("stopping during startup", () => {
   withJobs();
   it("closes a worker whose start promise has not resolved", async () => {

@@ -9,7 +9,7 @@ export type NewJob = Omit<Job, "state">;
 export type StoreNotice = Extract<DaemonMessage, { type: "loadout.status" | "loadout.request" | "loadout.resolved" | "login.flow" | "integration.update" | "remote.result" | "publish.result" }> extends infer M
   ? M extends unknown ? Omit<M, "seq"> : never
   : never;
-export type JobChange = { move?: JobMove; sessionId?: string; result?: JobResult; pr?: JobPr; dismissed?: true };
+export type JobChange = { move?: JobMove; sessionId?: string; result?: JobResult; pr?: JobPr; dismissed?: true; generatedTitle?: string };
 
 export class UnknownJob extends Error {
   readonly job: JobId;
@@ -195,6 +195,7 @@ export class Store {
         result: change.result ?? job.result,
         pr: change.pr ?? job.pr,
         dismissed: change.dismissed ?? job.dismissed,
+        generatedTitle: change.generatedTitle ?? job.generatedTitle,
       };
       this.#sql.updateJob.run(JSON.stringify(next), id);
       return next;

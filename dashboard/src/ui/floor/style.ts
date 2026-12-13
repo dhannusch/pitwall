@@ -46,8 +46,9 @@ export const style = `
 .job:focus-visible{outline-offset:3px}
 .job-icon{width:28px;height:28px;border-radius:7px;display:grid;place-items:center;background:var(--key)}
 .job-text,.job-state{min-width:0;display:grid;gap:3px}
-.job-title{font-size:14px;line-height:1.3;font-weight:500;overflow-wrap:anywhere}
-.meta{color:var(--muted);font-size:12.5px;overflow-wrap:anywhere}
+.job-title,.job .meta{min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.job-title{font-size:14px;line-height:1.3;font-weight:500}
+.meta{color:var(--muted);font-size:12.5px}
 .time{color:var(--muted);font:12px var(--mono);font-variant-numeric:tabular-nums}
 .job-state{justify-items:end}
 .chevron{color:var(--muted)}
@@ -62,7 +63,10 @@ export const style = `
 .inspector-head h2{font-size:14px;color:var(--muted)}
 .job-id{font:500 12px var(--mono);color:var(--muted);background:var(--key);box-shadow:var(--key-shadow);border-radius:6px;padding:2px 7px}
 .detail-body{padding:14px 18px 18px}
-.detail-body h3{font-size:21px;font-weight:500;line-height:1.25;letter-spacing:-.02em;margin:12px 0 8px;overflow-wrap:anywhere;text-wrap:balance}
+.detail-body h3{font-size:19px;font-weight:600;line-height:1.3;letter-spacing:-.015em;margin:2px 0 8px;overflow-wrap:anywhere;text-wrap:balance;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;overflow:hidden}
+.status-row{display:flex;flex-wrap:wrap;align-items:center;gap:6px 14px;color:var(--muted);font-size:12.5px}
+.elapsed{font-variant-numeric:tabular-nums}
+.detail-body .publish{margin-top:14px}
 .detail-body h4{margin:18px 0 6px;color:var(--muted);font-size:12px;font-weight:500}
 .question{display:grid;grid-template-columns:8px 1fr;gap:4px 12px;align-items:center;padding:12px 14px;margin:14px 0 0;border-radius:14px;background:var(--key);box-shadow:var(--key-shadow)}
 .question::before{content:"";width:8px;height:8px;border-radius:50%;background:var(--warn);box-shadow:0 0 0 3px var(--warn-halo)}
