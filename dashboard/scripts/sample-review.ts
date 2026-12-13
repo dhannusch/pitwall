@@ -2,6 +2,9 @@ import { ownerLink } from './dev.ts';
 // Runs the real dashboard locally with sample data for browser review. No CLI runs and nothing is deployed.
 // One paired computer streams sample jobs, a thread and a transcript, and answers Loadout saves.
 // A second paired computer stays offline.
+// It also reports tool updates: Claude Code can update from npm, and Codex needs a manual Homebrew upgrade.
+// Set PITWALL_SAMPLE_UPDATE=fail to make the Claude Code update fail. Send SIGUSR1 to drop Studio Mac's link,
+// and SIGUSR1 again to reconnect it, to see the page go offline and recover.
 // Usage: node dashboard/scripts/sample-review.ts. It prints a one-time sign-in link, then runs until Ctrl-C.
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -97,8 +100,13 @@ const packagePath = (skill: LoadoutSkill) => `~/.pitwall/loadout/skills/${skill.
 function fakeLoadoutDaemon(send: (frame: Record<string, unknown>) => void) {
   let revision = 0, applied = 0, progress: { done: number; total: number } | undefined;
   let disk = new Map<string, OnDisk>();
+  const claudeUpdate = { current: "2.1.332", latest: "2.1.346", method: "npm", command: "npm install -g @anthropic-ai/claude-code@2.1.346", canUpdate: true };
+  const updates: { automatic: boolean; tools: Record<string, Record<string, unknown>> } = { automatic: false, tools: {
+    claude: { state: "available", ...claudeUpdate },
+    codex: { state: "available", current: "0.172.0", latest: "0.174.0", method: "homebrew", command: "brew upgrade --cask codex", canUpdate: false },
+  } };
   const report = () => send({ type: "loadout.status", status: {
-    revision, applied, progress, checkedAt: new Date().toISOString(), tools: probes,
+    revision, applied, progress, checkedAt: new Date().toISOString(), tools: probes, toolUpdates: updates,
     items: [...disk].map(([key, file]) => {
       const [item, tool] = key.split("|");
       return { item, tool, state: file.state, path: file.path, ...(file.text === undefined ? {} : { text: file.text }) };
@@ -142,6 +150,20 @@ function fakeLoadoutDaemon(send: (frame: Record<string, unknown>) => void) {
         report();
       }, 700 * (i + 1)));
     },
+    /** Waits for the working Claude Code job, updates, then reports the result. Nothing is installed. */
+    toolUpdate(command: { action: string; tool?: string; enabled?: boolean }) {
+      if (command.action === "automatic") { updates.automatic = command.enabled === true; return report(); }
+      if (command.tool !== "claude") return;
+      updates.tools.claude = { state: "queued", ...claudeUpdate };
+      report();
+      setTimeout(() => { updates.tools.claude = { state: "updating", ...claudeUpdate }; report(); }, 4000);
+      setTimeout(() => {
+        updates.tools.claude = process.env.PITWALL_SAMPLE_UPDATE === "fail"
+          ? { state: "failed", ...claudeUpdate, summary: "The updater exited with code 1." }
+          : { state: "updated", current: claudeUpdate.latest, summary: `Updated from ${claudeUpdate.current} to ${claudeUpdate.latest}.` };
+        report();
+      }, 7000);
+    },
     resolve(request: string, url: string) {
       const folder = url.match(/^https:\/\/github\.com\/([A-Za-z0-9-]+\/[A-Za-z0-9._-]+)\/tree\/[^/]+\/(.+?)\/?$/);
       const name = folder?.[2]?.split("/").at(-1)?.toLowerCase().replace(/[^a-z0-9-]/g, "-");
@@ -167,18 +189,25 @@ async function connect(): Promise<void> {
   events.forEach(([job, minutes, kind, line], i) => sendLink({ type: "event.append", event: { id: `e${i}`, job, at: at(minutes), kind, line } }));
   for (const message of messages) sendLink({ type: "message.append", message });
   socket.onmessage = ({ data }) => {
-    const command = JSON.parse(String(data)) as { type: string; seq: number; job?: string; stream?: string; loadout?: Loadout; restore?: string[]; request?: string; url?: string };
+    const command = JSON.parse(String(data)) as { type: string; seq: number; job?: string; stream?: string; loadout?: Loadout; restore?: string[]; request?: string; url?: string; command?: { action: string } };
     if (command.type === "ack") return;
     // The daemon applies loadout messages by revision and request id, so it never acks them.
     if (command.type === "loadout.apply") return daemonLoadout.apply(command.loadout!, command.restore ?? []);
     if (command.type === "loadout.resolve") return daemonLoadout.resolve(command.request!, command.url!);
+    if (command.type === "tool.update") return daemonLoadout.toolUpdate(command.command!);
     socket.send(JSON.stringify({ type: "ack", upTo: command.seq }));
     if (command.type === "transcript.open") socket.send(JSON.stringify({ type: "transcript.data", stream: command.stream, job: command.job, text: transcript, done: true }));
   };
   socket.onclose = retry;
 }
-function retry(): void { if (!stopping) setTimeout(() => connect().catch(retry), 500); }
+let paused = false;
+function retry(): void { if (!stopping && !paused) setTimeout(() => connect().catch(retry), 500); }
 await connect();
+process.on("SIGUSR1", () => {
+  paused = !paused;
+  if (paused) link?.close(); else connect().catch(retry);
+  console.log(paused ? "Studio Mac disconnected." : "Studio Mac reconnecting.");
+});
 const saved = await fetch(`${origin}/api/loadout/save`, { method: "POST", headers: { origin, cookie, "content-type": "application/json" },
   body: JSON.stringify({ daemon: online.daemonId, base: 0, loadout, restore: [] }) });
 if (!saved.ok) throw new Error(`saving the sample loadout failed with ${saved.status}`);

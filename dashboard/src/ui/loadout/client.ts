@@ -41,23 +41,26 @@ function swap(html) {
     ? { id: active.matches('input, textarea') ? active.id : null, key: active.dataset.focus, row: active.closest('[data-row]')?.dataset.row,
       start: active.selectionStart, end: active.selectionEnd, scroll: active.scrollTop }
     : null;
+  const expanded = [...view.querySelectorAll('details[open][data-preserve]')].map(d => d.dataset.preserve);
   root.innerHTML = html;
   view = root.querySelector('.loadout');
   draft = JSON.parse(view.dataset.draft);
+  for (const detail of view.querySelectorAll('details[data-preserve]')) detail.open = expanded.includes(detail.dataset.preserve);
   show(focus);
+  showRequests();
 }
 
 /** Renders the draft, after an edit when one is given. Returns the edit's error, or null. */
-async function render(edit) {
-  const response = await fetch('/api/loadout/view', { method: 'POST', cache: 'no-store', signal: AbortSignal.timeout(8000),
+async function render(edit, signal = AbortSignal.timeout(8000)) {
+  const response = await fetch('/api/loadout/view', { method: 'POST', cache: 'no-store', signal,
     headers: { 'content-type': 'application/json' }, body: JSON.stringify({ daemon, draft: draft ?? undefined, edit }) });
   if (response.status === 401) { stopped = true; say('Your sign-in expired. Open a new sign-in link.'); return null; }
-  if (response.status === 409) { draft = null; say((await response.json()).error); return render(); }
+  if (response.status === 409) { draft = null; say((await response.json()).error); return render(undefined, signal); }
   if (response.status === 400 || response.status === 422) return (await response.json()).error || 'That change is not valid.';
   if (!response.ok) throw new Error('view');
   const html = await response.text();
-  // Keep a native menu intact while the owner is choosing from it.
-  if (edit || document.activeElement?.tagName !== 'SELECT') swap(html);
+  // Keep a native menu intact while the owner is choosing from it, but never longer.
+  if (edit || !livePicking()) swap(html);
   return null;
 }
 
@@ -135,26 +138,55 @@ async function save() {
   });
 }
 
-function toolUpdate(button) {
-  const command = JSON.parse(button.dataset.toolUpdate);
-  button.disabled = true;
+// A tool update request waits for the computer's next report. Until then the page shows it as
+// requested, so a refresh in between does not offer the same button again.
+const requests = new Map();
+function showRequests() {
+  const now = Date.now();
+  for (const [key, request] of requests) {
+    if (now - request.at > 15000) { requests.delete(key); continue; }
+    if (key === 'automatic') {
+      const toggle = view.querySelector('[data-automatic]');
+      if (toggle && toggle.checked !== request.enabled) toggle.checked = request.enabled; else requests.delete(key);
+      continue;
+    }
+    const button = view.querySelector('[data-tool-update][data-focus="update-' + key + '"]');
+    if (button) { button.disabled = true; button.textContent = 'Requesting…'; } else requests.delete(key);
+  }
+}
+
+function toolUpdate(command) {
+  const key = command.action === 'update' ? command.tool : 'automatic';
+  requests.set(key, { at: Date.now(), enabled: command.enabled });
+  showRequests();
   void serial(async () => {
     try {
       const response = await fetch('/api/loadout/tool-update', { method: 'POST', signal: AbortSignal.timeout(8000),
         headers: { 'content-type': 'application/json' }, body: JSON.stringify({ daemon, command }) });
-      const body = await response.json();
-      say(response.ok ? (command.action === 'update' ? 'Update requested.' : 'Preference sent to this computer.')
-        : body.error || 'Could not request the change.');
+      if (!response.ok) {
+        requests.delete(key);
+        say((await response.json().catch(() => ({}))).error || 'Could not request the change.');
+      } else say('');
       await render();
-    } catch { say('Could not confirm the change. Check this computer’s status.'); }
-    finally { button.disabled = false; }
+    } catch {
+      requests.delete(key);
+      say('Could not confirm the change. Check this computer’s status.');
+    }
   });
+}
+
+async function copy(button) {
+  const label = button.querySelector('[data-copy-label]');
+  try { await navigator.clipboard.writeText(button.dataset.copy); label.textContent = 'Copied'; }
+  catch { label.textContent = 'Select and copy'; }
+  setTimeout(() => { if (label.isConnected) label.textContent = 'Copy'; }, 2000);
 }
 
 root.addEventListener('click', event => {
   const button = event.target.closest('button');
   if (!button || !root.contains(button) || button.disabled) return;
-  if (button.dataset.toolUpdate) toolUpdate(button);
+  if (button.dataset.toolUpdate) toolUpdate(JSON.parse(button.dataset.toolUpdate));
+  else if (button.dataset.copy) copy(button);
   else if (button.dataset.open) toggle(button.dataset.open);
   else if (button.dataset.close) close(button.dataset.close, true);
   else if (button.dataset.edit) edit(JSON.parse(button.dataset.edit));
@@ -168,6 +200,8 @@ root.addEventListener('change', event => {
     if (view.dataset.changed === 'true' && !confirm('Leave without saving your changes?')) { target.value = daemon; return; }
     leaving = true;
     location.href = '/loadout?daemon=' + encodeURIComponent(target.value);
+  } else if (target.matches('[data-automatic]')) {
+    toolUpdate({ action: 'automatic', enabled: target.checked });
   } else if (target.matches('[data-default]')) {
     edit({ op: 'default', tool: target.dataset.tool, field: target.dataset.field, value: target.value }, target.dataset.field);
   }
@@ -188,15 +222,15 @@ document.addEventListener('keydown', event => {
 });
 addEventListener('beforeunload', event => { if (!leaving && view.dataset.changed === 'true') event.preventDefault(); });
 
-async function poll() {
-  if (!stopped && !document.hidden) {
-    try {
-      await serial(() => render());
-      if (notice.dataset.lost) { delete notice.dataset.lost; say(''); }
-    } catch { notice.dataset.lost = '1'; say('Connection lost. Showing the last known state. Retrying…'); }
-  }
-  if (!stopped) setTimeout(poll, 2500);
-}
 show(null);
-if (daemon) setTimeout(poll, 2500);
+// The shared live loop refreshes on an interval and at once when the phone wakes, the tab comes
+// back or the network returns. The server already waits out a short computer restart.
+if (daemon) pitwallLive(signal => serial(async () => {
+  if (stopped) return false;
+  await render(undefined, signal);
+  return !stopped;
+}), 2500, lost => {
+  if (lost) { notice.dataset.lost = '1'; say('Connection lost. Showing the last known state. Retrying…'); }
+  else if (notice.dataset.lost) { delete notice.dataset.lost; say(''); }
+});
 `;

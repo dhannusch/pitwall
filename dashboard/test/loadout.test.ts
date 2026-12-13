@@ -226,16 +226,21 @@ describe("save bar", () => {
     expect(scopeLine(0)).toBe("Applies to new jobs. No jobs are running.");
     expect(scopeLine(1)).toBe("Applies to new jobs. 1 running job keeps its setup.");
     expect(scopeLine(3)).toBe("Applies to new jobs. 3 running jobs keep their setup.");
-    expect(viewLoadout(input()).bar).toEqual({ scope: "Applies to new jobs. 3 running jobs keep their setup.", label: "Save and apply", disabled: false, busy: false });
+    expect(viewLoadout(input()).bar).toEqual({ scope: "Applies to new jobs. 3 running jobs keep their setup.", label: "Save and apply", disabled: false, busy: false, shown: true });
   });
 
-  it("is up to date when nothing would change, and says why it is disabled offline", () => {
+  it("hides the bar when nothing would change, and says why it is disabled offline", () => {
     const quiet = statusOf({ items: statusOf().items.map((i) => ({ ...i, state: "synced", text: undefined })) });
-    expect(viewLoadout(input({ status: quiet })).bar).toMatchObject({ label: "Up to date", disabled: true });
+    const upToDate = viewLoadout(input({ status: quiet }));
+    expect(upToDate.bar).toMatchObject({ label: "Up to date", disabled: true, shown: false });
+    expect(renderLoadout(upToDate)).not.toContain('id="save"');
     const offline = viewLoadout(input({ daemon: "build" }));
-    expect(offline.bar).toMatchObject({ label: "Save and apply", disabled: true, scope: "Build box is offline. You can save when it reconnects." });
+    expect(offline.bar).toMatchObject({ label: "Save and apply", disabled: true, scope: "Build box is offline. You can save when it reconnects.", shown: false });
     expect(offline.notices).toEqual([{ tone: "warn", text: "Build box is offline. Showing what it last reported." }]);
-    expect(renderLoadout(offline)).toMatch(/<button type="button" id="save" class="primary save"[^>]* disabled>/);
+    expect(renderLoadout(offline)).not.toContain('id="save"');
+    const edited = viewLoadout(input({ daemon: "build", draft: { ...start(saved), loadout: { ...bodyOf(saved), instructions: "Be brief." } } }));
+    expect(edited.bar).toMatchObject({ disabled: true, shown: true });
+    expect(renderLoadout(edited)).toMatch(/<button type="button" id="save" class="primary save"[^>]* disabled>/);
   });
 
   it("waits for a first report instead of claiming a state", () => {

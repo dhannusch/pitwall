@@ -29,7 +29,7 @@ export function jobResponse(raw: unknown, fragment = false): Response {
   const view = JobView.parse(raw);
   const markup = renderJob(view);
   if (fragment) return new Response(markup, { headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "x-content-type-options": "nosniff" } });
-  return page({ title: "Job details", current: "floor", head: pwaHead, style, script: client,
+  return page({ title: "Job details", current: "floor", live: true, head: pwaHead, style, script: client,
     aside: '<a class="back-link" href="/">‹ All jobs</a>',
     body: `<p id="job-notice" role="status"></p><div id="job-panel">${markup}</div><section class="job-card" aria-labelledby="transcript-title"><div class="transcript-heading"><h2 id="transcript-title">Live transcript</h2><div><button type="button" class="primary" id="open-transcript">Open transcript</button><button type="button" id="close-transcript" hidden>Close stream</button></div></div><p class="muted" id="transcript-status" role="status">Full text stays on your computer. Open it to stream here. Known secret patterns are masked.</p><pre id="transcript-text" tabindex="0" aria-label="Streamed transcript"></pre></section>
     <dialog id="stop-dialog" aria-labelledby="stop-title"><form method="dialog"><h2 id="stop-title">Stop this job?</h2><p>The worker will stop its current task. Changes already made stay on the computer.</p><div class="dialog-actions"><button value="keep" autofocus>Keep job running</button><button class="danger" value="stop">Stop job</button></div></form></dialog>` });

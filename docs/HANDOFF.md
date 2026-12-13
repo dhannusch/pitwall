@@ -29,6 +29,10 @@ Typecheck, 472 standard tests (protocol 57, daemon 325, dashboard 90) and seven 
 
 ## In flight
 
+### Live status, Tool updates card and save bar
+
+Loadout, Jobs, the job page and Tool sign-in now refresh through one shared loop in `dashboard/src/ui/material/live.ts`. It recovers on wake, focus and network changes, and the header shows Live or Reconnecting… with the age of the last update. Pages show a computer offline only after 15 seconds without its link. Job clocks tick in the browser. The Tool updates card has one row per tool with an Update button, and manual commands only when Pitwall cannot update the tool. The daemon reports npm commands pinned to the exact version. Evidence: docs/reviews/live-status/. Not deployed; the owner rolls it out after review.
+
 ### Version 0.2.2 release preparation
 
 Version 0.2.2 is prepared and has not yet been published to npm or GitHub Releases. The [release notes](../README.md) cover the changes since 0.2.1. Update the dashboard and daemon together for **Open PR**, which requires the daemon to announce `job-publish`. Mixed versions still work.
