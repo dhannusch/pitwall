@@ -3,5 +3,6 @@
   "compilerOptions": {
     "types": ["node"]
   },
+  "exclude": ["../scripts/screenshots/worker.ts"],
   "include": [".", "../scripts", "../vitest.config.ts"]
 }

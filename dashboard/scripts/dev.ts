@@ -16,10 +16,10 @@ export async function freePort(): Promise<number> {
 
 export type Dev = { origin: string; stop(): Promise<void>; logs: string[] };
 
-/** Runs `wrangler dev` for `config` on a free local port and waits until it answers. */
-export async function wranglerDev(config: string, persistTo: string, vars: Record<string, string> = {}): Promise<Dev> {
+/** Runs `wrangler dev` for `config` on a free local port and waits until it answers. `entry` replaces the config's main module. */
+export async function wranglerDev(config: string, persistTo: string, vars: Record<string, string> = {}, entry?: string): Promise<Dev> {
   const port = await freePort();
-  const args = [wranglerBin, "dev", "--config", config, "--ip", "127.0.0.1", "--port", String(port)];
+  const args = [wranglerBin, "dev", ...(entry === undefined ? [] : [entry]), "--config", config, "--ip", "127.0.0.1", "--port", String(port)];
   args.push("--inspector-port", String(await freePort()), "--persist-to", persistTo, "--show-interactive-dev-session=false");
   for (const [name, value] of Object.entries(vars)) args.push("--var", `${name}:${value}`);
   const child: ChildProcess = spawn(process.execPath, args, { cwd: dashboardDir, detached: true, stdio: ["ignore", "pipe", "pipe"] });
