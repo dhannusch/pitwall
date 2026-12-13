@@ -320,8 +320,9 @@ describe("driver events", () => {
     expect(logins).toEqual([["codex", "valid"]]);
   });
 
-  it("moves a completed job back to working when the worker starts another turn", async () => {
-    const { job, driver } = await started();
+  it("resumes when Claude handles a reply after the previous turn ends", async () => {
+    const { job, driver } = await started({ worker: "claude" });
+    await jobs.reply({ op: "reply", job: job.id, text: "also add docs", agent: "grok", wait: false });
     driver.emit({ type: "turn-end", outcome: "completed", text: "done" });
     await jobs.settled(job.id);
     driver.emit({ type: "activity", at: now, kind: "usage", line: "tokens total=10" });
