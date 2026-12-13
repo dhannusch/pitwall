@@ -29,14 +29,20 @@ description: Hire the owner's Claude Code and Codex workers and follow their job
 
 # Pitwall
 
-Use the installed pitwall CLI. Each command returns JSON. On failure, inspect error.code.
+When a Pitwall MCP connector for this installation is available, start jobs with
+pitwall_run by default so the owner sees a live job card in chat. Pass a fresh UUID
+as request_id for each new job. Reuse it only to retry the same submission.
+Use the CLI to start jobs only when no connector is available, the connector fails,
+or the owner asks. Keep using the CLI for pr, prune, start and autostart.
+
+Each CLI command returns JSON. On failure, inspect error.code.
 Start with pitwall usage and pitwall roots. Never add a folder without the owner's approval.
 Use pitwall start to bring the daemon online. Check startup with pitwall autostart status.
 With the owner's approval, use pitwall autostart install for startup after a restart.
 A shell hook runs only when a login or interactive shell starts. The dashboard shows the
 computer offline while the daemon is down.
 
-- Hire: pitwall run "<task>" --worker auto --dir <approved-repo> --agent <your-id>
+- Hire via CLI when needed: pitwall run "<task>" --worker auto --dir <approved-repo> --agent <your-id>
 - Check: pitwall status <job-id>
 - Read questions and notes: pitwall inbox --agent <your-id> --after <cursor>
 - Read the conversation: pitwall thread <job-id>
@@ -44,7 +50,7 @@ computer offline while the daemon is down.
 - Stop: pitwall stop <job-id>
 - Open a pull request, only when the owner asks: pitwall pr <job-id>
 
-run returns immediately by default. Save the job id. Poll status until the job finishes or
+pitwall run returns immediately by default. Save the job id. Poll status until the job finishes or
 needs input. If you use --wait --timeout 60, a wait_timeout leaves the job running.
 Never start another job just because a wait timed out. Reply to input-required jobs.
 A reply to a completed job resumes its session. Failed or canceled jobs are closed.
@@ -190,7 +196,7 @@ export async function initialize(paths: Paths, dashboardUrl: string, worker: "au
       }
       save("ready");
       return { status: "ready", tools, worker: selected.tool, daemon_id: identity.id, dashboard_url: dashboardUrl, job: job.job_id, job_url: jobUrl, skill: skillPath,
-        next: "Have the hiring agent read the Pitwall skill. Add project folders only with the owner's approval." };
+        next: "Have the hiring agent read the Pitwall skill. Connect the bot platform to the dashboard's /mcp endpoint and use pitwall_run by default. Add project folders only with the owner's approval." };
     }
   } finally { lock.close(); db.close(); }
 }

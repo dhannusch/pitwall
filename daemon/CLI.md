@@ -27,6 +27,8 @@ See [the setup guide](../docs/INSTALLATION.md) for the complete flow and [releas
 
 ### `pitwall run <task>`
 
+Hiring agents should start jobs with the Pitwall MCP connector's `pitwall_run` tool when available. Use the CLI for source development and for `pr`, `prune`, `start` and `autostart`. See [Connect the hiring agent](../docs/INSTALLATION.md#connect-the-hiring-agent-recommended-default).
+
 Starts a job: one task for one worker.
 
 | Flag | Default | Meaning |

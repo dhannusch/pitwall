@@ -14,6 +14,7 @@ The first-time checklist is:
 4. Fetch and apply the dashboard's saved Loadout. A new dashboard starts with an empty Loadout.
 5. Run one tiny scratch job to verify the chosen worker and dashboard connection.
 6. Write a local Pitwall skill for the hiring agent to read. For multiple bots, also follow [shared skill setup](#make-pitwall-discoverable-to-other-bots).
+7. [Connect the bot platform](#connect-the-hiring-agent-recommended-default) to the dashboard's `/mcp` endpoint.
 
 Connecting GitHub is an optional later step. See [Connect GitHub](#connect-github).
 
@@ -81,7 +82,15 @@ The package is `@dhannusch/pitwall`. Installation does not require an npm accoun
 
 The test asks for `PITWALL-READY` without commands or file changes. It uses one worker turn and the account's usage allowance. Automatic selection chooses an installed tool whose login check succeeds; `--worker claude` or `--worker codex` makes the choice explicit.
 
-On `ready`, have the hiring agent read the returned skill path: `$PITWALL_HOME/skills/pitwall/SKILL.md`. Setup does not modify the agent's unrelated instructions or grant any project folders. Add narrowly scoped roots only with the person's approval. The agent can use the local CLI or connect to the dashboard's OAuth MCP endpoint. A card can show job status in clients that support MCP Apps; keep a text and link fallback.
+On `ready`, have the hiring agent read the skill at the returned path, `$PITWALL_HOME/skills/pitwall/SKILL.md`. Setup does not modify the agent's unrelated instructions or grant any project folders. Add narrowly scoped roots only with the person's approval. The hiring agent should start jobs through the Pitwall MCP connector by default.
+
+### Connect the hiring agent (recommended default)
+
+Add the dashboard's MCP URL as a remote MCP connector in your bot platform. Use the installer's `mcp_url` result, which is the dashboard URL plus `/mcp`.
+
+The endpoint uses OAuth. On the Pitwall Connect page, the owner signs in, selects the paired computer, and approves the requested scopes. If the Connect window asks the owner to sign in, choose **Sign in with a device**. On a signed-in device, open **Settings → Devices → Approve a device** and approve the displayed code. Continue in the original Connect window.
+
+Start jobs with the connector's `pitwall_run` tool. Pass a fresh UUID as `request_id` for each new job and reuse it only to retry the same submission. Clients that support MCP Apps show the owner a live job card in chat. Keep the text and dashboard link fallback. Use the CLI to start jobs only when the connector is unavailable, the connector fails, or the owner asks.
 
 ### Keep the daemon running after a restart
 
@@ -145,7 +154,7 @@ The first command prints a one-time code. Give it to the owner, who enters it at
 
 ## Make Pitwall discoverable to other bots
 
-The skill created by `init` is a local CLI reference. It is not registered in a bot platform's account-level shared library. A new bot does not learn about Pitwall just because another bot completed setup. Loadout configures hired workers; it does not distribute this hiring skill to bots.
+The skill created by `init` describes the connector default and includes a local CLI reference. It is not registered in a bot platform's account-level shared library. A new bot does not learn about Pitwall just because another bot completed setup. Loadout configures hired workers; it does not distribute this hiring skill to bots.
 
 For platforms with account-level shared skills, add [the portable Pitwall skill](../skills/pitwall/SKILL.md) through that platform's supported library tools. Store it outside the worker computer, in the library available to the intended bots. Do not replace it with a pointer to one computer's local file: a bot on another computer cannot read that path. Pitwall does not currently register skills with Grok or promise that Grok loads them for every bot.
 
@@ -153,12 +162,10 @@ Keep a separate, non-secret installation note alongside the shared skill using t
 
 - The intended dashboard URL and worker computer label.
 - For each local installation, the computer it belongs to, CLI location or install prefix, confirmed `PITWALL_HOME`, and returned local skill path.
-- For remote access, the approved connector name, dashboard and selected computer. Connector availability and permissions must be checked per bot.
+- The approved connector name as the default way to start jobs, with its dashboard and selected computer. Connector availability and permissions must be checked per bot.
 - Owner-approved machine limits, such as a temporary one-job limit on a computer with little free memory.
 
 Do not include tokens, session cookies, pairing data, recovery keys or private sign-in links. Paths identify an installation only on its named computer. Bots sharing one installation keep its existing state and pairing and use distinct, stable agent IDs. Bots on another computer need an approved remote connector or their own authorized setup. Do not rerun `init` just to introduce another bot to an existing installation.
-
-If the connector's Connect window asks you to sign in, choose **Sign in with a device**. Approve the code from a signed-in device to resume the connection in the original window.
 
 Verify discovery with a newly created bot, not the bot that installed Pitwall. Ask: “Without installing anything or starting a job, find our Pitwall instructions and identify the dashboard, worker computer and access method available to you. Report anything missing.” Check that it finds the shared skill, uses the intended installation and does not assume access from another bot's memory. Record the result before calling shared discovery complete. Exact Grok library controls and propagation to new bots still need to be verified in the owner's account.
 

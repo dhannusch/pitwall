@@ -1,8 +1,7 @@
 ---
 name: pitwall
-description: Hire the owner's Claude Code and Codex workers through Pitwall, follow jobs, answer worker questions, and return dashboard links.
+description: Hire the owner's Claude Code and Codex workers through Pitwall (start jobs with the Pitwall connector's run tool by default so the owner sees a live job card), follow jobs, answer worker questions, and return dashboard links.
 ---
-
 # Pitwall
 
 Pitwall runs the owner's coding CLIs on a paired computer. This skill can live in
@@ -14,13 +13,13 @@ current bot before using it; shared instructions do not grant access or pairing.
 Use the owner's installation note to identify the dashboard and approved worker
 computer. Do not assume a new bot shares another bot's computer, paths or memory.
 
-- On the worker computer, confirm the installed `pitwall` command and that
+- Check whether the bot has an owner-approved Pitwall MCP connector for the
+  intended dashboard and computer. Check its tool schemas and access. A similarly
+  named review connector is not proof of the right target.
+- On the worker computer, also confirm the installed `pitwall` command and that
   computer's `PITWALL_HOME`. Read `$PITWALL_HOME/skills/pitwall/SKILL.md` for
   the installed version's CLI instructions. Set the confirmed `PITWALL_HOME` on every CLI call.
   The default is `~/.pitwall`, but do not substitute it for a custom installation.
-- From another computer, use an available, owner-approved Pitwall MCP connector
-  for the intended dashboard and computer. Check its tool schemas and access.
-  A similarly named review connector is not proof of the right target.
 - If access or the installation mapping is missing, report what is needed.
   Follow the [setup guide](https://github.com/dhannusch/pitwall/blob/main/docs/INSTALLATION.md)
   when installation is requested. Do not create a duplicate installation, pair
@@ -34,14 +33,28 @@ Use `pitwall start` on the worker computer to bring its daemon online. Check
 automatic startup with `pitwall autostart status`. Get the owner's approval
 before changing startup settings. See the [autostart setup](https://github.com/dhannusch/pitwall/blob/main/docs/INSTALLATION.md#keep-the-daemon-running-after-a-restart).
 
+## Start jobs with the connector by default
+
+When a Pitwall MCP connector for the installation is available, start every job
+with its run tool (`pitwall_run`), even when the bot's shell is on the worker
+computer. The host then shows the owner a live job card in chat that updates
+until the job finishes. Pass a new request ID (a fresh UUID) on each run call;
+reuse one only to retry the same submission.
+
+Use the CLI to start a job only when no connector is available, the connector
+fails, or the owner asks for it. Keep using the CLI for actions the connector
+does not offer, such as `pr`, `prune`, `start` and `autostart`. If the dashboard
+reports the computer offline, run a CLI command such as `pitwall status` on the
+worker computer to bring the daemon up, then retry the connector.
+
 ## Hire and follow workers
 
 Start with `usage` and `roots` on the selected installation. Use a stable, distinct
 agent ID for this bot on `run`, `inbox` and `reply`. All bots on the same computer
 share its capacity and the owner's plan limits. Respect its current limits.
 
-For CLI commands use `pitwall --help` and the local skill. For MCP use the exposed
-tools. Save the job ID and dashboard link when submitting work. Follow `status`,
+For MCP use the exposed tools; for CLI commands use `pitwall --help` and the local
+skill. Save the job ID and dashboard link when submitting work. Follow `status`,
 read `inbox` or `thread`, and answer questions with `reply`. A wait timeout leaves
 the job running; do not submit it again. Use a stable message ID when retrying a
 reply. Failed and canceled jobs cannot be resumed.
@@ -50,8 +63,9 @@ Omit the project directory for scratch tasks. Get owner approval before adding
 project folders. Workers run in separate worktrees and do not inherit uncommitted
 changes from the original checkout. Review results before any merge or delivery
 requiring owner approval. When the owner asks for a pull request, `pitwall pr <job>`
-pushes the job's committed branch and opens one. It is safe to repeat. Give the owner a summary and dashboard link even when
-the host renders an MCP App card.
+pushes the job's committed branch and opens one. It is safe to repeat. Give the
+owner a short summary and dashboard link when the job finishes, even though the
+card shows its progress.
 
 Never inspect or copy CLI login tokens. If sign-in is needed, direct the owner to
 the selected dashboard's Tool sign-in page. Only the hiring bot creates jobs;
