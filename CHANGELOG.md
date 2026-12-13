@@ -4,6 +4,7 @@
 
 ### Fixed
 
+- Keep completed Codex jobs idle when a command exits after its turn ends.
 - Require HTTPS for remote pairing and daemon links. Mask npm tokens and password, secret and token assignments.
 
 ## [0.2.2](https://github.com/dhannusch/pitwall/releases/tag/v0.2.2) - 2026-12-13
