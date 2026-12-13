@@ -1,3 +1,4 @@
+import { dashboardOrigin } from "./origin.ts";
 import { readFileSync } from "node:fs";
 import { z } from "zod";
 import { DISMISS_UNTRACKED_FEATURE, PUBLISH_FEATURE, parseDashboardMessage, type DashboardMessage } from "@pitwall/protocol";
@@ -52,7 +53,7 @@ function parseFrame(data: unknown): DashboardMessage | undefined {
  * the link replays the outbox from there.
  */
 export function startLink({ store, home, dashboardUrl, followStore = false, onError = console.error, onCommand }: LinkOptions): Link {
-  const origin = new URL(dashboardUrl).origin;
+  const origin = dashboardOrigin(dashboardUrl);
   const db = openLinkDb(home);
   const credentials = readCredentials(db);
   if (credentials?.dashboardUrl !== origin) {
