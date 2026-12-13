@@ -56,10 +56,12 @@ export type CodexPermissions = z.infer<typeof CodexPermissions>;
 
 /** An unset model or effort leaves the choice to the tool. */
 export const LoadoutDefaults = z.object({
-  claude: z.object({ model: ModelName.optional(), effort: EffortName.optional(), permissions: ClaudePermissions }),
+  claude: z.object({ model: ModelName.optional(), effort: EffortName.optional(), permissions: ClaudePermissions.default("read-only") }).prefault({}),
   codex: z.object({ model: ModelName.optional(), effort: EffortName.optional(), permissions: CodexPermissions }),
 });
 export type LoadoutDefaults = z.infer<typeof LoadoutDefaults>;
+
+const defaultProfiles = LoadoutDefaults.parse({ codex: { permissions: "workspace-write" } });
 
 export const MAX_INSTRUCTIONS = 32_000;
 
@@ -72,7 +74,7 @@ export const Loadout = z.object({
     .array(LoadoutMcpServer)
     .max(16)
     .refine(unique((s: LoadoutMcpServer) => s.name.toLowerCase()), "Server names must differ."),
-  defaults: LoadoutDefaults,
+  defaults: LoadoutDefaults.prefault(defaultProfiles),
 });
 export type Loadout = z.infer<typeof Loadout>;
 
@@ -81,7 +83,7 @@ export const emptyLoadout: Loadout = {
   instructions: "",
   skills: [],
   mcpServers: [],
-  defaults: { claude: { permissions: "bypass" }, codex: { permissions: "workspace-write" } },
+  defaults: defaultProfiles,
 };
 
 /** An item the daemon writes to disk and can find edited: the instructions, or one skill package. */

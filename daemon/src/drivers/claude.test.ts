@@ -138,11 +138,17 @@ describe("parseClaudeLine on other lines", () => {
 describe("claudeArgs", () => {
   const flag = (args: string[], name: string) => (args.includes(name) ? args[args.indexOf(name) + 1] : undefined);
 
-  it("keeps user settings out and bypasses permissions when the loadout sets nothing", () => {
+  it("keeps user settings out and checks permissions when the loadout sets nothing", () => {
     const args = claudeArgs([], undefined);
     expect(flag(args, "--setting-sources")).toBe("project,local");
-    expect(flag(args, "--permission-mode")).toBe("bypassPermissions");
+    expect(flag(args, "--permission-mode")).toBe("dontAsk");
+    expect(flag(claudeArgs([], "resume", { mcpServers: [] }), "--permission-mode")).toBe("dontAsk");
     for (const name of ["--model", "--effort", "--plugin-dir", "--append-system-prompt-file", "--resume"]) expect(args).not.toContain(name);
+  });
+
+  it("honors a pinned bypass on resume", () => {
+    const args = claudeArgs([], "resume", { mcpServers: [], permissions: "bypassPermissions" });
+    expect(flag(args, "--permission-mode")).toBe("bypassPermissions");
   });
 
   it("passes the loadout's instructions, skills, model, effort and permissions", () => {

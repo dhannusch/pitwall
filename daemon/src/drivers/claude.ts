@@ -160,7 +160,7 @@ export function claudeArgs(mcpServers: readonly McpServer[], sessionId: string |
     ...["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose"],
     ...["--mcp-config", JSON.stringify(mcpConfig), "--strict-mcp-config"],
     ...["--setting-sources", "project,local"],
-    ...["--permission-mode", setup?.permissions ?? "bypassPermissions"],
+    ...["--permission-mode", setup?.permissions ?? "dontAsk"],
     // Nobody can answer the built-in question tool in print mode. Questions go through the `ask` MCP tool.
     ...["--disallowedTools", "AskUserQuestion"],
     ...(setup?.model ? ["--model", setup.model] : []),

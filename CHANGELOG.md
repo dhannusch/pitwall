@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Changed
+
+- Behavior change. Claude Code now checks permissions by default (**Read only**). Choose **Bypass permissions** in Loadout to skip checks for new jobs on that computer. Saved choices and pinned jobs keep their modes.
+
 ### Fixed
 
 - Keep completed Codex jobs idle when a command exits after its turn ends.

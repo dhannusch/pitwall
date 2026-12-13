@@ -13,7 +13,7 @@ Include the affected revision, a minimal reproduction with fictional data, the i
 Pitwall is personal infrastructure for an owner and their trusted hiring agents. It is not a multi-tenant service for hostile users or a safe execution environment for arbitrary code.
 
 - **Workers use your account and computer.** CLIs run as the daemon's operating-system user. Their commands can affect files, network services and accounts available to that user.
-- **Defaults favor unattended work.** Claude Code uses bypass-permissions mode without a sandbox. Codex uses workspace-write with interactive approval disabled. Review Loadout permissions before use. Tool sandbox behavior belongs to the installed CLI.
+- **Claude Code checks permissions by default.** Read only (`dontAsk`) denies tools that need approval. **Bypass permissions** skips checks without a sandbox. Review each computer's [Loadout](docs/INSTALLATION.md#claude-code-permissions) before upgrading. Saved bypass settings persist. Codex uses workspace-write with interactive approval disabled.
 - **Allowed roots select job locations.** They restrict which repositories Pitwall accepts for jobs. They do not sandbox every command or prevent access to every file outside those roots. Separate worktrees isolate Git changes, not the operating system.
 - **Use a dedicated environment for sensitive work.** Give the worker only the files and services its tasks need. Do not make privileged credentials available to untrusted jobs.
 - **Login tokens belong to the tools.** Pitwall never reads, stores or logs CLI login tokens. Use the vendors' login flows. Do not send tokens to a hiring agent or paste them into Pitwall issues.

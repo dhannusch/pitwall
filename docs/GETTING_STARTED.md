@@ -124,7 +124,7 @@ node daemon/src/cli/main.ts pair https://your-worker.example.workers.dev
 
 Replace the example URL with your actual deployment. The command prints a pairing code and owner page. Sign in, approve that computer, and keep the daemon running. It connects outbound; no inbound daemon port is needed.
 
-Use Loadout to review instructions and permissions. Use Connectors to approve an agent's access to a specific computer and its required scopes. Do not share the owner link as a public demo.
+Claude Code defaults to **Read only** and denies tools that need approval. Review [Claude Code permissions](INSTALLATION.md#claude-code-permissions) in each computer's Loadout before upgrading. Saved bypass settings persist. Use Connectors to approve an agent's access to a specific computer and its required scopes. Do not share the owner link as a public demo.
 
 ## Put Pitwall on your phone
 
