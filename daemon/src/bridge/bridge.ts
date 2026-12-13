@@ -155,7 +155,7 @@ export class Bridge {
   }
 
   inbox(agent: string, after: number, connector?: string) {
-    const rows = this.store.database.prepare("SELECT messages.rowid AS cursor, messages.data FROM messages JOIN job_access ON job_access.id = messages.job WHERE agent = ? AND (? IS NULL OR connector = ?) AND messages.rowid > ? ORDER BY messages.rowid LIMIT 100").all(agent, connector ?? null, connector ?? null, after);
+    const rows = this.store.database.prepare("SELECT messages.rowid AS cursor, messages.data FROM messages JOIN job_access ON job_access.id = messages.job WHERE agent = ? AND (? IS NULL OR connector IS NULL OR connector = ?) AND messages.rowid > ? ORDER BY messages.rowid LIMIT 100").all(agent, connector ?? null, connector ?? null, after);
     const parsed = rows.map((raw) => z.object({ cursor: z.number(), data: z.string() }).parse(raw));
     return { messages: parsed.map((row) => messageView(this.decodeMessage(row.data))), cursor: parsed.at(-1)?.cursor ?? after };
   }

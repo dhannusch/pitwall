@@ -4,6 +4,7 @@ import { z } from "zod";
 import { DaemonMessage, Event, Job, JobId, Message, Worker, type JobPr, type JobResult } from "@pitwall/protocol";
 import { applyMove, type JobMove } from "./transitions.ts";
 
+/** Jobs started before connector scoping, and by the CLI, record no connection. Their hiring agent alone grants access. */
 export type ConnectorCaller = { agent: string; connector: string };
 export type NewJob = Omit<Job, "state">;
 /** A daemon message with no table of its own, such as the loadout's status or a sign-in's progress. */
@@ -28,7 +29,7 @@ const tables = `
   CREATE TABLE IF NOT EXISTS job_connectors (job TEXT PRIMARY KEY, connector TEXT NOT NULL) STRICT;
   CREATE VIEW IF NOT EXISTS job_access AS
     SELECT jobs.id, jobs.rowid AS position, jobs.data, jobs.data ->> '$.requestedBy' AS agent,
-           coalesce(job_connectors.connector, jobs.data ->> '$.requestedBy') AS connector
+           job_connectors.connector AS connector
     FROM jobs LEFT JOIN job_connectors ON job_connectors.job = jobs.id;
   CREATE TABLE IF NOT EXISTS messages (
     id TEXT PRIMARY KEY,
@@ -185,13 +186,13 @@ export class Store {
 
   getJob(id: JobId, caller?: ConnectorCaller): Job | undefined {
     const row = caller
-      ? this.#db.prepare("SELECT data FROM job_access WHERE id = ? AND agent = ? AND connector = ?").get(id, caller.agent, caller.connector)
+      ? this.#db.prepare("SELECT data FROM job_access WHERE id = ? AND agent = ? AND (connector IS NULL OR connector = ?)").get(id, caller.agent, caller.connector)
       : this.#sql.getJob.get(id);
     return row === undefined ? undefined : decodeJob(row);
   }
 
   listJobs(caller?: ConnectorCaller): Job[] {
-    if (caller) return this.#db.prepare("SELECT data FROM job_access WHERE agent = ? AND connector = ? ORDER BY position").all(caller.agent, caller.connector).map(decodeJob);
+    if (caller) return this.#db.prepare("SELECT data FROM job_access WHERE agent = ? AND (connector IS NULL OR connector = ?) ORDER BY position").all(caller.agent, caller.connector).map(decodeJob);
     return this.#sql.listJobs.all().map(decodeJob);
   }
 

@@ -248,6 +248,11 @@ describe("worker bridge", () => {
       expect(store.listMessages(job.id)).toContainEqual(expect.objectContaining({
         from: { agent }, body: "Follow up",
       }));
+
+      // A job that records no connection, such as one started before scoping, stays with its hiring agent.
+      const legacy = store.createJob({ id: JobId.parse("job-1e9ac700"), requestedBy: AgentId.parse(agent), worker: job.worker, task: "Older job", dir: job.dir });
+      expect(await execute({ op: "status", job: legacy.id, agent }, "connector:other")).toMatchObject({ result: { ok: true, result: { job_id: legacy.id } } });
+      expect(await execute({ op: "thread", job: legacy.id, agent: "other-bot" })).toMatchObject({ result: { ok: false, error: { code: "job_not_found" } } });
     } finally {
       await new Promise<void>((resolve) => server.close(() => resolve()));
     }
