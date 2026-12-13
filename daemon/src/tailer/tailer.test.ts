@@ -155,6 +155,35 @@ describe("tailer", () => {
     }
   });
 
+  it.each(["claude", "codex"] as const)("keeps a %s session working while its log is still being written", async (tool) => {
+    const file = tool === "claude" ? claudeFile : codexFile;
+    const id = JobId.parse(tool === "claude" ? claudeJob : codexJob);
+    const log = (tool === "claude" ? claudeLog : codexLog).toString();
+    const end = tool === "claude" ? '"stop_reason":"end_turn"' : '"type":"task_complete"';
+    const rows = log.trimEnd().split("\n");
+    writeFileSync(file, rows.slice(0, rows.findIndex((row) => row.includes(end))).join("\n") + "\n");
+    const clock = vi.spyOn(Date, "now");
+    try {
+      const now = Date.now();
+      const t = tailer();
+      await t.scan();
+      expect(store.getJob(id)?.state).toBe("working");
+      clock.mockReturnValue(now + 14 * 60_000);
+      await t.scan();
+      expect(store.getJob(id)?.state).toBe("working");
+      // The log was last written 10 minutes before this scan, so the job is still live 16 minutes in.
+      utimesSync(file, new Date(now + 6 * 60_000), new Date(now + 6 * 60_000));
+      clock.mockReturnValue(now + 16 * 60_000);
+      await t.scan();
+      expect(store.getJob(id)?.state).toBe("working");
+      clock.mockReturnValue(now + 22 * 60_000);
+      await t.scan();
+      expect(store.getJob(id)?.state).toBe("idle");
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
   it("keeps a dismissed job hidden when its log grows across a restart", async () => {
     writeFileSync(codexFile, codexLog);
     await tailer().scan();
