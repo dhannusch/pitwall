@@ -1,8 +1,11 @@
 import { runInNewContext } from 'node:vm';
 
+type ClickEvent = { defaultPrevented: boolean; preventDefault(): void };
+const navigations: string[] = [];
+
 class Element {
   private nodes: (Element | string)[] = [];
-  private clickListener?: () => void;
+  private clickListener?: (event: ClickEvent) => void;
   readonly attributes = new Map<string, string>();
   className = '';
   hidden = false;
@@ -43,12 +46,15 @@ class Element {
     if (child !== '') this.nodes.push(child);
   }
 
-  addEventListener(type: string, listener: () => void) {
+  addEventListener(type: string, listener: (event: ClickEvent) => void) {
     if (type === 'click') this.clickListener = listener;
   }
 
   click() {
-    this.clickListener?.();
+    const event = { defaultPrevented: false, preventDefault() { this.defaultPrevented = true; } };
+    this.clickListener?.(event);
+    if (!event.defaultPrevented && this.localName === 'a' && this.href) navigations.push(this.href);
+    return !event.defaultPrevented;
   }
 
   tree(): unknown {
@@ -64,16 +70,26 @@ type Message = {
   error?: { code: number; message: string };
 };
 
-export function runCard(script: string) {
+export function runCard(script: string, options: { popups?: boolean } = {}) {
   const elements = new Map<string, Element>();
   const sent: Message[] = [];
+  const opened: { url: string; target: string; popup: { opener: unknown } }[] = [];
+  const window = {
+    open(url: string, target: string) {
+      if (options.popups === false) return null;
+      const popup = { opener: window as unknown };
+      opened.push({ url, target, popup });
+      return popup;
+    },
+  };
+  navigations.length = 0;
   const parent = { postMessage(message: Message) { sent.push(message); } };
   let receive: ((event: { source: object; data: unknown }) => void) | undefined;
   let visibilityChanged: (() => void) | undefined;
   function element(id: string) {
     const existing = elements.get(id);
     if (existing) return existing;
-    const created = new Element(id === 'summary' ? 'div' : id === 'summary-toggle' ? 'button' : id === 'title' ? 'h2' : id);
+    const created = new Element(id === 'summary' ? 'div' : id === 'summary-toggle' ? 'button' : id === 'title' ? 'h2' : id === 'link' ? 'a' : id);
     elements.set(id, created);
     return created;
   }
@@ -86,7 +102,7 @@ export function runCard(script: string) {
     },
   };
   runInNewContext(script, {
-    document, parent, URL, Date, setTimeout, clearTimeout,
+    document, parent, window, URL, Date, setTimeout, clearTimeout,
     addEventListener(type: string, listener: typeof receive) {
       if (type === 'message') receive = listener;
     },
@@ -95,8 +111,9 @@ export function runCard(script: string) {
     receive?.({ source, data: { jsonrpc: '2.0', ...message } });
   }
   return {
-    element, sent, deliver,
+    element, sent, deliver, opened, navigations,
     calls: () => sent.filter(message => message.method === 'tools/call'),
+    linkRequests: () => sent.filter(message => message.method === 'ui/open-link'),
     initialize(hostCapabilities: object = { serverTools: {} }) {
       deliver({ id: 1, result: { hostCapabilities } });
     },

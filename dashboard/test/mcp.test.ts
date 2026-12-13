@@ -3,6 +3,7 @@ import { afterAll,afterEach,beforeAll,beforeEach,describe,expect,it,vi } from 'v
 import { openLink,ownerStorage,pairDaemon,signIn,startDashboard,type Dashboard } from './harness.ts';
 import { z } from 'zod';
 import { runCard } from './mcp-card.ts';
+import { app } from '../src/mcp/card.ts';
 
 let dashboard:Dashboard,origin:string,cookie:string;
 beforeAll(async()=>{dashboard=await startDashboard();origin=dashboard.origin;cookie=await signIn(origin)});
@@ -159,7 +160,7 @@ describe('MCP command routing',()=>{
 
 describe('MCP job card', () => {
   const uri = 'ui://pitwall/job.html';
-  const jobUrl = 'https://pitwall.example/job?job=job-live';
+  let jobUrl: string;
   const requestId = '5192a6f1-090f-4715-8be6-f91a52ccc24f';
   const submitted = {job_id: 'job-live', state: 'submitted', task: 'Tiny task'};
   const working = {...submitted, state: 'working', activity: {line: 'Reading README.md'}};
@@ -172,6 +173,7 @@ describe('MCP job card', () => {
   let script: string;
 
   beforeAll(async () => {
+    jobUrl = origin + '/job?job=job-live';
     const {daemonId} = await pairDaemon(origin, cookie);
     const auth = await connect(daemonId);
     const response = await (await rpc(auth.access_token, 'resources/read', {uri})).json();
@@ -501,13 +503,110 @@ describe('MCP job card', () => {
     expect(card.calls()).toHaveLength(0);
   });
 
-  it('hides an unsafe link', () => {
+  it.each([
+    'http://pitwall.example/job',
+    'https://pitwall.example/job?job=job-live',
+    'javascript:alert(1)',
+  ])('hides an unsafe job link %s', url => {
     const card = runCard(script);
     card.initialize();
     card.notify(result());
     expect(card.element('link').hidden).toBe(false);
-    card.notify(result(submitted, 'http://pitwall.example/job'));
+    card.notify(result(submitted, url));
     expect(card.element('link')).toMatchObject({href: '', hidden: true});
+  });
+
+  it('hides a dashboard link that is not a job page', () => {
+    const card = runCard(script);
+    card.initialize();
+    card.notify(result(submitted, origin + '/settings'));
+    expect(card.element('link')).toMatchObject({href: '', hidden: true});
+  });
+
+  it('pins the job link to the dashboard that served the card', () => {
+    const page = app('https://pitwall.example');
+    const served = /<script>([\s\S]+)<\/script>/.exec(page)?.[1] ?? '';
+    const card = runCard(served);
+    card.initialize({openLinks: {}});
+    card.notify(result(submitted, 'https://pitwall.example/job?job=job-live'));
+    expect(card.element('link')).toMatchObject({href: 'https://pitwall.example/job?job=job-live', hidden: false});
+    card.notify(result(submitted, 'https://evil.example/job?job=job-live'));
+    expect(card.element('link').hidden).toBe(true);
+  });
+
+  it('asks the host to open the job link', () => {
+    const card = runCard(script);
+    card.initialize({serverTools: {}, openLinks: {}});
+    card.notify(result());
+    expect(card.element('link').click()).toBe(false);
+    const [request] = card.linkRequests();
+    expect(request).toMatchObject({jsonrpc: '2.0', method: 'ui/open-link', params: {url: jobUrl}});
+    expect(request?.id).not.toBe(1);
+    card.deliver({id: request?.id, result: {}});
+    expect(card.opened).toEqual([]);
+    expect(card.navigations).toEqual([]);
+  });
+
+  it('asks the host to open summary links', () => {
+    const card = showSummary('[Docs](https://example.com/docs)');
+    const [link] = card.element('summary').children[0]?.children ?? [];
+    expect(link?.click()).toBe(false);
+    expect(card.linkRequests()).toMatchObject([{params: {url: 'https://example.com/docs'}}]);
+  });
+
+  it.each([
+    ['refuses', {error: {code: -32000, message: 'Policy violation'}}],
+    ['does not know the method', {error: {code: -32601, message: 'Method not found'}}],
+    ['flags an error', {result: {isError: true}}],
+  ])('opens a new window when the host %s', (_, reply) => {
+    const card = runCard(script);
+    card.initialize();
+    card.notify(result());
+    card.element('link').click();
+    card.deliver({id: card.linkRequests()[0]?.id, ...reply});
+    expect(card.opened).toMatchObject([{url: jobUrl, target: '_blank', popup: {opener: null}}]);
+    expect(card.navigations).toEqual([]);
+  });
+
+  it('follows the plain link when the host and the popup both fail', () => {
+    const card = runCard(script, {popups: false});
+    card.initialize();
+    card.notify(result());
+    card.element('link').click();
+    card.deliver({id: card.linkRequests()[0]?.id, error: {code: -32601, message: 'Method not found'}});
+    expect(card.navigations).toEqual([jobUrl]);
+    expect(card.linkRequests()).toHaveLength(1);
+  });
+
+  it('ignores a reply to a link request that was already handled', () => {
+    const card = runCard(script);
+    card.initialize();
+    card.notify(result());
+    card.element('link').click();
+    const id = card.linkRequests()[0]?.id;
+    card.deliver({id, result: {}});
+    card.deliver({id, error: {code: -32000, message: 'Late'}});
+    expect(card.opened).toEqual([]);
+  });
+
+  it.each([
+    ['has not answered ui/initialize', undefined],
+    ['turns off openLinks', {serverTools: {}, openLinks: false}],
+  ])('uses the plain link when the host %s', (_, capabilities) => {
+    const card = runCard(script);
+    if (capabilities) card.initialize(capabilities);
+    card.notify(result());
+    expect(card.element('link').click()).toBe(true);
+    expect(card.linkRequests()).toEqual([]);
+    expect(card.navigations).toEqual([jobUrl]);
+  });
+
+  it('uses the plain link when ui/initialize times out', () => {
+    const card = runCard(script);
+    vi.advanceTimersByTime(20000);
+    card.notify(result());
+    expect(card.element('link').click()).toBe(true);
+    expect(card.linkRequests()).toEqual([]);
   });
 
   it('ignores messages from another window', () => {

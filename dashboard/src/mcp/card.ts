@@ -1,6 +1,6 @@
 export const appUri = 'ui://pitwall/job.html';
 
-export const app = String.raw`<!doctype html>
+export const app = (origin: string) => String.raw`<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
@@ -28,9 +28,10 @@ ul{padding-left:18px}
 <button id="summary-toggle" type="button" aria-controls="summary" hidden>Show more</button>
 <ul id="files"></ul>
 <p id="notice" role="status"></p>
-<a id="link" target="_blank" rel="noopener noreferrer" hidden>Open job in Pitwall</a>
+<a id="link" hidden>Open job in Pitwall</a>
 <script>
 const element = id => document.getElementById(id);
+const dashboardOrigin = ${JSON.stringify(new URL(origin).origin)};
 const terminal = new Set(['completed', 'failed', 'canceled']);
 const stateDescriptions = new Map([
   ['submitted', 'Waiting for a worker…'],
@@ -55,6 +56,9 @@ let inFlight;
 let nextId = 2;
 let summaryJob;
 let expanded = false;
+let linkOpening;
+let followNatively;
+const linkRequests = new Map();
 
 const summaryBox = element('summary');
 const summaryToggle = element('summary-toggle');
@@ -70,6 +74,57 @@ summaryToggle.addEventListener('click', () => {
   updateSummaryToggle();
 });
 
+function jobLink(value) {
+  try {
+    const url = new URL(value);
+    const secure = url.protocol === 'https:' || ['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname);
+    if (secure && url.origin === dashboardOrigin && url.pathname === '/job') return url.href;
+  } catch {}
+  return '';
+}
+
+function openFallback(anchor) {
+  try {
+    const opened = window.open(anchor.href, '_blank');
+    if (opened) {
+      opened.opener = null;
+      return;
+    }
+  } catch {}
+  followNatively = anchor;
+  anchor.click();
+}
+
+function follow(event, anchor, allowed) {
+  if (followNatively === anchor) {
+    followNatively = undefined;
+    return;
+  }
+  const url = allowed(anchor.href);
+  if (!url) return event.preventDefault();
+  if (!linkOpening) return;
+  event.preventDefault();
+  const id = nextId++;
+  linkRequests.set(id, anchor);
+  send({id, method: 'ui/open-link', params: {url}});
+}
+
+function httpsLink(value) {
+  try {
+    const url = new URL(value);
+    if (url.protocol === 'https:') return url.href;
+  } catch {}
+  return '';
+}
+
+function makeLink(anchor, allowed) {
+  anchor.target = '_blank';
+  anchor.rel = 'noopener noreferrer';
+  anchor.addEventListener('click', event => follow(event, anchor, allowed));
+}
+
+makeLink(element('link'), jobLink);
+
 function appendText(container, tag, value) {
   const child = document.createElement(tag);
   child.textContent = value;
@@ -78,17 +133,11 @@ function appendText(container, tag, value) {
 }
 
 function appendLink(container, label, destination) {
-  try {
-    const url = new URL(destination);
-    if (url.protocol === 'https:') {
-      const link = appendText(container, 'a', label);
-      link.href = url.href;
-      link.target = '_blank';
-      link.rel = 'noopener noreferrer';
-      return;
-    }
-  } catch {}
-  container.append(label);
+  const url = httpsLink(destination);
+  if (!url) return container.append(label);
+  const link = appendText(container, 'a', label);
+  link.href = url;
+  makeLink(link, httpsLink);
 }
 
 function appendInline(container, line) {
@@ -192,13 +241,11 @@ function render(data, response) {
   const link = element('link');
   link.hidden = true;
   link.removeAttribute('href');
-  try {
-    const url = new URL(text(data?.url));
-    if (url.protocol === 'https:' || (url.protocol === 'http:' && url.hostname === '127.0.0.1')) {
-      link.href = url.href;
-      link.hidden = false;
-    }
-  } catch {}
+  const url = jobLink(text(data?.url));
+  if (url) {
+    link.href = url;
+    link.hidden = false;
+  }
 }
 
 function stop(notice = '') {
@@ -267,6 +314,7 @@ function update(message) {
 
 const initializeTimeout = setTimeout(() => {
   allowToolPolling = false;
+  linkOpening = false;
   schedule();
 }, 20000);
 
@@ -296,8 +344,17 @@ addEventListener('message', event => {
     clearTimeout(initializeTimeout);
     const capability = message.result?.hostCapabilities?.serverTools;
     allowToolPolling = !!message.result && capability !== false && capability !== null;
+    const openLinks = message.result?.hostCapabilities?.openLinks;
+    linkOpening = !!message.result && openLinks !== false && openLinks !== null;
     if (message.result) send({method: 'ui/notifications/initialized'});
     schedule();
+    return;
+  }
+
+  const anchor = linkRequests.get(message.id);
+  if (anchor) {
+    linkRequests.delete(message.id);
+    if (message.error || !message.result || message.result.isError) openFallback(anchor);
     return;
   }
 

@@ -75,7 +75,7 @@ export class Mcp {
       return reply({tools});
     }
     if(method==='resources/list')return reply({resources:[{uri:appUri,name:'Pitwall job',mimeType:'text/html;profile=mcp-app'}]});
-    if(method==='resources/read')return params?.uri===appUri?reply({contents:[{uri:appUri,mimeType:'text/html;profile=mcp-app',text:app,_meta:{ui:{csp:{connectDomains:[],resourceDomains:[]}}}}]}):fail(-32602,'Unknown resource');
+    if(method==='resources/read')return params?.uri===appUri?reply({contents:[{uri:appUri,mimeType:'text/html;profile=mcp-app',text:app(url.origin),_meta:{ui:{csp:{connectDomains:[],resourceDomains:[]}}}}]}):fail(-32602,'Unknown resource');
     if(method!=='tools/call')return fail(-32601,'Method not found');
     const parsed=Call.safeParse(params);if(!parsed.success)return fail(-32602,'Invalid tool call');
     const call=parsed.data;
