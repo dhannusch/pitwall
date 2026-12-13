@@ -2,7 +2,7 @@ import { ReleaseVersion, type Tool, type ToolUpdate, type ToolUpdateAction, type
 import { tools } from "../jobs.ts";
 import { version } from "../loadout/probe.ts";
 import type { Store } from "../store/store.ts";
-import { latestRelease, newer, resolveInstall, runUpdate } from "./install.ts";
+import { latestRelease, newer, pin, resolveInstall, runUpdate } from "./install.ts";
 
 const REFRESH_MS = 12 * 3600_000;
 const OFFLINE_RETRY_MS = 3600_000;
@@ -136,7 +136,8 @@ export class ToolUpdateService {
     const previous = entry.status;
     entry.identity = JSON.stringify(install.invocation);
     const available: Available | undefined = latest && newer(latest, current) ? {
-      state: "available", current, latest, method: install.method, command: install.command, canUpdate: Boolean(install.invocation),
+      state: "available", current, latest, method: install.method, canUpdate: Boolean(install.invocation),
+      ...(install.command ? { command: pin(install.method, install.command, latest) } : {}),
     } : undefined;
     entry.status = available
       ? previous?.state === "failed" && previous.current === current && previous.latest === latest

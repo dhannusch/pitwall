@@ -108,6 +108,14 @@ export function newer(candidate: string, installed: string): boolean {
   return index !== -1 && a[index]! > b[index]!;
 }
 
+/**
+ * npm updates install the exact release that was checked, never whatever `@latest` means later.
+ * The command shown to the owner and the one Pitwall runs are pinned the same way.
+ */
+export function pin(method: Install["method"], text: string, latest: string): string {
+  return method === "npm" ? text.replace(/@latest$/, `@${latest}`) : text;
+}
+
 const OUTPUT_LIMIT = 4096;
 
 function scrubOutput(output: string): string {
@@ -141,7 +149,7 @@ export async function runUpdate(
         await writeFile(userConfig, "", { flag: "wx", mode: 0o600 });
         await writeFile(globalConfig, "", { flag: "wx", mode: 0o600 });
         pinned = [...args.slice(0, -1), "--userconfig", userConfig, "--globalconfig", globalConfig,
-          args.at(-1)!.replace(/@latest$/, `@${latest}`)];
+          pin(install.method, args.at(-1)!, latest)];
       } catch {
         log(`tool-update ${tool}: could not prepare isolated npm config files`);
         return "Pitwall could not prepare npm's config files.";

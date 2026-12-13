@@ -43,6 +43,18 @@ it("checks once, quietly backs off offline and reuses fresh metadata", async () 
   expect(f.execute).not.toHaveBeenCalled();
 });
 
+it("reports the exact version it would install, never @latest", async () => {
+  const f = fixture();
+  await f.service.tick();
+  expect(f.service.status().tools.codex).toMatchObject({ command: "npm install -g @openai/codex@0.177.4" });
+  const brew = fixture({ resolve: async () => ({ method: "homebrew", source: npm.source, command: "brew upgrade --cask codex" }) });
+  await brew.service.tick();
+  expect(brew.service.status().tools.codex).toMatchObject({ command: "brew upgrade --cask codex", canUpdate: false });
+  const unknown = fixture({ resolve: async () => ({ method: "unknown", source: npm.source }) });
+  await unknown.service.tick();
+  expect(unknown.service.status().tools.codex).not.toHaveProperty("command");
+});
+
 it("queues owner updates while busy, rejects stale targets, then verifies and refreshes once", async () => {
   const f = fixture();
   await f.service.tick();
