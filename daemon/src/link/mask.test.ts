@@ -30,6 +30,13 @@ const cases: { name: string; before: string; secret: string; after: string }[] =
   { name: "Stripe key", before: "STRIPE_SECRET_KEY=", secret: `sk_${"live"}_${fill(24)}`, after: "" },
   { name: "Stripe key", before: "STRIPE_WEBHOOK_SECRET=", secret: `whsec_${fill(32)}`, after: "" },
   { name: "bearer token", before: "curl -H 'Authorization: Bearer ", secret: fill(40, `${ALNUM}._-`), after: "' https://api.example.com" },
+  { name: "npm token", before: "npm login ", secret: 'npm_' + "FakeOnly".repeat(5), after: " done" },
+  { name: "secret", before: "//registry.npmjs.org/:_authToken=", secret: "fake-npm-value==", after: "" },
+  { name: "secret", before: "password=", secret: "fake-p@ss!", after: " next" },
+  { name: "secret", before: "PASSWORD: ", secret: "fake-pass", after: "" },
+  { name: "secret", before: '{"password": "', secret: 'fake \\"quoted\\" password', after: '"}' },
+  { name: "secret", before: "SECRET = '", secret: "fake secret", after: "'" },
+  { name: "secret", before: "token=", secret: "fake-token", after: "; done" },
   { name: "JWT", before: "session=", secret: `eyJ${fill(30, `${ALNUM}_-`)}.eyJ${fill(60, `${ALNUM}_-`)}.${fill(43, `${ALNUM}_-`)}`, after: "; Path=/" },
   { name: "private key", before: "cat ~/.ssh/id_ed25519\n", secret: privateKey, after: "\nexit 0" },
 ];
@@ -47,6 +54,8 @@ const normal = [
   "-----BEGIN CERTIFICATE-----",
   "AKIA is the prefix of a long-term AWS key, and ghp_ starts a GitHub token.",
   "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==",
+  "Reset the password and keep the token secret. npm_config_cache is set.",
+  "tokenizer=ready mypassword=example secret sauce",
   "Tests: 42 passed, 0 failed (1.83s)",
 ].join("\n");
 
@@ -61,6 +70,12 @@ describe("maskSecrets", () => {
     const masked = maskSecrets(transcript);
     expect(masked).toBe(expected);
     for (const { secret } of cases) expect(masked).not.toContain(secret);
+  });
+
+  it("keeps assignment masking stable and covers entire private key blocks", () => {
+    const masked = maskSecrets('secret=' + privateKey + '\ntoken=fake-example');
+    expect(masked).toBe("secret=[masked secret]\ntoken=[masked secret]");
+    expect(maskSecrets(masked)).toBe(masked);
   });
 
   it("leaves normal transcript text unchanged", () => {

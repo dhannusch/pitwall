@@ -1,3 +1,4 @@
+import { dashboardHint, dashboardOrigin } from "../link/origin.ts";
 import { AgentId, JobTitle, TITLE_LIMIT } from "@pitwall/protocol";
 import { resolve } from "node:path";
 import { parseArgs, type ParseArgsOptionsConfig } from "node:util";
@@ -56,11 +57,8 @@ const specs: Record<string, Spec> = {
       const worker = WorkerChoice.safeParse(values.worker);
       if (!worker.success || positionals.length !== 1) throw bad("init needs one dashboard URL and --worker auto, claude or codex");
       try {
-        const url = new URL(positionals[0]!);
-        if (url.username || url.password || url.search || url.hash || url.pathname !== "/" ||
-          !(url.protocol === "https:" || (url.protocol === "http:" && ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname)))) throw new Error();
-        return { kind: "init", dashboardUrl: url.origin, worker: worker.data };
-      } catch { throw bad("init needs an HTTPS dashboard origin, or HTTP on localhost, without credentials or extra paths"); }
+        return { kind: "init", dashboardUrl: dashboardOrigin(positionals[0]!, false), worker: worker.data };
+      } catch { throw bad(`${dashboardHint} For init, omit paths, queries and fragments.`); }
     },
   },
   run: {
@@ -173,10 +171,8 @@ const specs: Record<string, Spec> = {
     build: (_, positionals) => {
       if (positionals.length !== 1) throw bad("pair takes exactly one dashboard URL");
       try {
-        const url = new URL(positionals[0]!);
-        if (!["http:", "https:"].includes(url.protocol) || url.username || url.password) throw bad("pair needs an HTTP or HTTPS dashboard URL");
-        return { kind: "pair", dashboardUrl: url.origin };
-      } catch { throw bad("pair needs an HTTP or HTTPS dashboard URL"); }
+        return { kind: "pair", dashboardUrl: dashboardOrigin(positionals[0]!) };
+      } catch { throw bad(dashboardHint); }
     },
   },
   start: {
