@@ -9,7 +9,8 @@ function fixture() {
     daemons: [{ id: "one", name: "Computer one", connected: true, lastSeenAt: now },
       { id: "two", name: "Computer two", connected: false, lastSeenAt: now - 1000 }],
     workers: [{ daemon: "one", id: "claude", tool: "claude", plan: "Max", login: "ok", limits: [
-      { window: "5h", status: "allowed", usedPercent: 99, resetsAt: "2026-12-01T13:00:00Z" }] },
+      { window: "5h", status: "allowed", resetsAt: "2026-12-01T13:00:00Z" },
+      { window: "week", usedPercent: 29.000000000000004, resetsAt: "2026-12-03T13:00:00Z" }] },
     { daemon: "two", id: "claude", tool: "claude", plan: "Max", login: "expired", limits: [] },
     { daemon: "one", id: "codex", tool: "codex", plan: "Pro", login: "ok", limits: [
       { window: "5h", usedPercent: 125, resetsAt: "2026-12-01T11:00:00Z" }] }],
@@ -36,10 +37,13 @@ describe("live floor", () => {
     expect(html).toContain("Login expired");
   });
 
-  it("shows Claude status without a percent, and retains overdue Codex readings honestly", () => {
+  it("shows Claude percentages when supplied and falls back to status", () => {
     const html = renderFloor(FloorState.parse(fixture()), now);
     expect(html).toContain("Available");
-    expect(html).not.toContain("99%");
+    expect(html).toContain("Resets in 59m");
+    expect(html).toContain('aria-label="Claude Code Weekly"');
+    expect(html).toContain('aria-valuetext="29% used"');
+    expect(html).not.toContain('aria-label="Claude Code 5-hour"');
     expect(html).toContain("125% used");
     expect(html).toContain('aria-valuenow="100"');
     expect(html).toContain("Reset due. Awaiting a new reading.");
