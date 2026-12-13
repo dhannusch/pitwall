@@ -50,8 +50,8 @@ computer offline while the daemon is down.
 - Stop: pitwall stop <job-id>
 - Open a pull request, only when the owner asks: pitwall pr <job-id>
 
-pitwall run returns immediately by default. Save the job id. Poll status until the job finishes or
-needs input. If you use --wait --timeout 60, a wait_timeout leaves the job running.
+pitwall run returns immediately by default. If you use --wait --timeout 60,
+a wait_timeout leaves the job running.
 Never start another job just because a wait timed out. Reply to input-required jobs.
 A reply to a completed job resumes its session. Failed or canceled jobs are closed.
 Use a stable --message-id for retries of the same reply. Do not repeat an uncertain run.
@@ -60,6 +60,17 @@ Omit --dir for scratch work. Repository jobs use separate worktrees; uncommitted
 in the original repo are not copied. Review the diff and do not merge, push, publish or
 deploy without the owner's permission. pitwall pr pushes only the job's committed branch
 and is safe to repeat. Workers share the owner's plan limits.
+
+## Wake-up by webhook (default)
+
+Register a hook first if the bot can receive webhooks. Use the CLI agent ID or
+the connector job's requested_by from status. For Grok Bot, create a routine
+with a webhook trigger and register its URL and signing secret on the worker
+computer with pitwall hooks set and --secret-file. Keep the secret out of
+chat and logs. Save the job ID and end your turn after starting the job. The
+webhook wakes you when the worker finishes, asks a question, or leaves a note.
+Read the thread or inbox, then reply or summarize for the owner. Poll the inbox
+only if you cannot receive webhooks. Avoid keeping a helper waiting on the job.
 
 Only the hiring agent creates jobs. A worker's ask and note tools return to that agent.
 Give the owner the job summary and dashboard link. MCP clients may render a job card;

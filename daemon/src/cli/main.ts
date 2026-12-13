@@ -30,6 +30,9 @@ try {
     const { autostart } = await import("./autostart.ts");
     const result = await autostart(paths, command, new URL(import.meta.url));
     process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
+  } else if (command.kind === "hooks") {
+    const { manageHooks } = await import("./hooks.ts");
+    process.stdout.write(`${JSON.stringify(manageHooks(paths, command), null, 2)}\n`);
   } else if (command.kind === "daemon") {
     const { runDaemon } = await import("../daemon.ts");
     await runDaemon(paths);

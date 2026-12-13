@@ -5,6 +5,9 @@ const overview = `pitwall hires the Claude Code and Codex CLIs on this computer 
 Usage:
   pitwall init <dashboard-url> [--worker auto|claude|codex]
   pitwall start
+  pitwall hooks set <agent> --url <url> (--secret-file <path> | --secret-stdin)
+  pitwall hooks remove <agent>
+  pitwall hooks list
   pitwall autostart [status|install|remove] [--shell-hook]
   pitwall run <task> [--worker auto|claude|codex] [--dir <path>] [--detach | --wait] [--timeout <seconds>] [--agent <id>]
   pitwall status [<job>]
@@ -68,6 +71,13 @@ not repeated automatically. Read the security model before running workers.`,
 Ensures the local daemon is running. Safe to repeat.
 Prints {"running":true,"pid":123,"started":true}. The pid can be null.
 "started" is false when a daemon was already listening or another start won the race.`,
+  hooks: `pitwall hooks set <agent> --url <url> (--secret-file <path> | --secret-stdin)
+pitwall hooks remove <agent>
+pitwall hooks list
+
+Register a webhook that wakes the hiring agent for questions, notes, and results.
+Set skips queued deliveries for that agent. List shows agent IDs and URLs.
+`,
   autostart: `pitwall autostart [status|install|remove] [--shell-hook]
 
 Manages startup for this $PITWALL_HOME. The default action, status, reads

@@ -293,6 +293,7 @@ describe("driver events", () => {
     const { job, driver } = await started();
     driver.emit({ type: "turn-end", outcome, text: "it broke" });
     expect((await jobs.settled(job.id)).state).toBe(state);
+    expect(store.listMessages(job.id)).toMatchObject([{ kind: "result", body: "it broke", from: { worker: job.id } }]);
     await until(() => driver.closed, Boolean, "close");
   });
 
@@ -336,6 +337,7 @@ describe("driver events", () => {
     const ended = await jobs.settled(job.id);
     expect(ended.state).toBe("failed");
     expect(ended.result?.summary).toMatch(/process ended/);
+    expect(store.listMessages(job.id)).toMatchObject([{ kind: "result", body: ended.result?.summary, from: { worker: job.id } }]);
   });
 
   it("fails the job when the worker cannot start", async () => {
@@ -351,6 +353,7 @@ describe("driver events", () => {
     const job = await failing.run(runRequest());
     const ended = await failing.settled(job.id);
     expect(ended).toMatchObject({ state: "failed", result: { summary: "could not start the worker: spawn codex ENOENT" } });
+    expect(store.listMessages(job.id)).toMatchObject([{ kind: "result", body: ended.result?.summary, from: { worker: job.id } }]);
   });
 
   it("starts the worker with the loadout's setup and servers beside the bridge", async () => {
@@ -434,6 +437,8 @@ describe("stop", () => {
     const { job, driver } = await started();
     const stopped = await jobs.stop(job.id);
     expect(stopped.state).toBe("canceled");
+    await jobs.stop(job.id);
+    expect(store.listMessages(job.id)).toMatchObject([{ kind: "result", body: "Job canceled.", from: { worker: job.id } }]);
     expect(driver.interrupts).toBe(1);
     await until(() => driver.closed, Boolean, "close");
   });
@@ -464,6 +469,9 @@ describe("reconcile", () => {
     store.updateJob(JobId.parse("job-untracked"), { move: "start" });
     jobs.reconcile();
     expect(jobs.get("job-left")).toMatchObject({ state: "failed", result: { summary: "The Pitwall daemon stopped while this job ran." } });
+    jobs.reconcile();
+    const id = JobId.parse("job-left");
+    expect(store.listMessages(id)).toMatchObject([{ kind: "result", from: { worker: id }, body: "The Pitwall daemon stopped while this job ran." }]);
     expect(jobs.get("job-untracked").state).toBe("working");
     expect(store.listWorkers().map((w) => w.id)).toEqual(["claude", "codex"]);
   });

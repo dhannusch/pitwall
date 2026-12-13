@@ -243,7 +243,6 @@ export type TurnLogin = "rejected" | "valid";
 
 export type Effect =
   | { kind: "event"; event: Event }
-  | { kind: "message"; message: Message }
   | { kind: "limits"; worker: WorkerId; limits: readonly WorkerLimit[] }
   | { kind: "job"; change: JobChange }
   | { kind: "run"; next: RunNext }
@@ -297,11 +296,9 @@ const rules: { [T in JobInput["type"]]: Rule<Extract<JobInput, { type: T }>> } =
     const move = legal(job, outcomeMoves[outcome]);
     // A refused login fails the job with a reason the hiring agent can act on. The tool's own words stay in the events.
     const summary = loginRefused ? signInAgain(ctx.tool) : text;
-    const result: Message = { id: MessageId.parse(ctx.newId()), job: job.id, from: { worker: job.id }, kind: "result", body: summary, at: ctx.now };
     const login: TurnLogin | undefined = loginRefused ? "rejected" : outcome === "completed" ? "valid" : undefined;
     return [
       { kind: "job", change: { move, result: { summary, ...changes } } },
-      ...(summary ? [{ kind: "message", message: result } as const] : []),
       ...(login ? [{ kind: "login", reading: login } as const] : []),
       { kind: "run", next: job.state === "input-required" && outcome === "completed" ? "idle" : runAfter(move ? applyMove(job, move) : job.state) },
     ];
@@ -676,9 +673,6 @@ export class Jobs {
         case "event":
           this.#store.appendEvent(effect.event);
           break;
-        case "message":
-          this.#store.appendMessage(effect.message);
-          break;
         case "limits":
           this.#mergeLimits(effect.worker, effect.limits);
           break;
@@ -715,7 +709,16 @@ export class Jobs {
   }
 
   #update(id: JobId, change: JobChange): void {
-    this.#store.updateJob(id, change);
+    this.#store.transaction(() => {
+      const previous = this.get(id);
+      const job = this.#store.updateJob(id, change);
+      if (job.state === previous.state || !(job.state === "completed" || job.state === "failed" || job.state === "canceled")) return;
+      const summary = change.result?.summary;
+      this.#store.appendMessage({
+        id: MessageId.parse(randomUUID()), job: id, from: { worker: id }, kind: "result",
+        body: summary?.trim() ? summary : `Job ${job.state}.`, at: this.#now(),
+      });
+    });
     this.#changed.emit(id);
   }
 

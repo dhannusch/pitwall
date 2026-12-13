@@ -92,6 +92,19 @@ The endpoint uses OAuth. On the Pitwall Connect page, the owner signs in, select
 
 Start jobs with the connector's `pitwall_run` tool. Pass a fresh UUID as `request_id` for each new job and reuse it only to retry the same submission. Clients that support MCP Apps show the owner a live job card in chat. Keep the text and dashboard link fallback. Use the CLI to start jobs only when the connector is unavailable, the connector fails, or the owner asks.
 
+### Wake the hiring bot by webhook (recommended default)
+
+Register a webhook for the hiring bot's agent ID on the worker computer. Use
+the ID passed to `--agent` for CLI jobs or read `requested_by` in the first job's status for a
+connector job. For Grok Bot, create a routine with a webhook trigger. Register
+its URL and signing secret with `pitwall hooks set` and `--secret-file`. Keep the
+secret out of chat and logs.
+
+End the bot's turn after it starts a job. The webhook wakes it when the worker
+finishes, asks a question, or leaves a note. Read the thread or inbox on wake-up.
+Poll the inbox only when the bot cannot receive webhooks. See the
+[webhook commands](../daemon/CLI.md#webhooks).
+
 ### Keep the daemon running after a restart
 
 Run these commands on the worker computer with the same `PITWALL_HOME` you used

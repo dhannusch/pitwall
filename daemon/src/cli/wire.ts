@@ -10,6 +10,8 @@ export const errorCodes = [
   "daemon_unavailable",
   "no_service_manager",
   "autostart_failed",
+  "bad_hooks_config",
+  "hooks_failed",
   "dir_not_found",
   "dir_not_allowed",
   "not_a_repo",
