@@ -142,7 +142,7 @@ export class Owner extends DurableObject<Env> {
       this.#access = new AccessStore(this.#sql, fn => ctx.storage.transactionSync(fn), await sha256Hex(env.PITWALL_ADMIN_KEY ?? ''));
       await this.#schedulePush();
     });
-    this.#mcp = new Mcp({sql:this.#sql, session:async request=>{
+    this.#mcp = new Mcp({sql:this.#sql, schedule:()=>this.#schedulePush(), session:async request=>{
       const url=new URL(request.url),name=url.protocol==='https:'?'__Host-pitwall':'pitwall_session';
       const token=(request.headers.get('cookie')??'').split(';').map(part=>part.trim().split('=')).find(part=>part[0]===name)?.[1];
       return token&&await this.sessionValid(token)?token:null;
@@ -595,6 +595,8 @@ export class Owner extends DurableObject<Env> {
       const flow = JSON.parse(row.data) as LoginFlow;
       return "expiresAt" in flow ? [new Date(flow.expiresAt).getTime()] : flow.state === "starting" ? [new Date(flow.at).getTime() + 35_000] : [];
     });
+    const expiry = this.#mcp.nextExpiry();
+    if (expiry !== undefined) deadlines.push(expiry);
     const accessDeadline=this.#access.next();
     if(accessDeadline!==undefined)deadlines.push(accessDeadline);
     const push = this.#push.next();
@@ -606,6 +608,7 @@ export class Owner extends DurableObject<Env> {
   }
 
   override async alarm(): Promise<void> {
+    this.#mcp.cleanup();
     this.#access.warnings();
     this.#closeExpiredViewers();
     await this.#schedulePush();

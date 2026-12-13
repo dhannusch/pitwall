@@ -94,8 +94,8 @@ Start jobs with the connector's `pitwall_run` tool. Pass a fresh UUID as `reques
 
 ### Wake the hiring bot by webhook (recommended default)
 
-Give each hiring bot its own stable agent ID. Have it pass that ID as `agent` to
-`pitwall_run`, `pitwall_inbox`, and `pitwall_reply`. Without `agent`, connector
+Give each hiring bot its own stable agent ID. Have it pass that ID as `agent` on
+every connector job tool, including status and request polling. Without `agent`, connector
 jobs are attributed to the shared `connector:<grantId>` ID.
 
 Register a webhook for the same ID on the worker computer with

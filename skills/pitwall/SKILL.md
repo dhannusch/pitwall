@@ -52,7 +52,7 @@ worker computer to bring the daemon up, then retry the connector.
 ## Hire and follow workers
 
 Start with `usage` and `roots` on the selected installation. Use a stable, distinct
-agent ID for this bot on `run`, `inbox` and `reply`. All bots on the same computer
+agent ID for this bot on all connector job tools. All bots on the same computer
 share its capacity and the owner's plan limits. Respect its current limits.
 
 Use the exposed MCP tools when connected. For CLI commands, use `pitwall --help`
@@ -74,8 +74,8 @@ the worker's `ask` and `note` tools return to that bot.
 
 ## Wake-up by webhook (default)
 
-Pass your own stable agent ID as `agent` to `pitwall_run`, `pitwall_inbox`, and
-`pitwall_reply`. Without `agent`, connector jobs are attributed to the shared
+Pass your own stable agent ID as `agent` on all job tools,
+including status and request polling. Without `agent`, connector jobs are attributed to the shared
 `connector:<grantId>` ID. Use the same ID with CLI `--agent`.
 
 If you can receive webhooks, register a hook on the worker computer with

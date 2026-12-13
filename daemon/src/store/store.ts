@@ -4,6 +4,7 @@ import { z } from "zod";
 import { DaemonMessage, Event, Job, JobId, Message, Worker, type JobPr, type JobResult } from "@pitwall/protocol";
 import { applyMove, type JobMove } from "./transitions.ts";
 
+export type ConnectorCaller = { agent: string; connector: string };
 export type NewJob = Omit<Job, "state">;
 /** A daemon message with no table of its own, such as the loadout's status or a sign-in's progress. */
 export type StoreNotice = Extract<DaemonMessage, { type: "loadout.status" | "loadout.request" | "loadout.resolved" | "login.flow" | "integration.update" | "remote.result" | "publish.result" }> extends infer M
@@ -24,6 +25,11 @@ const tables = `
   CREATE TABLE IF NOT EXISTS store_changes (seq INTEGER PRIMARY KEY AUTOINCREMENT, body TEXT NOT NULL) STRICT;
   CREATE TABLE IF NOT EXISTS workers (id TEXT PRIMARY KEY, data TEXT NOT NULL) STRICT;
   CREATE TABLE IF NOT EXISTS jobs (id TEXT PRIMARY KEY, data TEXT NOT NULL) STRICT;
+  CREATE TABLE IF NOT EXISTS job_connectors (job TEXT PRIMARY KEY, connector TEXT NOT NULL) STRICT;
+  CREATE VIEW IF NOT EXISTS job_access AS
+    SELECT jobs.id, jobs.rowid AS position, jobs.data, jobs.data ->> '$.requestedBy' AS agent,
+           coalesce(job_connectors.connector, jobs.data ->> '$.requestedBy') AS connector
+    FROM jobs LEFT JOIN job_connectors ON job_connectors.job = jobs.id;
   CREATE TABLE IF NOT EXISTS messages (
     id TEXT PRIMARY KEY,
     data TEXT NOT NULL,
@@ -166,18 +172,26 @@ export class Store {
     return this.#sql.listWorkers.all().map(decodeWorker);
   }
 
-  createJob(job: NewJob): Job {
-    const submitted: Job = { ...job, state: "submitted" };
-    this.#sql.insertJob.run(job.id, JSON.stringify(submitted));
-    return this.#mustGetJob(job.id);
+  createJob(job: NewJob, connector?: string): Job {
+    return this.transaction(() => {
+      const submitted: Job = { ...job, state: "submitted" };
+      this.#sql.insertJob.run(job.id, JSON.stringify(submitted));
+      if (connector !== undefined) {
+        this.#db.prepare("INSERT INTO job_connectors (job, connector) VALUES (?, ?)").run(job.id, connector);
+      }
+      return this.#mustGetJob(job.id);
+    });
   }
 
-  getJob(id: JobId): Job | undefined {
-    const row = this.#sql.getJob.get(id);
+  getJob(id: JobId, caller?: ConnectorCaller): Job | undefined {
+    const row = caller
+      ? this.#db.prepare("SELECT data FROM job_access WHERE id = ? AND agent = ? AND connector = ?").get(id, caller.agent, caller.connector)
+      : this.#sql.getJob.get(id);
     return row === undefined ? undefined : decodeJob(row);
   }
 
-  listJobs(): Job[] {
+  listJobs(caller?: ConnectorCaller): Job[] {
+    if (caller) return this.#db.prepare("SELECT data FROM job_access WHERE agent = ? AND connector = ? ORDER BY position").all(caller.agent, caller.connector).map(decodeJob);
     return this.#sql.listJobs.all().map(decodeJob);
   }
 

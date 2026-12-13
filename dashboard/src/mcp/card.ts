@@ -276,8 +276,8 @@ function poll() {
   render(live.snapshot);
   const id = nextId++;
   const params = live.requestId
-    ? {name: 'pitwall_request_status', arguments: {request_id: live.requestId}}
-    : {name: 'pitwall_status', arguments: {job: live.jobId}};
+    ? {name: 'pitwall_request_status', arguments: {request_id: live.requestId, agent: live.agent}}
+    : {name: 'pitwall_status', arguments: {job: live.jobId, agent: live.agent}};
   const timeout = setTimeout(() => {
     inFlight = undefined;
     if (live) stop(unavailable);
@@ -309,6 +309,7 @@ function update(message) {
     }
     live.jobId = jobId;
     live.requestId = '';
+    live.agent = data.agent ?? job.requested_by;
     live.snapshot = data;
   }
   live.retried = false;
@@ -337,7 +338,7 @@ addEventListener('message', event => {
     const requestId = pendingId(data);
     if (!message.params?.isError && (jobId || requestId) && !terminal.has(job?.state)) {
       const started = Date.now();
-      live = {jobId, requestId, started, deadline: started + 3600000, delay: 3000, retried: false, snapshot: data};
+      live = {jobId, requestId, agent: data.agent ?? job?.requested_by, started, deadline: started + 3600000, delay: 3000, retried: false, snapshot: data};
       deadlineTimer = setTimeout(() => stop(limitReached), 3600000);
     }
     render(data, message.params);
