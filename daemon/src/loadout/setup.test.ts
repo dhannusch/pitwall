@@ -41,6 +41,15 @@ function computer() {
 }
 
 describe("job setup", () => {
+  it("pins saved Claude bypass even after the default changes", async () => {
+    const { root, job } = computer();
+    const dir = job("job-1");
+    const saved: Loadout = { ...emptyLoadout, revision: 1, defaults: { ...emptyLoadout.defaults, claude: { permissions: "bypass" } } };
+    expect((await pinSetup(root, dir, "claude", saved)).permissions).toBe("bypassPermissions");
+    expect((await pinSetup(root, dir, "claude", emptyLoadout)).permissions).toBe("bypassPermissions");
+    expect((await pinSetup(root, job("job-2"), "claude", emptyLoadout)).permissions).toBe("dontAsk");
+  });
+
   it("pins the instructions on disk, links installed skills and maps each tool's permissions", async () => {
     const { root, job } = computer();
     const claudeJob = job("job-1");

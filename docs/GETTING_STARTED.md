@@ -1,6 +1,6 @@
 # Running Pitwall from source
 
-The CLI and dashboard are distributed through npm and GitHub Releases. These are developer instructions for running from a checkout. For normal installation, use [the setup flow](INSTALLATION.md). The final test on the real agent computer is P16.
+The CLI and dashboard are distributed through npm and GitHub Releases. These are developer instructions for running from a checkout. For normal installation, use [the setup flow](INSTALLATION.md).
 
 ## Requirements
 
@@ -13,6 +13,8 @@ Read the [security model](../SECURITY.md#security-model) before starting workers
 ## Check the checkout
 
 ```sh
+git clone https://github.com/dhannusch/pitwall.git
+cd pitwall
 npm ci
 npm run typecheck
 npm test
@@ -122,7 +124,7 @@ node daemon/src/cli/main.ts pair https://your-worker.example.workers.dev
 
 Replace the example URL with your actual deployment. The command prints a pairing code and owner page. Sign in, approve that computer, and keep the daemon running. It connects outbound; no inbound daemon port is needed.
 
-Use Loadout to review instructions and permissions. Use Connectors to approve an agent's access to a specific computer and its required scopes. Do not share the owner link as a public demo.
+Claude Code defaults to **Read only** and denies tools that need approval. Review [Claude Code permissions](INSTALLATION.md#claude-code-permissions) in each computer's Loadout before upgrading. Saved bypass settings persist. Use Connectors to approve an agent's access to a specific computer and its required scopes. Do not share the owner link as a public demo.
 
 ## Put Pitwall on your phone
 

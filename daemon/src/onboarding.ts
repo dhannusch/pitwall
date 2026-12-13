@@ -66,7 +66,8 @@ and is safe to repeat. Workers share the owner's plan limits.
 ## Wake-up by webhook (default)
 
 Pass your own stable agent ID as agent to pitwall_run, pitwall_inbox, and
-pitwall_reply. Without agent, connector jobs are attributed to the shared
+pitwall_reply. Use the same agent for status, request_status, thread and stop.
+Without agent, connector jobs are attributed to the shared
 connector:<grantId> ID. Use the same ID with CLI --agent.
 
 If you can receive webhooks, register a hook on the worker computer with

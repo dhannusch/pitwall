@@ -28,7 +28,7 @@ import { joinInstructions, publishGuidance } from "./guidance.ts";
 import { PitwallError, type RequestOf } from "./cli/wire.ts";
 import type { McpServer, Driver, DriverEvent, JobSetup, TurnOutcome } from "./drivers/driver.ts";
 import { pruneFolder, requireRunFolder } from "./prune.ts";
-import type { JobChange, Store } from "./store/store.ts";
+import type { ConnectorCaller, JobChange, Store } from "./store/store.ts";
 import { applyMove, IllegalMove, type JobMove } from "./store/transitions.ts";
 
 export type Tool = Worker["tool"];
@@ -449,14 +449,14 @@ export class Jobs {
     }
   }
 
-  async run({ task, title, worker, dir, agent, parent }: RequestOf<"run">): Promise<Job> {
+  async run({ task, title, worker, dir, agent, parent }: RequestOf<"run">, connector?: string): Promise<Job> {
     if (parent !== undefined) this.get(parent);
     const allowed = dir === undefined ? undefined : allowedDir(dir, this.#config().roots, this.#dataHome);
     const workerId = worker === "auto" ? pickWorker(this.#store.listWorkers(), this.#now()) : WorkerId.parse(worker);
     const id = JobId.parse(`job-${randomBytes(4).toString("hex")}`);
     const folder = await prepareFolder(this.#jobsDir, id, allowed);
     this.#folders.set(id, folder);
-    const job = this.#store.createJob({ id, requestedBy: AgentId.parse(agent), worker: workerId, parent: parent === undefined ? undefined : JobId.parse(parent), ...(title === undefined ? {} : { title: title.replace(/\s+/g, " ").trim() }), task, dir: folder.workdir });
+    const job = this.#store.createJob({ id, requestedBy: AgentId.parse(agent), worker: workerId, parent: parent === undefined ? undefined : JobId.parse(parent), ...(title === undefined ? {} : { title: title.replace(/\s+/g, " ").trim() }), task, dir: folder.workdir }, connector);
     this.#launch(job, task, undefined);
     return job;
   }
@@ -518,15 +518,15 @@ export class Jobs {
     });
   }
 
-  get(id: string): Job {
-    const job = this.#store.getJob(JobId.parse(id));
+  get(id: string, caller?: ConnectorCaller): Job {
+    const job = this.#store.getJob(JobId.parse(id), caller);
     if (!job) throw new PitwallError("job_not_found", `no job ${id}`);
     return job;
   }
 
   /** Every job, newest first. */
-  list(): Job[] {
-    return this.#store.listJobs().reverse();
+  list(caller?: ConnectorCaller): Job[] {
+    return this.#store.listJobs(caller).reverse();
   }
 
   lastActivity(id: JobId): Event | undefined {

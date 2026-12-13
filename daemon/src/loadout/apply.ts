@@ -92,7 +92,10 @@ export class Applier {
   desired(): Desired {
     const row = DesiredRow.optional().parse(this.#o.db.prepare("SELECT loadout, restore, applied FROM loadout_desired").get());
     if (!row) return { loadout: emptyLoadout, restore: [], applied: 0 };
-    return { loadout: Loadout.parse(JSON.parse(row.loadout)), restore: z.array(ItemKey).parse(JSON.parse(row.restore)), applied: row.applied };
+    const loadout = Loadout.parse(JSON.parse(row.loadout));
+    // Revision zero caches the dashboard's original defaults. Owner saves start at one.
+    if (loadout.revision === 0) loadout.defaults.claude.permissions = emptyLoadout.defaults.claude.permissions;
+    return { loadout, restore: z.array(ItemKey).parse(JSON.parse(row.restore)), applied: row.applied };
   }
 
   /** Records a new desired revision. An older revision than the one held is stale and changes nothing. */

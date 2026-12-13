@@ -196,7 +196,7 @@ const serverFlags: Record<Tool, string> = { claude: "--mcp-config, per job", cod
 export const permissions = {
   claude: {
     bypass: { label: "Bypass permissions", detail: "Any tool runs without asking. No sandbox." },
-    "read-only": { label: "Read only", detail: "Reads and searches. Claude Code refuses edits and commands." },
+    "read-only": { label: "Read only", detail: "Permission checks on. Claude Code denies tools that need approval." },
   },
   codex: {
     "workspace-write": { label: "Workspace write", detail: "Edits and commands in the job folder and its git folders." },

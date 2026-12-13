@@ -101,7 +101,16 @@ describe("folder commands and timeout arguments", () => {
 
 
 describe("pair", () => {
-  it("accepts an HTTP dashboard origin", () => {
+  it.each(["localhost", "127.0.0.1", "[::1]"])("allows local HTTP on %s", (host) => {
+    const dashboardUrl = `http://${host}:8787`;
+    expect(parse("pair", dashboardUrl)).toEqual({ kind: "pair", dashboardUrl });
+  });
+
+  it.each(["http://public.example", "http://localhost.example", "http://127.0.0.2", "ws://public.example"])("rejects %s", (url) => {
+    expect(() => parse("pair", url)).toThrow(/HTTPS/);
+  });
+
+  it("accepts an HTTPS dashboard URL", () => {
     expect(parse("pair", "https://pitwall.example/pair")).toEqual({ kind: "pair", dashboardUrl: "https://pitwall.example" });
     for (const args of [["pair"], ["pair", "file:///tmp/x"], ["pair", "https://user:secret@example.com"]]) {
       expect(() => parse(...args)).toThrow(expect.objectContaining({ code: "bad_args" }));

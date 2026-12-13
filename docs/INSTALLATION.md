@@ -94,8 +94,8 @@ Start jobs with the connector's `pitwall_run` tool. Pass a fresh UUID as `reques
 
 ### Wake the hiring bot by webhook (recommended default)
 
-Give each hiring bot its own stable agent ID. Have it pass that ID as `agent` to
-`pitwall_run`, `pitwall_inbox`, and `pitwall_reply`. Without `agent`, connector
+Give each hiring bot its own stable agent ID. Have it pass that ID as `agent` on
+every connector job tool, including status and request polling. Without `agent`, connector
 jobs are attributed to the shared `connector:<grantId>` ID.
 
 Register a webhook for the same ID on the worker computer with
@@ -211,6 +211,12 @@ If every device is signed out, open /recover. It generates a new random key in y
 
 When upgrading an older dashboard, existing push subscriptions cannot be safely attributed to sessions. Re-enable notifications on each device after the upgrade. Devices shows this prompt. Existing paired computers, connector grants and running jobs are preserved.
 
+
+## Claude Code permissions
+
+Open **Loadout**, select the computer and find **Defaults for new jobs → Permissions → Claude Code**. To skip checks, select **Change**, choose **Bypass permissions** for Claude Code, then **Save and apply**.
+
+New jobs default to **Read only** (`dontAsk`). An unsaved Loadout (revision 0) or missing permission uses this default. Saved choices persist, including bypass saved under the old default. Resumed jobs keep their pinned mode.
 
 ## Update Claude Code and Codex
 
