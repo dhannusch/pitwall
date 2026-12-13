@@ -212,6 +212,12 @@ If every device is signed out, open /recover. It generates a new random key in y
 When upgrading an older dashboard, existing push subscriptions cannot be safely attributed to sessions. Re-enable notifications on each device after the upgrade. Devices shows this prompt. Existing paired computers, connector grants and running jobs are preserved.
 
 
+## Claude Code permissions
+
+Open **Loadout**, select the computer and find **Defaults for new jobs → Permissions → Claude Code**. To skip checks, select **Change**, choose **Bypass permissions** for Claude Code, then **Save and apply**.
+
+New jobs default to **Read only** (`dontAsk`). An unsaved Loadout (revision 0) or missing permission uses this default. Saved choices persist, including bypass saved under the old default. Resumed jobs keep their pinned mode.
+
 ## Update Claude Code and Codex
 
 Open **Loadout** on the dashboard and select the worker computer. The **Tool updates** card shows each tool with an update. Select **Update** when Pitwall can update that installation. The card shows how many jobs the update waits for, then the result. When Pitwall cannot update an installation itself, such as a Homebrew install, open **Update manually** to copy the command. The daemon refreshes the model list after the update.

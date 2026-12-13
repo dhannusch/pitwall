@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Changed
+
+- Behavior change. Claude Code now checks permissions by default (**Read only**). Choose **Bypass permissions** in Loadout to skip checks for new jobs on that computer. Saved choices and pinned jobs keep their modes.
+
 ## [0.2.2](https://github.com/dhannusch/pitwall/releases/tag/v0.2.2) - 2026-12-13
 
 ### Added
