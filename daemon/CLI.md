@@ -103,6 +103,8 @@ Interrupts the worker, then ends the job as `canceled`, and closes the worker's 
 
 A job that is not running is printed unchanged. Running `stop` twice is safe. A job that completed before the interrupt landed stays `completed`.
 
+For a session started outside Pitwall, `stop` dismisses the session from the dashboard and status lists. The dashboard's **Dismiss** button does the same. Dismissal changes only the Pitwall record and preserves direct lookup by job ID. The external process and session files stay as they are.
+
 Prints the job.
 
 ### `pitwall pr <job>`
@@ -345,7 +347,8 @@ A key without a value is left out.
 | `requested_by` | The `--agent` that started the job. |
 | `parent` | The job this one was handed off from. Set by `run --parent <job>`. |
 | `pr` | The pull request `pitwall pr` opened for the job's branch: `url` and `number`. |
-| `untracked` | `true` for a run Pitwall found in the tools' own logs but did not start. Such a job takes no `reply` or `stop`. |
+| `untracked` | `true` for a run Pitwall found in the tools' own logs but did not start. Such a job takes no `reply`. |
+| `dismissed` | `true` when an external session has been hidden from the dashboard and status lists. |
 | `activity` | The worker's latest step: `at`, `kind` (`message`, `tool`, `file` or `usage`) and a one-line `line`. Only in `status <job>` and single-job answers. |
 | `result` | The last finished turn. `summary` is the worker's final message, or the error when the turn failed. `files` lists every path that differs from where the job started, committed or not, relative to the repo root. `diff` is the matching `git diff`, cut at 64,000 characters. `diff` is left out of `status` lists. |
 
@@ -354,9 +357,10 @@ A key without a value is left out.
 | State | Meaning |
 | --- | --- |
 | `submitted` | Accepted. The worker's process is starting. |
-| `working` | The worker is on a turn. |
+| `working` | The worker is on a turn. For external sessions, the log was active within the last 15 minutes and the latest turn is open. |
+| `idle` | An external session has no recent log activity or recorded turn end. |
 | `input-required` | The worker asked a question and waits for a `reply`. A timed-out ask remains here until answered. |
-| `completed` | The last turn finished. A `reply` starts another. |
+| `completed` | The last turn finished. For jobs Pitwall started, a `reply` starts another. |
 | `canceled` | Stopped. Final. |
 | `failed` | The turn failed, the worker could not start, or the daemon stopped while the job ran. Final. |
 
@@ -403,7 +407,7 @@ Codex runs in its `workspace-write` sandbox, which keeps every `.git` folder rea
 | `folder_failed` | 1 | Git could not make the job's worktree, for example in a repo with no commits. |
 | `folder_pruned` | 1 | Prune removed the job's working folder or has started removing it. Start a new job. |
 | `job_not_found` | 1 | No job has that id. |
-| `job_closed` | 1 | The job is `canceled` or `failed`, or Pitwall did not start it, so it takes no `reply` or `stop`. |
+| `job_closed` | 1 | The job is `canceled` or `failed`, or Pitwall did not start it, so it takes no `reply`. |
 | `no_worker` | 1 | `--worker auto` found no worker with a working login. |
 | `bridge_denied` | 1 | A worker bridge key does not belong to the requested job. |
 | `message_conflict` | 1 | A message id was already used for a different job, sender or body. |

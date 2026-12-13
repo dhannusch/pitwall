@@ -54,7 +54,7 @@ const ops: { [K in Request["op"]]: Op<K> } = {
   },
   async status(jobs, { job }, _signal, _roots, _bridge, loadout) {
     if (job !== undefined) return full(jobs, job);
-    const list = jobs.list().map(async (j) => jobView(j, { branch: await jobs.branch(j.id), diff: false }));
+    const list = jobs.list().filter((job) => !job.dismissed).map(async (j) => jobView(j, { branch: await jobs.branch(j.id), diff: false }));
     return { jobs: await Promise.all(list), toolUpdates: loadout?.updates?.status() };
   },
   async reply(jobs, request, signal, _roots, bridge) {

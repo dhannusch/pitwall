@@ -162,7 +162,8 @@ Prints the job.`,
 
 Interrupts the worker and ends the job as canceled. Files the worker already
 wrote stay in its folder. A job that is not running is printed unchanged, so
-running stop twice is safe.
+running stop twice is safe. For a session started outside Pitwall, stop hides
+it from job lists and leaves the external process and session files alone.
 
 Prints the job.`,
 

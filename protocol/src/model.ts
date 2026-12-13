@@ -35,9 +35,12 @@ export const Worker = z.object({
 });
 export type Worker = z.infer<typeof Worker>;
 
+export const DISMISS_UNTRACKED_FEATURE = "dismiss-untracked";
+
 export const JobState = z.enum([
   "submitted",
   "working",
+  "idle",
   "input-required",
   "completed",
   "canceled",
@@ -71,6 +74,7 @@ export const Job = z.object({
   state: JobState,
   result: JobResult.optional(),
   untracked: z.boolean().optional(),
+  dismissed: z.literal(true).optional(),
   pr: JobPr.optional(),
 });
 export type Job = z.infer<typeof Job>;

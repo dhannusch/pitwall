@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
-import { DaemonMessage, Event, Job, Message, Worker, type JobId, type JobPr, type JobResult } from "@pitwall/protocol";
+import { DaemonMessage, Event, Job, JobId, Message, Worker, type JobPr, type JobResult } from "@pitwall/protocol";
 import { applyMove, type JobMove } from "./transitions.ts";
 
 export type NewJob = Omit<Job, "state">;
@@ -9,7 +9,7 @@ export type NewJob = Omit<Job, "state">;
 export type StoreNotice = Extract<DaemonMessage, { type: "loadout.status" | "loadout.request" | "loadout.resolved" | "login.flow" | "integration.update" | "remote.result" | "publish.result" }> extends infer M
   ? M extends unknown ? Omit<M, "seq"> : never
   : never;
-export type JobChange = { move?: JobMove; sessionId?: string; result?: JobResult; pr?: JobPr };
+export type JobChange = { move?: JobMove; sessionId?: string; result?: JobResult; pr?: JobPr; dismissed?: true };
 
 export class UnknownJob extends Error {
   readonly job: JobId;
@@ -60,6 +60,8 @@ function prepare(db: DatabaseSync) {
     updateJob: db.prepare("UPDATE jobs SET data = ? WHERE id = ?"),
     getJob: db.prepare("SELECT data FROM jobs WHERE id = ?"),
     listJobs: db.prepare("SELECT data FROM jobs ORDER BY rowid"),
+    activeUntracked: db.prepare(`SELECT id FROM jobs WHERE data ->> '$.untracked' = 1
+      AND data ->> '$.dismissed' IS NULL AND data ->> '$.state' IN ('submitted', 'working')`),
     getMessage: db.prepare("SELECT data FROM messages WHERE id = ?"),
     insertMessage: db.prepare("INSERT INTO messages (id, data) VALUES (?, ?) ON CONFLICT (id) DO NOTHING"),
     listMessages: db.prepare("SELECT data FROM messages WHERE job = ? ORDER BY rowid"),
@@ -179,6 +181,10 @@ export class Store {
     return this.#sql.listJobs.all().map(decodeJob);
   }
 
+  activeUntrackedJobs(): JobId[] {
+    return this.#sql.activeUntracked.all().map((row) => JobId.parse(row.id));
+  }
+
   updateJob(id: JobId, change: JobChange): Job {
     return this.transaction(() => {
       const job = this.#mustGetJob(id);
@@ -188,6 +194,7 @@ export class Store {
         sessionId: change.sessionId ?? job.sessionId,
         result: change.result ?? job.result,
         pr: change.pr ?? job.pr,
+        dismissed: change.dismissed ?? job.dismissed,
       };
       this.#sql.updateJob.run(JSON.stringify(next), id);
       return next;

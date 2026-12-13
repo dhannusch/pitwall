@@ -33,7 +33,8 @@ export function renderJob(view: JobView): string {
   const timeline = events.filter(e => e.kind !== "usage").map(e => ({ id: e.id, at: e.at, kind: e.kind, text: e.line })).sort((a, b) => a.at.getTime() - b.at.getTime());
   return `<section class="job-overview" data-state="${job.state}"><div><h1>Job details</h1><p class="connection tone-${daemon.connected ? "ok" : "warn"}"><span class="led"></span><strong>${daemon.connected ? "Connected" : "Offline"}</strong> · ${esc(daemon.name)}</p></div>${badge(job)}</section>
     <section class="job-card"><h2 class="task-heading">${inlineCode(job.task)}</h2><p class="detail-meta">${worker ? workerName(worker) : esc(job.worker)} · Hired by ${esc(job.requestedBy)} · ${esc(job.id)}</p><p class="detail-path">${esc(job.dir)}</p>
-    ${job.untracked ? '<p class="notice">Started outside Pitwall. Stop is available only for jobs Pitwall started.</p>' : ""}
+    ${job.untracked ? `<p class="notice">Started outside Pitwall. ${job.dismissed ? "Dismissed from job lists." : "Dismiss hides this session from job lists."}</p>
+    ${job.dismissed ? "" : `<button type="button" class="button" data-dismiss${daemon.connected ? "" : " disabled"}>Dismiss</button>`}` : ""}
     ${active(job) && !job.untracked ? `<button type="button" class="danger stop" data-stop${daemon.connected ? "" : " disabled"}>Stop job</button>${daemon.connected ? "" : '<p class="detail-meta">Reconnect this computer before stopping the job.</p>'}` : ""}
     ${job.result ? `<div class="result"><h3>Result</h3><p>${inlineCode(job.result.summary)}</p>${job.result.branch ? `<p class="detail-path">Branch: ${esc(job.result.branch)}</p>` : ""}
       <h3>Changed files <span class="section-count">${job.result.files.length}</span></h3>${job.result.files.length ? `<ul>${job.result.files.map(file => `<li><code>${esc(file)}</code></li>`).join("")}</ul>` : '<p class="muted">No changed files reported.</p>'}

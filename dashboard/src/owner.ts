@@ -3,7 +3,7 @@ import { Mcp } from "./mcp/index.ts";
 import { PushStore } from "./push/store.ts";
 import { z } from "zod";
 import { DurableObject } from "cloudflare:workers";
-import { JobId, LoadoutStatus, LoginEnvelope, PUBLISH_FEATURE, PublishError, PushRegistration, emptyLoadout, parseDaemonMessage, parseTranscriptFrame, type GithubLogin, type LoginFlow, type LoginTarget, type DashboardMessage, type ItemKey, type JobPr, type Loadout, type Resolution, type ToolUpdateAction, type Worker } from "@pitwall/protocol";
+import { DISMISS_UNTRACKED_FEATURE, Job, JobId, LoadoutStatus, LoginEnvelope, PUBLISH_FEATURE, PublishError, PushRegistration, emptyLoadout, parseDaemonMessage, parseTranscriptFrame, type GithubLogin, type LoginFlow, type LoginTarget, type DashboardMessage, type ItemKey, type JobPr, type Loadout, type Resolution, type ToolUpdateAction, type Worker } from "@pitwall/protocol";
 import { safeEqual, bearer, json, normalizeCode, randomCode, randomToken, sha256Hex } from "./util.ts";
 
 export interface Env {
@@ -381,9 +381,12 @@ export class Owner extends DurableObject<Env> {
   stopJob(daemon: string, job: string): { status: number; error?: string } {
     const row = this.#one<{ data: string }>("SELECT data FROM jobs WHERE daemon = ? AND id = ?", daemon, job);
     if (!row) return { status: 404, error: "Job not found." };
-    const state = JSON.parse(row.data) as { state: string; untracked?: boolean };
-    if (state.untracked) return { status: 409, error: "This job was started outside Pitwall and cannot be stopped here." };
-    if (!["submitted", "working", "input-required"].includes(state.state)) return { status: 200 };
+    const record = Job.parse(JSON.parse(row.data));
+    if (record.dismissed) return { status: 200 };
+    if (record.untracked && !this.#can(daemon, DISMISS_UNTRACKED_FEATURE)) {
+      return { status: 409, error: "Update Pitwall on this computer to dismiss external sessions." };
+    }
+    if (!record.untracked && !["submitted", "working", "input-required"].includes(record.state)) return { status: 200 };
     const link = this.ctx.getWebSockets(daemon)[0];
     if (!link) return { status: 503, error: "Computer offline. Reconnect before stopping this job." };
     this.#sql.exec("INSERT INTO job_commands (daemon, job) VALUES (?, ?) ON CONFLICT DO NOTHING", daemon, job);
@@ -830,11 +833,11 @@ export class Owner extends DurableObject<Env> {
       connected: this.ctx.getWebSockets(d.id).length > 0,
     }));
     const rows = (table: "workers" | "jobs") =>
-      this.#all<{ daemon: string; data: string }>(`SELECT daemon, data FROM ${table} ORDER BY rowid`).map((r) => ({
+      this.#all<{ daemon: string; data: string }>(`SELECT daemon, data FROM ${table} ORDER BY rowid`).map((r): Row => ({
         daemon: r.daemon,
         ...(JSON.parse(r.data) as Row),
       }));
-    return { daemons, workers: rows("workers"), jobs: rows("jobs") };
+    return { daemons, workers: rows("workers"), jobs: rows("jobs").filter((job) => job.dismissed !== true) };
   }
 
   jobView(daemon: string, id: string) {

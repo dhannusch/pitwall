@@ -480,10 +480,10 @@ export class Jobs {
     return this.get(id);
   }
 
-  /** Interrupts the turn, then cancels the job. A job that is not running is returned as it is. */
+  /** Dismisses external sessions. For a running Pitwall job, interrupts and cancels the turn. */
   async stop(id: string): Promise<Job> {
     const job = this.get(id);
-    if (job.untracked) throw closed(job);
+    if (job.untracked) return job.dismissed ? job : this.#store.updateJob(job.id, { dismissed: true });
     const run = this.#runs.get(job.id);
     const driver = run && runningStates.includes(job.state)
       ? run.instance ?? await Promise.race([run.driver.catch(() => undefined), sleep(STOP_GRACE_MS).then(() => undefined)])

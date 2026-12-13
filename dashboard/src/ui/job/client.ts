@@ -4,6 +4,7 @@ const notice = document.querySelector('#job-notice');
 const params = new URLSearchParams(location.search);
 const query = new URLSearchParams({daemon:params.get('daemon'),job:params.get('job')}).toString();
 let signedOut=false;
+let dismissPending=false;
 async function refresh() {
   if (signedOut || document.hidden) return;
   try {
@@ -16,6 +17,8 @@ async function refresh() {
     panel.innerHTML=markup;
     for(const detail of panel.querySelectorAll('details[data-preserve]'))detail.open=expanded.includes(detail.dataset.preserve);
     if(focusStop)panel.querySelector('[data-stop]')?.focus({preventScroll:true});
+    if(dismissPending&&!panel.querySelector('[data-dismiss]'))location.assign('/');
+    if(dismissPending){const button=panel.querySelector('[data-dismiss]');if(button)button.disabled=true;}
     if(notice.textContent.startsWith('Stop requested.')&&!panel.querySelector('[data-stop]'))notice.textContent='Job '+panel.querySelector('[data-state]').dataset.state+'.';
     if(notice.textContent.startsWith('Pushing the branch')){if(panel.querySelector('[data-pr]'))notice.textContent='Pull request opened.';else if(panel.querySelector('[data-publish-error]'))notice.textContent='';}
     if(notice.dataset.connection==='lost'){notice.textContent='';delete notice.dataset.connection;}
@@ -37,6 +40,22 @@ dialog.addEventListener('close',async()=>{
     await refresh();
   }catch{notice.textContent='Could not confirm the stop. Check the job state before trying again.';}
   finally{const button=panel.querySelector('[data-stop]');if(button)button.disabled=false;}
+});
+panel.addEventListener('click',async event=>{
+  const button=event.target.closest('[data-dismiss]');
+  if(!button||button.disabled||dismissPending)return;
+  dismissPending=true;button.disabled=true;notice.textContent='Dismissing session…';
+  try {
+    const response=await fetch('/api/job/stop?'+query,{method:'POST',signal:AbortSignal.timeout(8000)});
+    const result=await response.json();
+    if(!response.ok)throw new Error(result.error);
+    if(response.status===200){location.assign('/');return;}
+    notice.textContent='Dismiss requested. Waiting for the computer…';
+  }catch(error){
+    dismissPending=false;
+    const current=panel.querySelector('[data-dismiss]');if(current)current.disabled=false;
+    notice.textContent=error.message||'Could not dismiss the session. Try again.';
+  }
 });
 panel.addEventListener('click',async event=>{
   const button=event.target.closest('[data-publish]');
