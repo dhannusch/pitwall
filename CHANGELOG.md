@@ -6,14 +6,14 @@
 
 ### Changed
 
-- New installs now check Claude Code permissions by default (**Read only**). Existing saved choices and pinned jobs keep their permission modes.
+- Behavior change. Claude Code now checks permissions by default (**Read only**). Choose **Bypass permissions** in Loadout to skip checks for new jobs on that computer. Saved choices and pinned jobs keep their modes.
 - Limit connector job access to the hiring agent and connection. Stored requests and cached results expire after seven days.
 - Update dependencies and CI workflows.
 
 ### Fixed
 
 - Harden pairing transport and improve secret masking.
-- Ignore Codex items outside their turn so completed jobs stay idle.
+- Keep completed Codex jobs idle when a command exits after its turn ends.
 - Match the MCP job card to the host theme so it stays readable in dark mode.
 
 ## [0.2.2](https://github.com/dhannusch/pitwall/releases/tag/v0.2.2) - 2026-12-13
