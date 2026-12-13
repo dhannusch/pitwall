@@ -293,6 +293,7 @@ describe("driver events", () => {
     const { job, driver } = await started();
     driver.emit({ type: "turn-end", outcome, text: "it broke" });
     expect((await jobs.settled(job.id)).state).toBe(state);
+    expect(store.listMessages(job.id)).toMatchObject([{ kind: "result", body: "it broke", from: { worker: job.id } }]);
     await until(() => driver.closed, Boolean, "close");
   });
 
@@ -319,8 +320,9 @@ describe("driver events", () => {
     expect(logins).toEqual([["codex", "valid"]]);
   });
 
-  it("moves a completed job back to working when the worker starts another turn", async () => {
-    const { job, driver } = await started();
+  it("resumes when Claude handles a reply after the previous turn ends", async () => {
+    const { job, driver } = await started({ worker: "claude" });
+    await jobs.reply({ op: "reply", job: job.id, text: "also add docs", agent: "grok", wait: false });
     driver.emit({ type: "turn-end", outcome: "completed", text: "done" });
     await jobs.settled(job.id);
     driver.emit({ type: "activity", at: now, kind: "usage", line: "tokens total=10" });
@@ -336,6 +338,7 @@ describe("driver events", () => {
     const ended = await jobs.settled(job.id);
     expect(ended.state).toBe("failed");
     expect(ended.result?.summary).toMatch(/process ended/);
+    expect(store.listMessages(job.id)).toMatchObject([{ kind: "result", body: ended.result?.summary, from: { worker: job.id } }]);
   });
 
   it("fails the job when the worker cannot start", async () => {
@@ -351,6 +354,7 @@ describe("driver events", () => {
     const job = await failing.run(runRequest());
     const ended = await failing.settled(job.id);
     expect(ended).toMatchObject({ state: "failed", result: { summary: "could not start the worker: spawn codex ENOENT" } });
+    expect(store.listMessages(job.id)).toMatchObject([{ kind: "result", body: ended.result?.summary, from: { worker: job.id } }]);
   });
 
   it("starts the worker with the loadout's setup and servers beside the bridge", async () => {
@@ -434,6 +438,8 @@ describe("stop", () => {
     const { job, driver } = await started();
     const stopped = await jobs.stop(job.id);
     expect(stopped.state).toBe("canceled");
+    await jobs.stop(job.id);
+    expect(store.listMessages(job.id)).toMatchObject([{ kind: "result", body: "Job canceled.", from: { worker: job.id } }]);
     expect(driver.interrupts).toBe(1);
     await until(() => driver.closed, Boolean, "close");
   });
@@ -445,6 +451,21 @@ describe("stop", () => {
     expect((await jobs.stop(job.id)).state).toBe("completed");
     expect((await jobs.stop(job.id)).state).toBe("completed");
     expect(driver.interrupts).toBe(0);
+  });
+
+  it("dismisses external jobs idempotently and hides them from status lists", async () => {
+    const id = JobId.parse("untracked-codex-session");
+    store.createJob({ id, requestedBy: AgentId.parse("codex_exec"), worker: WorkerId.parse("codex"),
+      task: "External job", dir: "/workspace", untracked: true });
+    store.updateJob(id, { move: "start" });
+    const request = (body: unknown) => answer(jobs, JSON.stringify(body), new AbortController().signal, () => {},
+      new Roots(pitwallPaths({ PITWALL_HOME: root }), store));
+    expect(await request({ op: "status" })).toMatchObject({ ok: true, result: { jobs: [{ job_id: id }] } });
+    const stop = { op: "stop", job: id };
+    const dismissed = await request(stop);
+    expect(dismissed).toMatchObject({ ok: true, result: { job_id: id, dismissed: true, state: "working" } });
+    expect(await request(stop)).toEqual(dismissed);
+    expect(await request({ op: "status" })).toMatchObject({ ok: true, result: { jobs: [] } });
   });
 
   it("reports an unknown job as job_not_found", async () => {
@@ -464,6 +485,9 @@ describe("reconcile", () => {
     store.updateJob(JobId.parse("job-untracked"), { move: "start" });
     jobs.reconcile();
     expect(jobs.get("job-left")).toMatchObject({ state: "failed", result: { summary: "The Pitwall daemon stopped while this job ran." } });
+    jobs.reconcile();
+    const id = JobId.parse("job-left");
+    expect(store.listMessages(id)).toMatchObject([{ kind: "result", from: { worker: id }, body: "The Pitwall daemon stopped while this job ran." }]);
     expect(jobs.get("job-untracked").state).toBe("working");
     expect(store.listWorkers().map((w) => w.id)).toEqual(["claude", "codex"]);
   });
@@ -535,6 +559,22 @@ describe("handoff parent", () => {
   });
 });
 
+
+describe("job titles", () => {
+  withJobs();
+  const request = (body: unknown) => answer(jobs, JSON.stringify(body), new AbortController().signal, () => {}, new Roots(pitwallPaths({ PITWALL_HOME: root }), store));
+
+  it("stores an explicit title with collapsed spaces and prints it, or a derived one, over the request boundary", async () => {
+    const titled = await request({ ...runRequest(), title: "Fix the\nlogin   flake" });
+    expect(titled).toMatchObject({ ok: true, result: { title: "Fix the login flake", task: "add a test" } });
+    const stored = jobs.list().find((j) => j.title !== undefined)!;
+    expect(stored.title).toBe("Fix the login flake");
+    const untitled = await request({ ...runRequest(), task: "Add a test for parseDate. Then run the suite." });
+    expect(untitled).toMatchObject({ ok: true, result: { title: "Add a test for parseDate" } });
+    expect(jobs.list().filter((j) => j.title === undefined)).toHaveLength(1);
+    expect(await request({ ...runRequest(), title: "x".repeat(121) })).toMatchObject({ ok: false, error: { code: "bad_args" } });
+  });
+});
 
 describe("stopping during startup", () => {
   withJobs();
@@ -682,5 +722,32 @@ describe("prune over the daemon request boundary", () => {
     expect(await prune({ jobs: [scratch.id], olderThan: 0, force: true })).toMatchObject({ result: { removed: [removed(scratch, null)] } });
     expect(existsSync(work(scratch))).toBe(false);
     expect(existsSync(work(young))).toBe(true);
+  });
+});
+
+describe("tool maintenance", () => {
+  withJobs();
+
+  it("waits for an existing process to close and holds new starts on that tool", async () => {
+    const { job, driver } = await started({ dir: undefined });
+    expect(jobs.reserveTool("codex", async () => { throw new Error("must remain queued"); })).toBeUndefined();
+    await jobs.stop(job.id);
+    await until(() => driver.closed, Boolean, "the driver to close");
+
+    let finish = () => {};
+    const update = new Promise<void>((resolve) => { finish = resolve; });
+    const reserved = jobs.reserveTool("codex", () => update);
+    expect(reserved).toBeDefined();
+    try {
+      const waiting = await jobs.run(runRequest({ dir: undefined }));
+      await started({ worker: "claude", dir: undefined });
+      expect(jobs.get(waiting.id).state).toBe("submitted");
+      expect(drivers.map((item) => item.tool)).toEqual(["codex", "claude"]);
+      finish();
+      await reserved;
+      await working(waiting.id);
+    } finally {
+      finish();
+    }
   });
 });

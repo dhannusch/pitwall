@@ -14,6 +14,7 @@ The first-time checklist is:
 4. Fetch and apply the dashboard's saved Loadout. A new dashboard starts with an empty Loadout.
 5. Run one tiny scratch job to verify the chosen worker and dashboard connection.
 6. Write a local Pitwall skill for the hiring agent to read. For multiple bots, also follow [shared skill setup](#make-pitwall-discoverable-to-other-bots).
+7. [Connect the bot platform](#connect-the-hiring-agent-recommended-default) to the dashboard's `/mcp` endpoint.
 
 Connecting GitHub is an optional later step. See [Connect GitHub](#connect-github).
 
@@ -81,7 +82,71 @@ The package is `@dhannusch/pitwall`. Installation does not require an npm accoun
 
 The test asks for `PITWALL-READY` without commands or file changes. It uses one worker turn and the account's usage allowance. Automatic selection chooses an installed tool whose login check succeeds; `--worker claude` or `--worker codex` makes the choice explicit.
 
-On `ready`, have the hiring agent read the returned skill path: `$PITWALL_HOME/skills/pitwall/SKILL.md`. Setup does not modify the agent's unrelated instructions or grant any project folders. Add narrowly scoped roots only with the person's approval. The agent can use the local CLI or connect to the dashboard's OAuth MCP endpoint. A card can show job status in clients that support MCP Apps; keep a text and link fallback.
+On `ready`, have the hiring agent read the skill at the returned path, `$PITWALL_HOME/skills/pitwall/SKILL.md`. Setup does not modify the agent's unrelated instructions or grant any project folders. Add narrowly scoped roots only with the person's approval. The hiring agent should start jobs through the Pitwall MCP connector by default.
+
+### Connect the hiring agent (recommended default)
+
+Add the dashboard's MCP URL as a remote MCP connector in your bot platform. Use the installer's `mcp_url` result, which is the dashboard URL plus `/mcp`.
+
+The endpoint uses OAuth. On the Pitwall Connect page, the owner signs in, selects the paired computer, and approves the requested scopes. If the Connect window asks the owner to sign in, choose **Sign in with a device**. On a signed-in device, open **Settings → Devices → Approve a device** and approve the displayed code. Continue in the original Connect window.
+
+Start jobs with the connector's `pitwall_run` tool. Pass a fresh UUID as `request_id` for each new job and reuse it only to retry the same submission. Clients that support MCP Apps show the owner a live job card in chat. Keep the text and dashboard link fallback. Use the CLI to start jobs only when the connector is unavailable, the connector fails, or the owner asks.
+
+### Wake the hiring bot by webhook (recommended default)
+
+Give each hiring bot its own stable agent ID. Have it pass that ID as `agent` on
+every connector job tool, including status and request polling. Without `agent`, connector
+jobs are attributed to the shared `connector:<grantId>` ID.
+
+Register a webhook for the same ID on the worker computer with
+`pitwall hooks set <agent>` and `--secret-file`. For Grok Bot, create a routine
+with a webhook trigger to get the URL and signing secret. Keep the secret out
+of chat and logs.
+
+End the bot's turn after it starts a job. The webhook wakes it when the worker
+finishes, asks a question, or leaves a note. Read the thread or inbox on wake-up.
+Poll the inbox only when the bot cannot receive webhooks. See the
+[webhook commands](../daemon/CLI.md#webhooks).
+
+After setup succeeds, recommend that the owner add the dashboard to their Home Screen and enable notifications. Share [Put Pitwall on your phone](GETTING_STARTED.md#put-pitwall-on-your-phone).
+
+### Keep the daemon running after a restart
+
+Run these commands on the worker computer with the same `PITWALL_HOME` you used
+for setup. The default is `~/.pitwall`. Autostart installation keeps its files
+and Pitwall state under your user home.
+
+```sh
+pitwall autostart status
+pitwall autostart install
+```
+
+Status checks whether autostart is installed and whether the daemon is running.
+It does not start the daemon. Use `pitwall start` to start the daemon now.
+Repeating `pitwall start` reuses the running daemon.
+
+- **Linux with a working systemd user manager.** Pitwall enables a user service.
+  To start it at boot and keep it running after logout, run
+  `loginctl enable-linger "$USER"` if your computer allows it. Pitwall prints a
+  hint and leaves the linger setting to you.
+- **macOS with an active login session.** Pitwall loads a LaunchAgent that starts
+  the daemon when you log in. Its output goes to `$PITWALL_HOME/daemon.log`.
+- **Without a working service manager.** Install reports `no_service_manager`.
+  Use `pitwall autostart install --shell-hook` if you want a partial fallback
+  in a compatible shell. It adds hooks to `~/.profile` and to the Bash and Zsh
+  startup files that apply. Your shell must read one of those files and have
+  `pitwall` on its `PATH`. A shell hook runs only when a login or interactive
+  shell starts. It does not run at boot.
+
+When a service manager launches Pitwall, the worker CLIs need to be on its
+`PATH`. If a daemon is already running, the service leaves it in place.
+The registered service can start the daemon at the next boot or login.
+
+Run `pitwall autostart remove` to remove autostart for this `PITWALL_HOME`.
+Removing a service also stops its daemon if the service started it.
+For shell hooks alone, add `--shell-hook`.
+While the daemon is down, the dashboard shows the computer offline. A restart of a few seconds does not.
+A command that needs the daemon, such as `pitwall status`, starts it on demand.
 
 ### Connect GitHub
 
@@ -107,7 +172,7 @@ The first command prints a one-time code. Give it to the owner, who enters it at
 
 ## Make Pitwall discoverable to other bots
 
-The skill created by `init` is a local CLI reference. It is not registered in a bot platform's account-level shared library. A new bot does not learn about Pitwall just because another bot completed setup. Loadout configures hired workers; it does not distribute this hiring skill to bots.
+The skill created by `init` describes the connector default and includes a local CLI reference. It is not registered in a bot platform's account-level shared library. A new bot does not learn about Pitwall just because another bot completed setup. Loadout configures hired workers; it does not distribute this hiring skill to bots.
 
 For platforms with account-level shared skills, add [the portable Pitwall skill](../skills/pitwall/SKILL.md) through that platform's supported library tools. Store it outside the worker computer, in the library available to the intended bots. Do not replace it with a pointer to one computer's local file: a bot on another computer cannot read that path. Pitwall does not currently register skills with Grok or promise that Grok loads them for every bot.
 
@@ -115,7 +180,7 @@ Keep a separate, non-secret installation note alongside the shared skill using t
 
 - The intended dashboard URL and worker computer label.
 - For each local installation, the computer it belongs to, CLI location or install prefix, confirmed `PITWALL_HOME`, and returned local skill path.
-- For remote access, the approved connector name, dashboard and selected computer. Connector availability and permissions must be checked per bot.
+- The approved connector name as the default way to start jobs, with its dashboard and selected computer. Connector availability and permissions must be checked per bot.
 - Owner-approved machine limits, such as a temporary one-job limit on a computer with little free memory.
 
 Do not include tokens, session cookies, pairing data, recovery keys or private sign-in links. Paths identify an installation only on its named computer. Bots sharing one installation keep its existing state and pairing and use distinct, stable agent IDs. Bots on another computer need an approved remote connector or their own authorized setup. Do not rerun `init` just to introduce another bot to an existing installation.
@@ -136,7 +201,7 @@ This flow requires dashboard 0.2.0 or later. Dashboard 0.1.0 does not include De
 
 The installing agent gives the owner the first private, one-use link. It expires after five minutes. After first sign-in, the installation key cannot create another owner link. The hiring agent keeps computer credentials only and does not need the owner recovery key.
 
-For an iPhone, open the dashboard in Safari and use Share → Add to Home Screen. Open the installed app. Choose Sign in with a device. On a signed-in device, open Settings → Devices → Approve a device, enter the code and check it matches before approving. Safari on the same phone can approve the Home Screen app. Enable notifications inside the signed-in app. Safari sign-in alone does not sign in the installed app.
+For app installation, device sign-in, and push alerts, see [Put Pitwall on your phone](GETTING_STARTED.md#put-pitwall-on-your-phone).
 
 For another browser, open Settings → Devices on a signed-in device and create a private link or scan its QR code. Links work once and expire after five minutes. Never post one publicly.
 
@@ -145,3 +210,18 @@ Use the app at least every 30 days. Opening it from a notification counts. Pitwa
 If every device is signed out, open /recover. It generates a new random key in your browser. Copy it. In the Cloudflare dashboard, choose Workers & Pages → your Worker → Settings → Runtime variables and secrets. Edit PITWALL_ADMIN_KEY, choose Rotate, paste the new key and choose Deploy. Saving a version without deploying is insufficient. These labels were checked against the live dashboard on 2026-12-05. Return to /recover and choose I deployed this key. Recovery signs out every owner device and creates one five-minute link. The key is consumed. If the link expires, generate and deploy another new key. Keep the recovery page open while working in Cloudflare. Do not paste the key into an agent chat.
 
 When upgrading an older dashboard, existing push subscriptions cannot be safely attributed to sessions. Re-enable notifications on each device after the upgrade. Devices shows this prompt. Existing paired computers, connector grants and running jobs are preserved.
+
+
+## Claude Code permissions
+
+Open **Loadout**, select the computer and find **Defaults for new jobs → Permissions → Claude Code**. To skip checks, select **Change**, choose **Bypass permissions** for Claude Code, then **Save and apply**.
+
+New jobs default to **Read only** (`dontAsk`). An unsaved Loadout (revision 0) or missing permission uses this default. Saved choices persist, including bypass saved under the old default. Resumed jobs keep their pinned mode.
+
+## Update Claude Code and Codex
+
+Open **Loadout** on the dashboard and select the worker computer. The **Tool updates** card shows each tool with an update. Select **Update** when Pitwall can update that installation. The card shows how many jobs the update waits for, then the result. When Pitwall cannot update an installation itself, such as a Homebrew install, open **Update manually** to copy the command. The daemon refreshes the model list after the update.
+
+To let Pitwall update writable npm installs between jobs, open **Settings**, choose **Tool updates**, and turn on **Update automatically**. The switch starts off for each computer. Claude Code’s native updater keeps its own release channel and schedule.
+
+Use the tools’ built-in sign-in flows on the worker computer. The daemon does not inherit `CLAUDE_CODE_OAUTH_TOKEN`.

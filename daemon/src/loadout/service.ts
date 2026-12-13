@@ -8,6 +8,7 @@ import { Applier } from "./apply.ts";
 import { downloadPackage, resolveSkill, type Fetch } from "./github.ts";
 import { PackageError, type PackageFile } from "./package.ts";
 import { probeTools, unknownProbe, type Probe } from "./probe.ts";
+import type { ToolUpdateService } from "../tool-updates/service.ts";
 import { pinSetup, readSetup } from "./setup.ts";
 
 export type LoadoutOptions = {
@@ -51,6 +52,7 @@ export class LoadoutService {
   readonly #stop = new AbortController();
   #queue: Promise<void> = Promise.resolve();
   #tools: Record<Tool, ToolProbe> = { claude: unknownProbe, codex: unknownProbe };
+  updates?: ToolUpdateService;
   #progress: LoadoutStatus["progress"];
   #error: string | undefined;
   #sent = "";
@@ -86,6 +88,10 @@ export class LoadoutService {
 
   /** Handles a loadout message from the dashboard. Returns false for any other message. */
   handle(message: DashboardMessage): boolean {
+    if (message.type === "tool.update" && this.updates) {
+      this.updates.command(message.command);
+      return true;
+    }
     if (message.type === "loadout.snapshot") {
       const pending = this.#syncs.get(message.request);
       if (pending) {
@@ -123,9 +129,19 @@ export class LoadoutService {
   /** Current setup without changing the desired revision or restoring edited files. */
   status(): LoadoutStatus {
     const desired = this.#applier.desired();
-    return { revision: desired.loadout.revision, applied: desired.applied, tools: this.#tools,
+    return { revision: desired.loadout.revision, applied: desired.applied, tools: this.#tools, toolUpdates: this.updates?.status(),
       items: this.#applier.inspect(), checkedAt: this.#o.now(),
       ...(this.#error ? { error: this.#error } : {}), ...(this.#progress ? { progress: this.#progress } : {}) };
+  }
+
+  publishUpdates(): void {
+    this.#check();
+  }
+
+  async refreshTools(tool: Tool): Promise<string | null> {
+    this.#enqueue(() => this.#probe());
+    await this.idle();
+    return this.#tools[tool].version;
   }
 
   /** Resolves once everything queued so far has run. */
@@ -177,7 +193,7 @@ export class LoadoutService {
       applied: desired.applied,
       ...(this.#progress ? { progress: this.#progress } : {}),
       ...(this.#error ? { error: this.#error } : {}),
-      tools: this.#tools,
+      tools: this.#tools, toolUpdates: this.updates?.status(),
       items,
     };
     const key = JSON.stringify(status);

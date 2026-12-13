@@ -245,6 +245,18 @@ describe("refusesLogin", () => {
 });
 
 describe("CodexDriver on edited recordings", () => {
+  it("ignores a command exit that arrives after its turn completes", async () => {
+    const path = rewrite("simple", (all) => {
+      const index = all.findIndex((line) => line.method === "item/completed" && JSON.stringify(line).includes("commandExecution"));
+      const [exit] = all.splice(index, 1);
+      return [...all, exit, { exit: 0 }];
+    });
+    const run = replay(path);
+    await run.start("Create hello.js and test.js, then run node test.js.");
+    expect(await run.until(turnEnd)).toContainEqual(expect.objectContaining({ kind: "tool" }));
+    expect((await run.rest()).some(tool(/exit/))).toBe(false);
+  });
+
   it("keeps the last known window when a rate limit update leaves it out", async () => {
     let edited = false;
     const path = rewrite("simple", (all) =>

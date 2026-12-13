@@ -31,6 +31,10 @@ describe("run", () => {
 
   it("joins an unquoted task and reads - from stdin", () => {
     expect(request("run", "fix", "the", "bug")).toMatchObject({ task: "fix the bug" });
+    expect(request("run", "fix", "--title", "Fix the bug")).toMatchObject({ task: "fix", title: "Fix the bug" });
+    expect(request("run", "fix")).not.toHaveProperty("title");
+    expect(() => request("run", "fix", "--title", " ")).toThrow(/--title/);
+    expect(() => request("run", "fix", "--title", "x".repeat(121))).toThrow(/--title/);
     expect(request("run", "-")).toMatchObject({ task: "task from stdin\n" });
   });
 });
@@ -97,7 +101,16 @@ describe("folder commands and timeout arguments", () => {
 
 
 describe("pair", () => {
-  it("accepts an HTTP dashboard origin", () => {
+  it.each(["localhost", "127.0.0.1", "[::1]"])("allows local HTTP on %s", (host) => {
+    const dashboardUrl = `http://${host}:8787`;
+    expect(parse("pair", dashboardUrl)).toEqual({ kind: "pair", dashboardUrl });
+  });
+
+  it.each(["http://public.example", "http://localhost.example", "http://127.0.0.2", "ws://public.example"])("rejects %s", (url) => {
+    expect(() => parse("pair", url)).toThrow(/HTTPS/);
+  });
+
+  it("accepts an HTTPS dashboard URL", () => {
     expect(parse("pair", "https://pitwall.example/pair")).toEqual({ kind: "pair", dashboardUrl: "https://pitwall.example" });
     for (const args of [["pair"], ["pair", "file:///tmp/x"], ["pair", "https://user:secret@example.com"]]) {
       expect(() => parse(...args)).toThrow(expect.objectContaining({ code: "bad_args" }));
@@ -157,5 +170,20 @@ describe("prune", () => {
   it("shows prune in the overview and explains dry run in command help", () => {
     expect(parse("--help")).toMatchObject({ kind: "help", text: expect.stringContaining("pitwall prune") });
     expect(parse("prune", "--help")).toMatchObject({ kind: "help", text: expect.stringContaining("The default is a dry run.") });
+  });
+});
+
+describe("daemon startup commands", () => {
+  it("parses start and autostart actions", () => {
+    expect(parse("start")).toEqual({ kind: "start" });
+    expect(parse("autostart")).toEqual({ kind: "autostart", action: "status", shellHook: false });
+    expect(parse("autostart", "install", "--shell-hook")).toEqual({ kind: "autostart", action: "install", shellHook: true });
+    expect(parse("autostart", "remove")).toEqual({ kind: "autostart", action: "remove", shellHook: false });
+  });
+
+  it("rejects extra arguments and unknown actions", () => {
+    for (const args of [["start", "now"], ["autostart", "enable"], ["autostart", "status", "remove"], ["autostart", "--bad"]]) {
+      expect(() => parse(...args)).toThrow(expect.objectContaining({ code: "bad_args" }));
+    }
   });
 });

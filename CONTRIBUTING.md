@@ -2,6 +2,16 @@
 
 Thanks for helping improve Pitwall. It is a pre-release project. Discuss substantial product or architecture changes before implementing them, and follow the milestone order in [docs/PLAN.md](docs/PLAN.md).
 
+## Inside the repository
+
+| Path | Purpose |
+| --- | --- |
+| [daemon/](daemon/) | Local CLI, worker drivers, job state, replay and dashboard link |
+| [dashboard/](dashboard/) | Cloudflare Worker, Durable Object, owner UI and remote MCP |
+| [protocol/](protocol/) | Boundary schemas shared by daemon and dashboard |
+| [docs/DESIGN.md](docs/DESIGN.md) | Product and architecture specification |
+| [docs/PLAN.md](docs/PLAN.md) | Build milestones and live acceptance checks |
+
 ## Local development
 
 Use Node 22.18 or later. CI checks Node 22 and 24. `.nvmrc` selects Node 24 for nvm users.

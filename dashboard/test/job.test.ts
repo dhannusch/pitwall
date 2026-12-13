@@ -1,3 +1,4 @@
+import { DISMISS_UNTRACKED_FEATURE } from "@pitwall/protocol";
 import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { openLink, ownerStorage, pairDaemon, signIn, startDashboard, type Dashboard, type LinkSocket } from "./harness.ts";
@@ -50,6 +51,28 @@ it("retries the same pending stop after reconnect and acknowledges only that com
   expect(await storage.exec("SELECT * FROM job_commands WHERE daemon = ?", daemonId)).toEqual([]);
   await reconnected.close();
   expect((await request("/api/job/stop", daemonId, "POST", { origin })).status).toBe(503);
+});
+
+it("dismisses an idle external session from the floor after the daemon updates it", async () => {
+  const { daemonId, link } = await seeded();
+  const job = { id: "same", requestedBy: "codex_exec", worker: "codex", task: "External session",
+    dir: "/repo", state: "idle", untracked: true };
+  try {
+    link.send({ type: "hello", seq: 2, daemonId, version: "test", workers: [], features: [DISMISS_UNTRACKED_FEATURE] });
+    await link.next();
+    link.send({ type: "job.upsert", seq: 3, job });
+    await link.next();
+    expect(await (await request("/api/job/view", daemonId)).text()).toContain("data-dismiss");
+    expect(await (await fetch(origin + "/api/floor", { headers: { cookie } })).text()).toContain("External session");
+
+    expect((await request("/api/job/stop", daemonId, "POST", { origin })).status).toBe(202);
+    expect(await link.next()).toMatchObject({ type: "job.stop", job: "same" });
+    link.send({ type: "job.upsert", seq: 4, job: { ...job, dismissed: true } });
+    await link.next();
+    expect(await (await fetch(origin + "/api/floor", { headers: { cookie } })).text()).not.toContain("External session");
+    expect(await (await request("/api/job/view", daemonId)).text()).toContain("Dismissed from job lists.");
+    expect((await request("/api/job/stop", daemonId, "POST", { origin })).status).toBe(200);
+  } finally { await link.close(); }
 });
 
 it("forwards transcript only to its matching live viewer without putting text in storage", async () => {

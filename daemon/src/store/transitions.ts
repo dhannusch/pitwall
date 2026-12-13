@@ -3,7 +3,8 @@ import type { Job, JobId, JobState } from "@pitwall/protocol";
 type Edge = { from: readonly JobState[]; to: JobState };
 
 export const jobMoves = {
-  start: { from: ["submitted"], to: "working" },
+  start: { from: ["submitted", "idle"], to: "working" },
+  idle: { from: ["submitted", "working"], to: "idle" },
   ask: { from: ["working"], to: "input-required" },
   answer: { from: ["input-required"], to: "working" },
   complete: { from: ["working"], to: "completed" },

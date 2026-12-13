@@ -2,6 +2,7 @@ import { noComputers } from '../material/empty.ts';
 import type { Tool } from "@pitwall/protocol";
 import { esc } from "../floor/html.ts";
 import type { DiffLine } from "./diff.ts";
+import type { UpdateRow, UpdatesView } from "./updates.ts";
 import { chips, toolNames, tools, type Action, type Cell, type Drift, type EditorKey, type Group, type LoadoutView, type Picker, type Row } from "./model.ts";
 
 const chevron = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>';
@@ -92,8 +93,39 @@ const tiles = [
   { key: "install", label: "Install on save", tone: "pend" },
 ] as const;
 
+const copyIcon = '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="8" width="12" height="12" rx="2.5"/><path d="M16 8V5.5A1.5 1.5 0 0 0 14.5 4h-9A1.5 1.5 0 0 0 4 5.5v9A1.5 1.5 0 0 0 5.5 16H8"/></svg>';
+
+function updateRow(row: UpdateRow): string {
+  const status = row.status ? `<p class="update-status tone-${row.status.tone}${row.status.moving ? " moving" : ""}"><span class="led" aria-hidden="true"></span>${esc(row.status.text)}</p>` : "";
+  const button = row.button
+    ? `<button type="button" class="small primary" data-focus="update-${row.tool}" data-tool-update="${json(row.button.action)}"${row.button.disabled ? ` disabled aria-describedby="update-hint-${row.tool}"` : ""}>${esc(row.button.label)}</button>`
+    : "";
+  const hint = row.button?.hint ? `<p class="update-hint" id="update-hint-${row.tool}">${esc(row.button.hint)}</p>` : "";
+  const manual = row.manual
+    ? `<details class="update-manual" data-preserve="manual-${row.tool}"><summary>Update manually</summary><div class="update-manual-body"><p>${esc(row.manual.why)}</p>
+      ${row.manual.command
+        ? `<div class="command"><code>${esc(row.manual.command)}</code><button type="button" class="small" data-copy="${esc(row.manual.command)}" data-focus="copy-${row.tool}" aria-label="Copy the ${esc(row.name)} update command">${copyIcon}<span data-copy-label>Copy</span></button></div>`
+        : `<p><a href="${row.manual.docs}" target="_blank" rel="noopener noreferrer">See how to update ${esc(row.name)} ↗</a></p>`}</div></details>`
+    : "";
+  return `<li class="update-row" data-update-tool="${row.tool}" aria-labelledby="update-name-${row.tool}">
+    <div class="update-line"><div class="update-what">${chip(row.tool)}<div><h3 id="update-name-${row.tool}">${esc(row.name)}</h3><p class="update-versions mono">${esc(row.versions)}</p></div></div>
+    <div class="update-action">${status}${button}</div></div>${hint}${manual}</li>`;
+}
+
+/** The Tool updates card: one row per tool with an update, then the automatic-update switch. */
+function updatesCard(view: UpdatesView): string {
+  const rows = view.rows.length ? `<ul class="update-list">${view.rows.map(updateRow).join("")}</ul>` : '<p class="update-none">Claude Code and Codex are up to date.</p>';
+  const auto = view.automatic;
+  return `<section class="well tool-updates" id="tool-updates" aria-labelledby="tool-updates-title">
+    <h2 id="tool-updates-title">Tool updates</h2>${rows}
+    <label class="update-auto"><span class="update-auto-text"><strong id="automatic-label">Update automatically</strong>
+      <small>Keep Claude Code and Codex current when Pitwall can update them itself. Updates wait until no job is using the tool.${auto.hint ? ` ${esc(auto.hint)}` : ""}</small></span>
+      <input class="toggle" type="checkbox" role="switch" data-automatic data-focus="automatic-updates"${auto.on ? " checked" : ""}${auto.disabled ? " disabled" : ""}></label>
+  </section>`;
+}
+
 /** The page body for one computer. Every owner and daemon string is escaped here. */
-export function renderLoadout(view: LoadoutView): string {
+export function renderLoadout(view: LoadoutView, updates?: UpdatesView): string {
   const checked = view.checkedAt
     ? `Checked <time datetime="${view.checkedAt.toISOString()}" data-local>${esc(view.checkedAt.toUTCString())}</time>.`
     : "Not checked yet.";
@@ -109,12 +141,13 @@ export function renderLoadout(view: LoadoutView): string {
   <header class="overview"><div><h1 id="page-title">Loadout</h1><p class="lede">What Claude Code and Codex get on this computer. ${checked}</p></div>
     <label class="computer"><span>Computer</span><span class="select"><span class="led tone-${view.computer.connected ? "ok" : "warn"}"></span><select id="computer" data-focus="computer">${options}</select>${chevron}</span></label></header>
   <p class="lede"><a href="/logins?daemon=${encodeURIComponent(view.computer.id)}">Check tool sign-ins →</a></p>
+  ${updates ? updatesCard(updates) : ""}
   <section class="tiles" aria-label="Summary">${tiles.map((t) => `<div class="tile count tone-${t.tone}"><span class="count-label"><span class="led"></span>${t.label}</span><span class="figure">${view.counts[t.key]}</span></div>`).join("")}</section>
   <section class="well items" aria-labelledby="items-title"><h2 id="items-title" class="sr-only">Items by tool</h2>
     <div class="items-head" aria-hidden="true"><span>Item</span>${tools.map((tool) => `<span class="tool-head">${chip(tool)}<b>${view.tools[tool].name}</b>${view.tools[tool].version ? `<span class="mono">${esc(view.tools[tool].version!)}</span>` : ""}</span>`).join("")}</div>
     ${groups}</section>
-  <div class="bar" role="region" aria-label="Save and apply"><p class="scope" id="scope">${esc(view.bar.scope)}</p>
-    <button type="button" id="save" class="primary save${view.bar.busy ? " busy" : ""}" data-focus="save" aria-describedby="scope"${view.bar.disabled ? " disabled" : ""}>${esc(view.bar.label)}<kbd aria-hidden="true">${enter}</kbd></button></div>
+  ${view.bar.shown ? `<div class="bar" role="region" aria-label="Save and apply"><p class="scope" id="scope">${esc(view.bar.scope)}</p>
+    <button type="button" id="save" class="primary save${view.bar.busy ? " busy" : ""}" data-focus="save" aria-describedby="scope"${view.bar.disabled ? " disabled" : ""}>${esc(view.bar.label)}<kbd aria-hidden="true">${enter}</kbd></button></div>` : ""}
 </div>`;
 }
 

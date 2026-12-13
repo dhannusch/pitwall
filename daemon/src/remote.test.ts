@@ -14,6 +14,27 @@ it('runs a repeated concurrent mutation once and replays the same result',async(
   service.handle(command);await service.close();expect(runs).toBe(1);
   expect(store.changesAfter(0).filter(c=>c.message.type==='remote.result')).toHaveLength(3);
 });
+it('expires saved results and their feed copies without refreshing the window on retry', async () => {
+  let runs = 0;
+  const service = new RemoteCommands({store, execute: async () => ({ok:true, result: ++runs})});
+  const old = request(), recent = request();
+  service.handle(old);
+  service.handle(recent);
+  await service.close();
+  const age = store.database.prepare('UPDATE remote_requests SET created = ? WHERE id = ?');
+  age.run(Date.now() - 6 * 86400000, old.request);
+  service.handle(old);
+  expect(runs).toBe(2);
+  age.run(Date.now() - 7 * 86400000, old.request);
+  service.cleanup();
+  service.cleanup();
+  expect(store.changesAfter(0).map(row => row.message)).toMatchObject([{request:recent.request}]);
+  service.handle(recent);
+  service.handle(old);
+  await service.close();
+  expect(runs).toBe(3);
+  expect(store.changesAfter(0).at(-1)?.message).toMatchObject({request:old.request,result:{ok:true,result:3}});
+});
 it('rejects reusing an id for another intent',async()=>{
   const service=new RemoteCommands({store,execute:async()=>({ok:true,result:{}})});const command=request();service.handle(command);await service.close();service.handle({...command,agent:'connector:b'});
   expect(store.changesAfter(0).at(-1)?.message).toMatchObject({type:'remote.result',result:{ok:false,error:{code:'request_conflict'}}});

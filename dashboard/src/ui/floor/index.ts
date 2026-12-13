@@ -3,6 +3,7 @@ import { page } from "../material/shell.ts";
 import { FloorState } from "./model.ts";
 import { renderFloor } from "./render.ts";
 import { style } from "./style.ts";
+import { promptClient, promptStyle } from "../prompt/index.ts";
 
 // The server escapes all model text. Client state is only the owner's current view.
 const client = `
@@ -64,47 +65,42 @@ floor.addEventListener('click', event => {
   }
 });
 applyView();
-let stopped = false;
-async function refresh() {
-  if (stopped || document.hidden) return;
-  try {
-    const res = await fetch('/api/floor', { cache: 'no-store', signal: AbortSignal.timeout(8000) });
-    if (res.status === 401) {
-      document.querySelector('#connection').textContent = 'Your sign-in expired. Open a new sign-in link.';
-      stopped = true; floor.replaceChildren(); return;
-    }
-    if (!res.ok) throw new Error('Refresh failed');
-    const html = await res.text();
-    if (stopped) return;
-    const focused = document.activeElement;
-    // Keep a native computer menu intact while the owner is choosing.
-    if (focused?.id !== 'computer') {
-      const focus = focused?.closest('[data-key], [data-filter], [data-attention], [data-back], .inspector');
-      const focusKey = focus?.dataset.key, focusFilter = focus?.dataset.filter;
-      const focusAttention = focus?.hasAttribute('data-attention'), focusBack = focus?.hasAttribute('data-back');
-      const focusInspector = focus?.classList.contains('inspector');
-      floor.innerHTML = html;
-      applyView();
-      const section = floor.querySelector('[data-computer]:not([hidden])');
-      if (focusKey) [...section.querySelectorAll('[data-key]')].find(row => row.dataset.key === focusKey && !row.hidden)?.focus({preventScroll:true});
-      else if (focusFilter) [...section.querySelectorAll('[data-filter]')].find(button => button.dataset.filter === focusFilter)?.focus({preventScroll:true});
-      else if (focusAttention) section?.querySelector('[data-attention]:not([hidden])')?.focus({preventScroll:true});
-      else if (focusBack) section?.querySelector('[data-detail]:not([hidden]) [data-back]')?.focus({preventScroll:true});
-      else if (focusInspector) section?.querySelector('.inspector')?.focus({preventScroll:true});
-    }
-    document.querySelector('#connection').textContent = '';
-  } catch {
-    document.querySelector('#connection').textContent = 'Connection lost. Showing last known activity. Retrying…';
+const connection = document.querySelector('#connection');
+// The shared live loop calls this on an interval, and at once when the phone wakes or the tab
+// comes back. A brief outage shows only in the header; the notice waits until it lasts.
+pitwallLive(async signal => {
+  const res = await fetch('/api/floor', { cache: 'no-store', signal });
+  if (res.status === 401) {
+    connection.textContent = 'Your sign-in expired. Open a new sign-in link.';
+    floor.replaceChildren(); return false;
   }
-}
-async function poll() { await refresh(); if (!stopped) setTimeout(poll, 2000); }
-poll();
+  if (!res.ok) throw new Error('Refresh failed');
+  const html = await res.text();
+  // Keep a native computer menu intact while the owner is choosing.
+  if (livePicking()) return;
+  const focused = document.activeElement;
+  const focus = focused?.closest('[data-key], [data-filter], [data-attention], [data-back], .inspector, #computer');
+  const focusKey = focus?.dataset.key, focusFilter = focus?.dataset.filter;
+  const focusAttention = focus?.hasAttribute('data-attention'), focusBack = focus?.hasAttribute('data-back');
+  const focusInspector = focus?.classList.contains('inspector'), focusPicker = focus?.id === 'computer';
+  floor.innerHTML = html;
+  applyView();
+  const section = floor.querySelector('[data-computer]:not([hidden])');
+  if (focusKey) [...section.querySelectorAll('[data-key]')].find(row => row.dataset.key === focusKey && !row.hidden)?.focus({preventScroll:true});
+  else if (focusFilter) [...section.querySelectorAll('[data-filter]')].find(button => button.dataset.filter === focusFilter)?.focus({preventScroll:true});
+  else if (focusAttention) section?.querySelector('[data-attention]:not([hidden])')?.focus({preventScroll:true});
+  else if (focusBack) section?.querySelector('[data-detail]:not([hidden]) [data-back]')?.focus({preventScroll:true});
+  else if (focusInspector) section?.querySelector('.inspector')?.focus({preventScroll:true});
+  else if (focusPicker) floor.querySelector('#computer')?.focus({preventScroll:true});
+}, 2000, lost => {
+  connection.textContent = lost ? 'Connection lost. Showing last known activity. Retrying…' : '';
+});
 `;
 
 export function floorResponse(raw: unknown, fragment = false): Response {
   const state = FloorState.parse(raw);
   const content = renderFloor(state);
   if (fragment) return new Response(content, { headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "x-content-type-options": "nosniff" } });
-  return page({ title: "Job monitor", current: "floor", head: pwaHead, style, script: client,
+  return page({ title: "Job monitor", current: "floor", live: true, head: pwaHead, style: style + promptStyle, script: client + promptClient,
     body: `<p id="connection" role="status" aria-live="polite"></p><div id="floor">${content}</div>` });
 }

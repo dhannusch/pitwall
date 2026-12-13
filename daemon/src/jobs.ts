@@ -28,7 +28,7 @@ import { joinInstructions, publishGuidance } from "./guidance.ts";
 import { PitwallError, type RequestOf } from "./cli/wire.ts";
 import type { McpServer, Driver, DriverEvent, JobSetup, TurnOutcome } from "./drivers/driver.ts";
 import { pruneFolder, requireRunFolder } from "./prune.ts";
-import type { JobChange, Store } from "./store/store.ts";
+import type { ConnectorCaller, JobChange, Store } from "./store/store.ts";
 import { applyMove, IllegalMove, type JobMove } from "./store/transitions.ts";
 
 export type Tool = Worker["tool"];
@@ -243,7 +243,6 @@ export type TurnLogin = "rejected" | "valid";
 
 export type Effect =
   | { kind: "event"; event: Event }
-  | { kind: "message"; message: Message }
   | { kind: "limits"; worker: WorkerId; limits: readonly WorkerLimit[] }
   | { kind: "job"; change: JobChange }
   | { kind: "run"; next: RunNext }
@@ -297,11 +296,9 @@ const rules: { [T in JobInput["type"]]: Rule<Extract<JobInput, { type: T }>> } =
     const move = legal(job, outcomeMoves[outcome]);
     // A refused login fails the job with a reason the hiring agent can act on. The tool's own words stay in the events.
     const summary = loginRefused ? signInAgain(ctx.tool) : text;
-    const result: Message = { id: MessageId.parse(ctx.newId()), job: job.id, from: { worker: job.id }, kind: "result", body: summary, at: ctx.now };
     const login: TurnLogin | undefined = loginRefused ? "rejected" : outcome === "completed" ? "valid" : undefined;
     return [
       { kind: "job", change: { move, result: { summary, ...changes } } },
-      ...(summary ? [{ kind: "message", message: result } as const] : []),
       ...(login ? [{ kind: "login", reading: login } as const] : []),
       { kind: "run", next: job.state === "input-required" && outcome === "completed" ? "idle" : runAfter(move ? applyMove(job, move) : job.state) },
     ];
@@ -377,6 +374,7 @@ export class Jobs {
   readonly #log: (line: string) => void;
   readonly #runs = new Map<JobId, Run>();
   readonly #closing = new Map<JobId, number>();
+  readonly #maintenance = new Map<Tool, Promise<void>>();
   readonly #pruning = new Set<JobId>();
   readonly #folders = new Map<JobId, Folder | undefined>();
   readonly #changed = new EventEmitter().setMaxListeners(0);
@@ -398,6 +396,17 @@ export class Jobs {
   /** Closes child processes before the daemon closes its store. Unfinished jobs reconcile on restart. */
   async close(): Promise<void> {
     await Promise.all([...this.#runs].map(([id, run]) => this.#retire(id, run)));
+  }
+
+  /** Reserve a tool only after every managed process using it has closed. */
+  reserveTool(tool: Tool, work: () => Promise<void>): Promise<void> | undefined {
+    if (this.#maintenance.has(tool)) return undefined;
+    for (const id of [...this.#runs.keys(), ...this.#closing.keys()]) {
+      if (this.#toolOf(this.get(id)) === tool) return undefined;
+    }
+    const reserved = Promise.resolve().then(work).finally(() => this.#maintenance.delete(tool));
+    this.#maintenance.set(tool, reserved);
+    return reserved;
   }
 
   requireInput(id: string): void { this.#update(this.get(id).id, { move: "ask" }); }
@@ -440,14 +449,14 @@ export class Jobs {
     }
   }
 
-  async run({ task, worker, dir, agent, parent }: RequestOf<"run">): Promise<Job> {
+  async run({ task, title, worker, dir, agent, parent }: RequestOf<"run">, connector?: string): Promise<Job> {
     if (parent !== undefined) this.get(parent);
     const allowed = dir === undefined ? undefined : allowedDir(dir, this.#config().roots, this.#dataHome);
     const workerId = worker === "auto" ? pickWorker(this.#store.listWorkers(), this.#now()) : WorkerId.parse(worker);
     const id = JobId.parse(`job-${randomBytes(4).toString("hex")}`);
     const folder = await prepareFolder(this.#jobsDir, id, allowed);
     this.#folders.set(id, folder);
-    const job = this.#store.createJob({ id, requestedBy: AgentId.parse(agent), worker: workerId, parent: parent === undefined ? undefined : JobId.parse(parent), task, dir: folder.workdir });
+    const job = this.#store.createJob({ id, requestedBy: AgentId.parse(agent), worker: workerId, parent: parent === undefined ? undefined : JobId.parse(parent), ...(title === undefined ? {} : { title: title.replace(/\s+/g, " ").trim() }), task, dir: folder.workdir }, connector);
     this.#launch(job, task, undefined);
     return job;
   }
@@ -471,10 +480,10 @@ export class Jobs {
     return this.get(id);
   }
 
-  /** Interrupts the turn, then cancels the job. A job that is not running is returned as it is. */
+  /** Dismisses external sessions. For a running Pitwall job, interrupts and cancels the turn. */
   async stop(id: string): Promise<Job> {
     const job = this.get(id);
-    if (job.untracked) throw closed(job);
+    if (job.untracked) return job.dismissed ? job : this.#store.updateJob(job.id, { dismissed: true });
     const run = this.#runs.get(job.id);
     const driver = run && runningStates.includes(job.state)
       ? run.instance ?? await Promise.race([run.driver.catch(() => undefined), sleep(STOP_GRACE_MS).then(() => undefined)])
@@ -509,15 +518,15 @@ export class Jobs {
     });
   }
 
-  get(id: string): Job {
-    const job = this.#store.getJob(JobId.parse(id));
+  get(id: string, caller?: ConnectorCaller): Job {
+    const job = this.#store.getJob(JobId.parse(id), caller);
     if (!job) throw new PitwallError("job_not_found", `no job ${id}`);
     return job;
   }
 
   /** Every job, newest first. */
-  list(): Job[] {
-    return this.#store.listJobs().reverse();
+  list(caller?: ConnectorCaller): Job[] {
+    return this.#store.listJobs(caller).reverse();
   }
 
   lastActivity(id: JobId): Event | undefined {
@@ -631,6 +640,7 @@ export class Jobs {
   async #start(run: Run, job: Job, task: string, sessionId: string | undefined): Promise<Driver> {
     this.requireRunFolder(job.id);
     const tool = this.#toolOf(job);
+    await this.#maintenance.get(tool)?.catch(() => {});
     const folder = await this.#folder(job.id);
     const jobDir = join(this.#jobsDir, job.id);
     const setup = await runSetup(jobDir, await this.#setup(job, tool, jobDir), folder);
@@ -676,9 +686,6 @@ export class Jobs {
         case "event":
           this.#store.appendEvent(effect.event);
           break;
-        case "message":
-          this.#store.appendMessage(effect.message);
-          break;
         case "limits":
           this.#mergeLimits(effect.worker, effect.limits);
           break;
@@ -715,7 +722,16 @@ export class Jobs {
   }
 
   #update(id: JobId, change: JobChange): void {
-    this.#store.updateJob(id, change);
+    this.#store.transaction(() => {
+      const previous = this.get(id);
+      const job = this.#store.updateJob(id, change);
+      if (job.state === previous.state || !(job.state === "completed" || job.state === "failed" || job.state === "canceled")) return;
+      const summary = change.result?.summary;
+      this.#store.appendMessage({
+        id: MessageId.parse(randomUUID()), job: id, from: { worker: id }, kind: "result",
+        body: summary?.trim() ? summary : `Job ${job.state}.`, at: this.#now(),
+      });
+    });
     this.#changed.emit(id);
   }
 

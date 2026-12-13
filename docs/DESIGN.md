@@ -44,6 +44,7 @@ Pitwall is open source and self-hosted. It works on its own. It also works with 
 One install on the agent's computer.
 
 - `pitwall run "task" --worker claude|codex|auto --dir ~/repo` starts a job. `--detach` returns `{ job_id }` at once. `--wait` blocks and returns the result.
+- `pitwall start` ensures the daemon is running. `pitwall autostart` checks, installs, or removes startup configuration for the selected Pitwall home.
 - `pitwall status`, `pitwall reply <job> "..."`, `pitwall stop <job>`, `pitwall usage`.
 - `pitwall pr <job>` has the daemon, not the worker, push the job's branch to `origin` and open a pull request with the owner's `gh` login. It never forces a push, never pushes another branch, and returns the open pull request when run again. The dashboard's "Open PR" button calls the same daemon function.
 - `pitwall mcp` offers the same operations as MCP tools.
@@ -55,6 +56,10 @@ One install on the agent's computer.
 A Cloudflare Worker with one Durable Object, deployed to the owner's own account. An agent with a Cloudflare connector can install it in one call. It is a PWA, so the owner can add it to a phone's home screen.
 
 Cloudflare is the only host. A dashboard on a laptop would be down whenever the laptop sleeps.
+
+Pages that show changing state refresh themselves through one shared loop in `dashboard/src/ui/material/live.ts`. It refreshes on an interval while the page is visible, and at once when the phone wakes, the tab regains focus or the network returns. It aborts a request that a sleeping phone left hanging. The header shows **Live** with the age of the last update, or **Reconnecting…** when the dashboard does not answer. Tapping it refreshes. Job clocks tick in the browser from the job's first activity, counted on the server's clock. A Working light pulses only while the job's last activity is under a minute old.
+
+A daemon restart drops its link for a few seconds. Pages show a computer as offline only after 15 seconds without its link. Commands still need an open link.
 
 ## Data model
 
@@ -68,7 +73,7 @@ type Worker = {
 }
 
 type JobState =
-  | "submitted" | "working" | "input-required"
+  | "submitted" | "working" | "input-required" | "idle"
   | "completed" | "canceled" | "failed"
 
 type Job = {
@@ -81,6 +86,7 @@ type Job = {
   sessionId?: string
   state: JobState
   untracked?: boolean
+  dismissed?: true
   result?: { summary: string; files: string[]; diff?: string; branch?: string }
   pr?: { url: string; number?: number }
 }
@@ -112,13 +118,23 @@ The daemon runs each job through a driver with four methods: start, send, interr
 - **Claude Code.** The driver runs the installed `claude` binary in print mode with streaming JSON in and out. A message sent mid-run is applied after the current step, with no restart.
 - **Codex.** The driver runs `codex app-server` over stdio. It steers within the same turn, stops in about 50 ms and keeps the process alive, and reports used percent and reset time for each usage window. `codex exec --json` passed too, but it can only steer by killing and resuming the run, and it reports no usage windows.
 
-Before it starts a worker, the daemon removes `CLAUDECODE`, `CLAUDE_*`, `MCP_*`, `ANTHROPIC_*` and `__CURSOR_SANDBOX*` variables from the worker's environment, keeping only `CLAUDE_CODE_OAUTH_TOKEN`. It also removes secret-looking variables by default: names ending in `_TOKEN`, `_SECRET`, `_PASSWORD`, `_API_KEY` and similar, names containing `SECRET`, well-known names such as `GH_TOKEN` and `CLOUDFLARE_API_TOKEN`, and every name in `CLOUD_AGENT_INJECTED_SECRET_NAMES`. It checks values up to 64 KiB for shell assignments to secret names, private key headers, and known token formats. Names in the daemon's `PITWALL_WORKER_ENV_ALLOW` bypass the secret name and value checks. See [SECURITY.md](../SECURITY.md#worker-environment). The Claude driver also turns off the built-in question tool, which nobody can answer in print mode. Changed files come from `git status` after each turn, because Codex often writes files through shell commands that produce no file events.
+Before it starts a worker, the daemon removes `CLAUDECODE`, `CLAUDE_*`, `MCP_*`, `ANTHROPIC_*` and `__CURSOR_SANDBOX*` variables from the worker's environment. The daemon drops `CLAUDE_CODE_OAUTH_TOKEN` and uses the CLI’s own login. It also removes secret-looking variables by default: names ending in `_TOKEN`, `_SECRET`, `_PASSWORD`, `_API_KEY` and similar, names containing `SECRET`, well-known names such as `GH_TOKEN` and `CLOUDFLARE_API_TOKEN`, and every name in `CLOUD_AGENT_INJECTED_SECRET_NAMES`. It checks values up to 64 KiB for shell assignments to secret names, private key headers, and known token formats. Names in the daemon's `PITWALL_WORKER_ENV_ALLOW` bypass the secret name and value checks. See [SECURITY.md](../SECURITY.md#worker-environment). The Claude driver also turns off the built-in question tool, which nobody can answer in print mode. Changed files come from `git status` after each turn, because Codex often writes files through shell commands that produce no file events.
 
 Pitwall does not use the Claude Agent SDK. Anthropic's terms say third-party developers may not offer claude.ai login or route requests through subscription credentials, and must not collect or store those credentials. An end user signing in to the unmodified Claude Code binary is allowed. So Pitwall drives the tools the owner installed and logged in to, and never touches a token.
 
 Each job runs in its own git worktree or scratch folder. The daemon refuses folders outside an allowlist.
 
 A job in a repo gets a worktree on branch `pitwall/<job id>`. The daemon adds short guidance to that worker's instructions, after the loadout's own. It names the branch and the repo, and says how to publish: commit on the branch, `git push -u origin HEAD`, and `gh pr create --base <default branch> --head pitwall/<job id>`. It says to publish only when the task asks, never merge, never push to the default branch, never force-push, put the pull request URL in the summary, and not try to sign in when `gh` or the push is refused. On every start and resume the daemon writes `<jobs>/<id>/instructions.md`, outside the worktree: the job's pinned instructions, then the guidance. Claude gets that file with `--append-system-prompt-file`, and Codex gets its text as `developerInstructions`. The pin itself never changes. A scratch job has no branch and gets no guidance.
+
+### Coding tool updates
+
+The daemon checks installed versions at startup and caches public release metadata for 12 hours. A failed lookup retries after an hour. Detection runs without a model turn. The daemon uses npm release tags for npm installs, the matching cask feed for Homebrew, and the stable release feed for native Claude Code. For an unrecognized install, Loadout links to the vendor's installation instructions.
+
+Loadout and computer-wide `pitwall status` and `pitwall_status` report available updates and results. Only a signed-in owner can request an update from the dashboard. The daemon rechecks the installed tool before it runs the fixed updater. The command runs without a shell or inherited tokens. The result reports the observed version or a short failure summary.
+
+A request waits for the affected tool's managed jobs and worker processes to finish. While the update runs, new starts for that tool wait. After the command exits, the daemon refreshes the Loadout probe. Other tools keep running. The daemon can coordinate only the workers it manages.
+
+Automatic updates are off by default. The preference is saved per Pitwall home and applies to writable npm installs. Native Claude Code keeps its own update channel. Homebrew casks show a manual command because some cask operations can require privileges. Loadout shows a manual command only when Pitwall cannot update the tool itself, or after a failed update. For npm it names the exact version the daemon would install, not `@latest`. A queued request is held in memory until the daemon restarts or runs it.
 
 ### Pruning job folders
 
@@ -288,7 +304,11 @@ The "Worker sign-in expired" push fires when a worker's login turns `expired`. A
 - **Sign-in.** Each tool's login on the plan capacity tiles and the Loadout page, with a way to sign in again from a phone.
 - **Notifications.** A push when a job finishes or fails, a login expires, or a window passes 80%.
 
-Grok Bot doesn't render MCP Apps cards for custom connectors. Tack's server never received the request for its card. So in chat, the agent gives the owner a plain-text update with a link to the job. MCP results still include a card for clients that render one.
+A live connector call to `pitwall_run` rendered the Pitwall MCP App card in Grok Bot on 2026-12-11 (job-490e1ab3). The card polls `pitwall_status` through the host's `tools/call` bridge. It uses `pitwall_request_status` while waiting for a pending run to return a job ID. Polling backs off from 3 to 15 seconds, pauses while hidden, and stops when the job completes, fails, or is canceled. It also stops after one hour.
+
+The card tries the bridge even if the host omits `serverTools` during initialization. An explicit `false` or `null` skips the call. If the bridge is unavailable, the card keeps the latest snapshot and job link. The card's CSP declares no connection or resource domains. The agent still gives a plain-text update with the job link because card support varies by host.
+
+The card formats inline code and bold text in the title. It clips the title to four lines and puts the full title in a tooltip. The card shows progress while a job is active and uses the final summary when it is available. Summaries and activity preserve line breaks and format code, lists, and bold text. Links open only for HTTPS URLs. Long summaries start clipped and can be expanded with **Show more**. Polling keeps that choice for the same job.
 
 ## Owner access
 
@@ -312,11 +332,13 @@ Public requests and code guesses are rate-limited in durable storage. Mutations 
 
 The dashboard serves an OAuth-protected MCP endpoint at `/mcp`. A connector gets access to one paired computer after the signed-in owner chooses it and approves its permissions. Read access, job operations and folder management are separate scopes. A connection always includes read access because the operations return job data. Folder management is unchecked by default. The owner can revoke a connection from `/connectors`. Revoking prevents new requests and redelivery of unresolved commands; requests already accepted may finish and running jobs keep working.
 
+The connector checks both the OAuth grant and the job's hiring agent. Use the same agent ID for all job tools. Bots sharing a grant supply their own IDs. Use separate connections for independent access. Jobs with no recorded connection, such as those started before this check or from the CLI, are available to any connector that supplies their hiring agent ID. The owner still sees all jobs. Allowed folders belong to the computer.
+
 The tools offer the CLI's run, status, reply, stop, usage, inbox, thread, roots, allow and disallow operations. The internal worker bridge and dashboard configuration are not connector tools. Run and reply return without waiting for the job. The agent checks status or reads the thread to continue. Results contain a job link and plain text, plus an optional MCP Apps resource for hosts that render it.
 
-Every mutation needs a stable UUID request id. The dashboard binds it to the grant, computer and command. The daemon stores an intent before executing it and stores the masked result with its outgoing notice. A reconnect repeats unresolved ids. Completed ids return their saved result. If a daemon crashed during execution, that id returns interrupted and tells the caller to inspect status before making another request. The daemon does not silently execute an uncertain mutation twice.
+Every mutation needs a stable UUID request id. Requests and saved results expire after seven days. Retries do not extend that window. Job history stays available. The dashboard binds it to the grant, computer and command. The daemon stores an intent before executing it and stores the masked result with its outgoing notice. A reconnect repeats unresolved ids. Completed ids return their saved result. If a daemon crashed during execution, that id returns interrupted and tells the caller to inspect status before making another request. The daemon does not silently execute an uncertain mutation twice.
 
-OAuth uses public-client registration, exact redirect matching, PKCE S256 and resource binding to this dashboard's MCP URL. Consent is one-time and tied to the owner's session. Access tokens expire after one hour. Refresh tokens rotate and expire after thirty days; reuse revokes the grant. Only hashes of Pitwall-issued codes and tokens are stored. This does not read or copy the tools' own login credentials. This implementation supports the 2025 MCP transport versions through 2025-11-25. Client ID metadata documents are not fetched; Grok compatibility must pass the P14 live check before landing.
+OAuth uses public-client registration, exact redirect matching, PKCE S256 and resource binding to this dashboard's MCP URL. Consent is one-time and tied to the owner's session. After device sign-in, the server and browser both check that the return URL is a relative path on this dashboard with the exact pathname `/oauth/authorize`. Access tokens expire after one hour. Refresh tokens rotate and expire after thirty days; reuse revokes the grant. Only hashes of Pitwall-issued codes and tokens are stored. This does not read or copy the tools' own login credentials. This implementation supports the 2025 MCP transport versions through 2025-11-25. Client ID metadata documents are not fetched; Grok compatibility must pass the P14 live check before landing.
 
 ## Tack
 

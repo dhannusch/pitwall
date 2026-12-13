@@ -5,6 +5,16 @@ const source = { repo: "anthropics/skills", path: "skills/pdf", commit: "f".repe
 const skill = { name: "pdf", description: "", source, digest: "0".repeat(64), files: 1, bytes: 10 };
 
 describe("Loadout", () => {
+  it("checks Claude permissions on fresh and older loadouts with missing settings", () => {
+    expect(emptyLoadout.defaults.claude.permissions).toBe("read-only");
+    const codex = { permissions: "full-access" };
+    for (const defaults of [undefined, { codex }, { codex, claude: { model: "opus" } }]) {
+      const saved = Loadout.parse({ ...emptyLoadout, revision: 3, defaults });
+      expect(saved.defaults.claude.permissions).toBe("read-only");
+      expect(saved.defaults.codex.permissions).toBe(defaults ? "full-access" : "workspace-write");
+    }
+  });
+
   it("rejects a skill folder that climbs out of the repo", () => {
     for (const path of ["../x", "skills/../../x", "/etc", "skills/./x", "skills//x"]) {
       expect(SkillSource.safeParse({ ...source, path }).success, path).toBe(false);

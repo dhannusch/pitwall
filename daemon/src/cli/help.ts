@@ -4,7 +4,12 @@ const overview = `pitwall hires the Claude Code and Codex CLIs on this computer 
 
 Usage:
   pitwall init <dashboard-url> [--worker auto|claude|codex]
-  pitwall run <task> [--worker auto|claude|codex] [--dir <path>] [--detach | --wait] [--timeout <seconds>] [--agent <id>]
+  pitwall start
+  pitwall hooks set <agent> --url <url> (--secret-file <path> | --secret-stdin)
+  pitwall hooks remove <agent>
+  pitwall hooks list
+  pitwall autostart [status|install|remove] [--shell-hook]
+  pitwall run <task> [--title <t>] [--worker auto|claude|codex] [--dir <path>] [--detach | --wait] [--timeout <seconds>] [--agent <id>]
   pitwall status [<job>]
   pitwall reply <job> <message> [--wait] [--timeout <seconds>] [--agent <id>]
   pitwall stop <job>
@@ -27,7 +32,8 @@ A job moves through these states:
   submitted -> working -> completed | failed | canceled
   A reply to a completed job moves it back to working.
 
-The first command starts the background daemon if it is not running.
+Job commands start the background daemon on demand. Use "pitwall autostart"
+to check how this computer starts it after a restart.
 State lives in $PITWALL_HOME, which defaults to ~/.pitwall.
 Run "pitwall <command> --help" for a command's flags and output.
 `;
@@ -37,6 +43,7 @@ const jobShape = `The job is printed as:
     "job_id": "job-3f9a01bc",
     "state": "completed",
     "worker": "codex",
+    "title": "Add a test for parseDate",
     "task": "Add a test for parseDate",
     "dir": "<where the worker runs>",
     "branch": "pitwall/job-3f9a01bc",
@@ -47,6 +54,7 @@ const jobShape = `The job is printed as:
     "result": { "summary": "<the worker's last message>", "files": ["src/date.test.ts"], "diff": "..." }
   }
 Keys without a value are left out. "result" describes the last finished turn.
+"title" is the title given with --title, else a generated or derived one.
 "pr" is the pull request "pitwall pr" opened for the job's branch.`;
 
 const commands: Record<string, string> = {
@@ -60,11 +68,44 @@ The default worker is auto. At least one CLI must be installed and logged in.
 Setup state is durable. Rerunning reuses the same pairing and test job, including
 when the previous command lost its response. A failed test is reported and is
 not repeated automatically. Read the security model before running workers.`,
+  start: `pitwall start
+
+Ensures the local daemon is running. Safe to repeat.
+Prints {"running":true,"pid":123,"started":true}. The pid can be null.
+"started" is false when a daemon was already listening or another start won the race.`,
+  hooks: `pitwall hooks set <agent> --url <url> (--secret-file <path> | --secret-stdin)
+pitwall hooks remove <agent>
+pitwall hooks list
+
+Register a webhook that wakes the hiring agent for questions, notes, and results.
+Set skips queued deliveries for that agent. List shows agent IDs and URLs.
+`,
+  autostart: `pitwall autostart [status|install|remove] [--shell-hook]
+
+Manages startup for this $PITWALL_HOME. The default action, status, reads
+the configuration and checks the daemon without starting it.
+
+Install uses systemd user services on Linux or a LaunchAgent on macOS.
+To start a Linux user service without a login, run loginctl enable-linger $USER.
+Without a working service manager, install returns no_service_manager.
+Pitwall commands still start the daemon on demand.
+
+With --shell-hook, install adds shell startup hooks and remove limits cleanup
+to those hooks. A shell hook needs pitwall on PATH and runs only when a login
+or interactive shell starts. It does not run at boot. The dashboard shows this
+computer offline while the daemon is down.
+
+Prints method, installed, daemon_running, files and hints. Install and remove
+also print changed, the paths whose files or registration changed.`,
   run: `pitwall run <task> [flags]
 
 Starts a job: one task for one worker. Quote the task. Pass "-" to read it from stdin.
 
 Flags:
+  --title <t>
+      A short title for the owner's job list, 3 to 8 words, at most 120 characters.
+      Without it, Pitwall generates one in the background, using the task's first
+      sentence until it arrives.
   --worker auto|claude|codex
       The worker to hire. The default, auto, picks the worker with the most room
       in its 5-hour usage window. "pitwall usage" shows the readings and the pick.
@@ -91,6 +132,7 @@ ${jobShape}`,
 
 With a job id, prints that job, with its last activity and its result's diff.
 Without one, prints {"jobs": [...]}, newest first, without activity or diffs.
+Without a job ID, toolUpdates reports available coding tool updates and results.
 Poll "pitwall status <job>" to follow a job started with --detach.
 
 ${jobShape}`,
@@ -126,7 +168,8 @@ Prints the job.`,
 
 Interrupts the worker and ends the job as canceled. Files the worker already
 wrote stay in its folder. A job that is not running is printed unchanged, so
-running stop twice is safe.
+running stop twice is safe. For a session started outside Pitwall, stop hides
+it from job lists and leaves the external process and session files alone.
 
 Prints the job.`,
 

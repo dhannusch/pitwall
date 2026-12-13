@@ -5,6 +5,8 @@ import { GithubLogin, LoginFlow, LoginEnvelope, LoginTarget, deviceUrls } from "
 import { DaemonId, Event, Job, JobId, Message, Worker } from "./model.ts";
 import { Features, PublishOutcome } from "./publish.ts";
 
+import { ToolUpdateAction } from "./tool-updates.ts";
+
 const seq = z.int().positive();
 
 const Ack = z.object({ type: z.literal("ack"), upTo: z.int().nonnegative() });
@@ -59,6 +61,7 @@ export const DashboardMessage = z.discriminatedUnion("type", [
   z.object({ type: z.literal("remote.request"), seq, request: z.uuid(), agent: z.string().min(1).max(100), command: RemoteRequest }),
   // Older daemons drop this, so the dashboard sends it only to a daemon whose `hello` lists the publish feature.
   z.object({ type: z.literal("job.publish"), seq, job: JobId, request: z.uuid() }),
+  z.object({ type: z.literal("tool.update"), seq, command: ToolUpdateAction }),
   Ack,
 ]);
 export type DashboardMessage = z.infer<typeof DashboardMessage>;

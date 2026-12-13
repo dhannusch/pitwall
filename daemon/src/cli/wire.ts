@@ -1,4 +1,4 @@
-import { BridgeCall } from "@pitwall/protocol";
+import { BridgeCall, JobTitle } from "@pitwall/protocol";
 import { z } from "zod";
 
 export const errorCodes = [
@@ -8,6 +8,10 @@ export const errorCodes = [
   "bridge_denied",
   "message_conflict",
   "daemon_unavailable",
+  "no_service_manager",
+  "autostart_failed",
+  "bad_hooks_config",
+  "hooks_failed",
   "dir_not_found",
   "dir_not_allowed",
   "not_a_repo",
@@ -54,6 +58,7 @@ export const Request = z.discriminatedUnion("op", [
   z.object({
     op: z.literal("run"),
     task: text,
+    title: JobTitle.optional(),
     worker: WorkerChoice,
     dir: z.string().optional(),
     parent: text.optional(),

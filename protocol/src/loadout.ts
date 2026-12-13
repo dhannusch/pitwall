@@ -1,7 +1,8 @@
 import { z } from "zod";
+import { ToolUpdates } from "./tool-updates.ts";
+import { Tool } from "./tool.ts";
 
-export const Tool = z.enum(["claude", "codex"]);
-export type Tool = z.infer<typeof Tool>;
+export { Tool };
 
 const isoDate = z.iso.datetime().transform((s) => new Date(s));
 const sha256 = z.string().regex(/^[0-9a-f]{64}$/);
@@ -55,10 +56,12 @@ export type CodexPermissions = z.infer<typeof CodexPermissions>;
 
 /** An unset model or effort leaves the choice to the tool. */
 export const LoadoutDefaults = z.object({
-  claude: z.object({ model: ModelName.optional(), effort: EffortName.optional(), permissions: ClaudePermissions }),
+  claude: z.object({ model: ModelName.optional(), effort: EffortName.optional(), permissions: ClaudePermissions.default("read-only") }).prefault({}),
   codex: z.object({ model: ModelName.optional(), effort: EffortName.optional(), permissions: CodexPermissions }),
 });
 export type LoadoutDefaults = z.infer<typeof LoadoutDefaults>;
+
+const defaultProfiles = LoadoutDefaults.parse({ codex: { permissions: "workspace-write" } });
 
 export const MAX_INSTRUCTIONS = 32_000;
 
@@ -71,7 +74,7 @@ export const Loadout = z.object({
     .array(LoadoutMcpServer)
     .max(16)
     .refine(unique((s: LoadoutMcpServer) => s.name.toLowerCase()), "Server names must differ."),
-  defaults: LoadoutDefaults,
+  defaults: LoadoutDefaults.prefault(defaultProfiles),
 });
 export type Loadout = z.infer<typeof Loadout>;
 
@@ -80,7 +83,7 @@ export const emptyLoadout: Loadout = {
   instructions: "",
   skills: [],
   mcpServers: [],
-  defaults: { claude: { permissions: "bypass" }, codex: { permissions: "workspace-write" } },
+  defaults: defaultProfiles,
 };
 
 /** An item the daemon writes to disk and can find edited: the instructions, or one skill package. */
@@ -128,6 +131,7 @@ export const LoadoutStatus = z.object({
   error: z.string().max(500).optional(),
   checkedAt: isoDate,
   tools: z.object({ claude: ToolProbe, codex: ToolProbe }),
+  toolUpdates: ToolUpdates.optional(),
   items: z.array(ItemStatus).max(128),
 });
 export type LoadoutStatus = z.infer<typeof LoadoutStatus>;

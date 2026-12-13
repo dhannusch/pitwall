@@ -29,10 +29,22 @@ description: Hire the owner's Claude Code and Codex workers and follow their job
 
 # Pitwall
 
-Use the installed pitwall CLI. Each command returns JSON. On failure, inspect error.code.
-Start with pitwall usage and pitwall roots. Never add a folder without the owner's approval.
+When a Pitwall MCP connector for this installation is available, start jobs with
+pitwall_run by default so the owner sees a live job card in chat. Pass a fresh UUID
+as request_id for each new job. Reuse it only to retry the same submission.
+Pass a short title of 3 to 8 words, such as "Fix flaky login test", so the owner
+can scan their job list.
+Use the CLI to start jobs only when no connector is available, the connector fails,
+or the owner asks. Keep using the CLI for pr, prune, start and autostart.
 
-- Hire: pitwall run "<task>" --worker auto --dir <approved-repo> --agent <your-id>
+Each CLI command returns JSON. On failure, inspect error.code.
+Start with pitwall usage and pitwall roots. Never add a folder without the owner's approval.
+Use pitwall start to bring the daemon online. Check startup with pitwall autostart status.
+With the owner's approval, use pitwall autostart install for startup after a restart.
+A shell hook runs only when a login or interactive shell starts. The dashboard shows the
+computer offline while the daemon is down.
+
+- Hire via CLI when needed: pitwall run "<task>" --title "<3 to 8 words>" --worker auto --dir <approved-repo> --agent <your-id>
 - Check: pitwall status <job-id>
 - Read questions and notes: pitwall inbox --agent <your-id> --after <cursor>
 - Read the conversation: pitwall thread <job-id>
@@ -40,8 +52,8 @@ Start with pitwall usage and pitwall roots. Never add a folder without the owner
 - Stop: pitwall stop <job-id>
 - Open a pull request, only when the owner asks: pitwall pr <job-id>
 
-run returns immediately by default. Save the job id. Poll status until the job finishes or
-needs input. If you use --wait --timeout 60, a wait_timeout leaves the job running.
+pitwall run returns immediately by default. If you use --wait --timeout 60,
+a wait_timeout leaves the job running.
 Never start another job just because a wait timed out. Reply to input-required jobs.
 A reply to a completed job resumes its session. Failed or canceled jobs are closed.
 Use a stable --message-id for retries of the same reply. Do not repeat an uncertain run.
@@ -50,6 +62,21 @@ Omit --dir for scratch work. Repository jobs use separate worktrees; uncommitted
 in the original repo are not copied. Review the diff and do not merge, push, publish or
 deploy without the owner's permission. pitwall pr pushes only the job's committed branch
 and is safe to repeat. Workers share the owner's plan limits.
+
+## Wake-up by webhook (default)
+
+Pass your own stable agent ID as agent to pitwall_run, pitwall_inbox, and
+pitwall_reply. Use the same agent for status, request_status, thread and stop.
+Without agent, connector jobs are attributed to the shared
+connector:<grantId> ID. Use the same ID with CLI --agent.
+
+If you can receive webhooks, register a hook on the worker computer with
+pitwall hooks set <agent> and --secret-file. For Grok Bot, create a routine
+with a webhook trigger to get the URL and signing secret. Keep the secret out
+of chat and logs. Save the job ID and end your turn after starting the job. The
+webhook wakes you when the worker finishes, asks a question, or leaves a note.
+Read the thread or inbox, then reply or summarize for the owner. Poll the inbox
+only if you cannot receive webhooks. Avoid keeping a helper waiting on the job.
 
 Only the hiring agent creates jobs. A worker's ask and note tools return to that agent.
 Give the owner the job summary and dashboard link. MCP clients may render a job card;
@@ -186,7 +213,7 @@ export async function initialize(paths: Paths, dashboardUrl: string, worker: "au
       }
       save("ready");
       return { status: "ready", tools, worker: selected.tool, daemon_id: identity.id, dashboard_url: dashboardUrl, job: job.job_id, job_url: jobUrl, skill: skillPath,
-        next: "Have the hiring agent read the Pitwall skill. Add project folders only with the owner's approval." };
+        next: "Have the hiring agent read the Pitwall skill. Connect the bot platform to the dashboard's /mcp endpoint and use pitwall_run by default. Add project folders only with the owner's approval." };
     }
   } finally { lock.close(); db.close(); }
 }

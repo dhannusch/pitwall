@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { openLink, pairDaemon, signIn, startDashboard, type Dashboard } from "./harness.ts";
+import { openLink, ownerStorage, pairDaemon, signIn, startDashboard, type Dashboard } from "./harness.ts";
 
 let dashboard: Dashboard, origin: string, cookie: string;
 beforeAll(async () => { dashboard = await startDashboard(); origin = dashboard.origin; cookie = await signIn(origin); });
@@ -153,7 +153,8 @@ describe("the Loadout page", () => {
     expect(html).toContain('<span class="m" aria-hidden="true">+</span><span class="t"><span class="sr-only">Added: </span>Be brief.</span>');
     expect(html).toContain("2.1.104");
     expect(html).toContain("Keep for both tools");
-    expect(html).toContain("Applies to new jobs. No jobs are running.");
+    // Nothing to save or apply, so the save bar stays out of the way.
+    expect(html).not.toContain('id="save"');
 
     const draft: unknown = JSON.parse(unescape(html.match(/data-draft="([^"]*)"/)![1]!));
     expect(draft).toEqual({ base: 1, loadout: body, restore: [] });
@@ -192,4 +193,73 @@ it("answers setup snapshot requests, including replayed requests, without granti
     expect(replay).not.toHaveProperty("restore");
     expect(await link.next()).toEqual({ type: "ack", upTo: 1 });
   } finally { await link.close(); }
+});
+
+it("shows updates and sends an allowlisted request only for the same-origin owner", async () => {
+  const { daemonId, key } = await pairDaemon(origin, cookie);
+  const link = await openLink(origin, key);
+  try {
+    await link.next();
+    const path = "/api/loadout/tool-update";
+    const command = { action: "update", tool: "codex", current: "0.172.0", latest: "0.177.4" };
+    const request = { daemon: daemonId, command };
+    expect((await post(path, request)).status).toBe(409);
+    link.send({ type: "loadout.status", seq: 1, status: { ...status, toolUpdates: {
+      automatic: false, tools: { codex: { state: "available", current: command.current, latest: command.latest, method: "npm", canUpdate: true } },
+    } } });
+    await link.next();
+    const page = await fetch(`${origin}/loadout?daemon=${daemonId}`, { headers: { cookie } });
+    expect(await page.text()).toContain("0.172.0 → 0.177.4");
+    expect((await post(path, request, { origin: "https://elsewhere.test" })).status).toBe(403);
+    expect((await post(path, request, { origin, cookie: "" })).status).toBe(401);
+    expect((await post(path, { ...request, command: { ...command, args: ["anything"] } })).status).toBe(400);
+    expect((await post(path, request)).status).toBe(202);
+    expect(await link.next()).toEqual({ type: "tool.update", seq: 1, command });
+    const automatic = { action: "automatic", enabled: true };
+    expect((await post(path, { daemon: daemonId, command: automatic })).status).toBe(202);
+    expect(await link.next()).toEqual({ type: "tool.update", seq: 1, command: automatic });
+  } finally { await link.close(); }
+});
+
+describe("a computer that restarts", () => {
+  const offline = "is offline. Showing what it last reported.";
+  const view = async (daemon: string) => (await post("/api/loadout/view", { daemon })).text();
+  const lastSeen = async (daemon: string) =>
+    (await (await ownerStorage(dashboard)).exec<{ last_seen_at: number }>("SELECT last_seen_at FROM daemons WHERE id = ?", daemon))[0]!.last_seen_at;
+
+  it("is not called offline for a short drop, is after the grace window, and recovers without a reload", async () => {
+    const { daemonId, key } = await pairDaemon(origin, cookie);
+    const link = await openLink(origin, key);
+    await link.next();
+    const updates = { automatic: false, tools: {
+      claude: { state: "queued", current: "2.1.332", latest: "2.1.346", method: "npm", canUpdate: true },
+      codex: { state: "available", current: "0.172.0", latest: "0.174.0", method: "npm", canUpdate: true },
+    } };
+    link.send({ type: "worker.update", seq: 1, worker: { id: "claude", tool: "claude", plan: "Max", login: "ok", limits: [] } });
+    link.send({ type: "job.upsert", seq: 2, job: { id: "job-1", requestedBy: "grok", worker: "claude", task: "Fix it", dir: "/tmp/x", state: "working" } });
+    link.send({ type: "loadout.status", seq: 3, status: { ...status, toolUpdates: updates } });
+    for (let i = 0; i < 3; i++) await link.next();
+    expect(await view(daemonId)).toContain("Waiting for 1 job to finish");
+
+    const before = await lastSeen(daemonId);
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    await link.close();
+    for (let i = 0; i < 100 && await lastSeen(daemonId) === before; i++) await new Promise((resolve) => setTimeout(resolve, 20));
+    // Within the grace window the page and the job list still show the computer as online.
+    expect(await view(daemonId)).not.toContain(offline);
+    const floor = await (await fetch(`${origin}/api/floor`, { headers: { cookie } })).text();
+    expect(floor).toMatch(new RegExp(`data-computer="${daemonId}" data-name="[^"]*" data-connected="true"`));
+
+    // After it, the page says so and keeps the Update control, disabled with the reason.
+    await (await ownerStorage(dashboard)).exec("UPDATE daemons SET last_seen_at = ? WHERE id = ?", Date.now() - 16_000, daemonId);
+    const away = await view(daemonId);
+    expect(away).toContain(offline);
+    expect(away).toContain("Available when your computer is online.");
+
+    // The page's next refresh after the computer reconnects clears the banner.
+    const again = await openLink(origin, key);
+    await again.next();
+    expect(await view(daemonId)).not.toContain(offline);
+    await again.close();
+  });
 });

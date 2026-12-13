@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { Tool } from "./tool.ts";
 
 const id = <B extends string>() => z.string().min(1).brand<B>();
 
@@ -27,16 +28,19 @@ export type WorkerLimit = z.infer<typeof WorkerLimit>;
 
 export const Worker = z.object({
   id: WorkerId,
-  tool: z.enum(["claude", "codex"]),
+  tool: Tool,
   plan: z.string(),
   login: z.enum(["ok", "expired", "missing"]),
   limits: z.array(WorkerLimit),
 });
 export type Worker = z.infer<typeof Worker>;
 
+export const DISMISS_UNTRACKED_FEATURE = "dismiss-untracked";
+
 export const JobState = z.enum([
   "submitted",
   "working",
+  "idle",
   "input-required",
   "completed",
   "canceled",
@@ -64,12 +68,17 @@ export const Job = z.object({
   parent: JobId.optional(),
   requestedBy: AgentId,
   worker: WorkerId,
+  /** A short human title from the hiring agent. Older jobs have none; show `jobTitle(job)` instead. */
+  title: z.string().max(200).optional(),
+  /** A title the daemon generated with the job's own tool, filled in after the job starts. Older readers ignore it. */
+  generatedTitle: z.string().max(200).optional(),
   task: z.string(),
   dir: z.string(),
   sessionId: z.string().optional(),
   state: JobState,
   result: JobResult.optional(),
   untracked: z.boolean().optional(),
+  dismissed: z.literal(true).optional(),
   pr: JobPr.optional(),
 });
 export type Job = z.infer<typeof Job>;
