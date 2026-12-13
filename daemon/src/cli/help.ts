@@ -126,6 +126,7 @@ ${jobShape}`,
 
 With a job id, prints that job, with its last activity and its result's diff.
 Without one, prints {"jobs": [...]}, newest first, without activity or diffs.
+Without a job ID, toolUpdates reports available coding tool updates and results.
 Poll "pitwall status <job>" to follow a job started with --detach.
 
 ${jobShape}`,

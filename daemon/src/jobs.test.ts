@@ -692,3 +692,30 @@ describe("prune over the daemon request boundary", () => {
     expect(existsSync(work(young))).toBe(true);
   });
 });
+
+describe("tool maintenance", () => {
+  withJobs();
+
+  it("waits for an existing process to close and holds new starts on that tool", async () => {
+    const { job, driver } = await started({ dir: undefined });
+    expect(jobs.reserveTool("codex", async () => { throw new Error("must remain queued"); })).toBeUndefined();
+    await jobs.stop(job.id);
+    await until(() => driver.closed, Boolean, "the driver to close");
+
+    let finish = () => {};
+    const update = new Promise<void>((resolve) => { finish = resolve; });
+    const reserved = jobs.reserveTool("codex", () => update);
+    expect(reserved).toBeDefined();
+    try {
+      const waiting = await jobs.run(runRequest({ dir: undefined }));
+      await started({ worker: "claude", dir: undefined });
+      expect(jobs.get(waiting.id).state).toBe("submitted");
+      expect(drivers.map((item) => item.tool)).toEqual(["codex", "claude"]);
+      finish();
+      await reserved;
+      await working(waiting.id);
+    } finally {
+      finish();
+    }
+  });
+});

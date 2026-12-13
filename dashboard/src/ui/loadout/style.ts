@@ -1,5 +1,10 @@
 // The Loadout grid in the shared material. Tokens and base components: ../material/style.ts.
 export const style = `
+.tool-updates{margin:16px 0;padding:16px;display:grid;gap:12px}
+.tool-updates h2{font-size:15px}
+.tool-update-row{display:flex;align-items:center;flex-wrap:wrap;gap:8px 14px}
+.tool-update-row p{margin:0}.tool-update-row code{overflow-wrap:anywhere}
+
 .loadout{display:grid;gap:22px}
 .loadout .notice{margin:0}
 .loadout .notice.tone-miss{--led:var(--miss);--halo:var(--miss-halo)}

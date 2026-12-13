@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { Tool } from "./tool.ts";
 
 const id = <B extends string>() => z.string().min(1).brand<B>();
 
@@ -27,7 +28,7 @@ export type WorkerLimit = z.infer<typeof WorkerLimit>;
 
 export const Worker = z.object({
   id: WorkerId,
-  tool: z.enum(["claude", "codex"]),
+  tool: Tool,
   plan: z.string(),
   login: z.enum(["ok", "expired", "missing"]),
   limits: z.array(WorkerLimit),

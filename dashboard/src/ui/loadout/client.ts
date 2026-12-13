@@ -135,10 +135,27 @@ async function save() {
   });
 }
 
+function toolUpdate(button) {
+  const command = JSON.parse(button.dataset.toolUpdate);
+  button.disabled = true;
+  void serial(async () => {
+    try {
+      const response = await fetch('/api/loadout/tool-update', { method: 'POST', signal: AbortSignal.timeout(8000),
+        headers: { 'content-type': 'application/json' }, body: JSON.stringify({ daemon, command }) });
+      const body = await response.json();
+      say(response.ok ? (command.action === 'update' ? 'Update requested.' : 'Preference sent to this computer.')
+        : body.error || 'Could not request the change.');
+      await render();
+    } catch { say('Could not confirm the change. Check this computer’s status.'); }
+    finally { button.disabled = false; }
+  });
+}
+
 root.addEventListener('click', event => {
   const button = event.target.closest('button');
   if (!button || !root.contains(button) || button.disabled) return;
-  if (button.dataset.open) toggle(button.dataset.open);
+  if (button.dataset.toolUpdate) toolUpdate(button);
+  else if (button.dataset.open) toggle(button.dataset.open);
   else if (button.dataset.close) close(button.dataset.close, true);
   else if (button.dataset.edit) edit(JSON.parse(button.dataset.edit));
   else if (button.dataset.submit) submits[button.dataset.submit]();

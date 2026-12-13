@@ -86,12 +86,11 @@ test('packed npm artifact starts its own daemon outside the source tree', { time
   const temp = await mkdtemp(join(tmpdir(), 'pw-pack-'));
   let pid;
   try {
-    const npm = join(dirname(process.execPath), 'npm');
-    const { stdout } = await exec(npm, ['pack', '--json', '--ignore-scripts', '--pack-destination', temp], { cwd: `${out}/package` });
+    const { stdout } = await exec('npm', ['pack', '--json', '--ignore-scripts', '--pack-destination', temp], { cwd: `${out}/package` });
     const packed = JSON.parse(stdout)[0];
     assert.ok(packed.files.every(f => !f.path.endsWith('.ts')));
     assert.ok(packed.files.some(f => f.path === 'bridge/mcp.js'));
-    await exec(npm, ['install', '--ignore-scripts', '--offline', '--prefix', temp, join(temp, packed.filename)]);
+    await exec('npm', ['install', '--ignore-scripts', '--offline', '--prefix', temp, join(temp, packed.filename)]);
     const bin = join(temp, 'bin');
     await mkdir(bin);
     await symlink(process.execPath, join(bin, 'node'));
@@ -115,8 +114,8 @@ test('packed npm artifact starts its own daemon outside the source tree', { time
     assert.ok(!bridgeOutput.includes('bridge unavailable'));
     assert.ok(JSON.parse(bridgeOutput).result.isError);
     const result = await exec(process.execPath, [cli, 'status'], { cwd: temp, env, timeout: 20000 });
-    assert.deepEqual(JSON.parse(result.stdout), { jobs: [] });
     pid = Number((await readFile(join(home, 'daemon.pid'), 'utf8')).trim());
+    assert.deepEqual(JSON.parse(result.stdout), { jobs: [], toolUpdates: { automatic: false, tools: {} } });
     assert.ok(Number.isSafeInteger(pid) && pid > 1);
     process.kill(pid, 'SIGTERM');
     pid = undefined;

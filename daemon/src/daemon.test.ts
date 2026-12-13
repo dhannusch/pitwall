@@ -95,11 +95,11 @@ describe("the daemon", () => {
       expect(await pitwall("roots")).toMatchObject({ roots: [expect.stringContaining("pw-allowed-")] });
       expect(await pitwall("disallow", folder)).toEqual({ roots: [] });
       writeFileSync(join(home, "config.json"), "invalid");
-      expect(await pitwall("status")).toEqual({ jobs: [] });
+      expect(await pitwall("status")).toMatchObject({ jobs: [], toolUpdates: { automatic: false } });
       const pid = readPid()!;
       process.kill(pid, "SIGTERM");
       while (alive(pid)) await sleep(20);
-      expect(await pitwall("status")).toEqual({ jobs: [] });
+      expect(await pitwall("status")).toMatchObject({ jobs: [], toolUpdates: { automatic: false } });
       await expect(pitwall("roots")).rejects.toMatchObject({ stderr: expect.stringContaining('"code": "bad_config"') });
     } finally {
       rmSync(folder, { recursive: true, force: true });
@@ -113,12 +113,12 @@ describe("the daemon", () => {
     expect(await second.exit).toBe(0);
     expect(second.output()).toContain("another daemon holds");
     expect(readPid()).toBe(first.child.pid);
-    expect(await pitwall("status")).toEqual({ jobs: [] });
+    expect(await pitwall("status")).toMatchObject({ jobs: [], toolUpdates: { automatic: false } });
   });
 
   it("starts once when several commands find no daemon at the same time", { timeout: 20_000 }, async () => {
     const answers = await Promise.all([pitwall("status"), pitwall("usage"), pitwall("start"), pitwall("start")]);
-    expect(answers[0]).toEqual({ jobs: [] });
+    expect(answers[0]).toMatchObject({ jobs: [], toolUpdates: { automatic: false } });
     expect(answers[1]).toMatchObject({ auto: "codex" });
     const pid = readPid();
     expect(pid !== undefined && alive(pid)).toBe(true);
@@ -148,7 +148,7 @@ describe("the daemon", () => {
     process.kill(killed, "SIGKILL");
     while (alive(killed)) await sleep(20);
     expect(existsSync(join(home, "pitwall.sock"))).toBe(true);
-    expect(await pitwall("status")).toEqual({ jobs: [] });
+    expect(await pitwall("status")).toMatchObject({ jobs: [], toolUpdates: { automatic: false } });
     const replacement = readPid()!;
     expect(replacement).not.toBe(killed);
     expect(alive(replacement)).toBe(true);

@@ -27,7 +27,7 @@ function render(raw: unknown, draft?: Draft, edit?: Edit, resolved?: LoadoutSkil
     daemons: state.daemons, daemon: state.daemon, saved, restore: state.saved?.restore ?? [], savedAt: state.saved?.savedAt ?? null,
     status: state.status, draft: current, running: state.running, now: Date.now(),
   });
-  return { ok: true, html: renderLoadout(view) };
+  return { ok: true, html: renderLoadout(view, state.status?.toolUpdates) };
 }
 
 export function loadoutPage(raw: unknown): Response {

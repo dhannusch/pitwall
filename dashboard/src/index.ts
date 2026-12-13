@@ -4,7 +4,7 @@ import * as accessUi from './ui/access/index.ts';
 import { IDLE } from './access/store.ts';
 import { loginPage, loginFragment, LoginCommand } from "./ui/logins/index.ts";
 import { z } from "zod";
-import { PushLookup, PushRegistration, Resolution } from "@pitwall/protocol";
+import { DaemonId, PushLookup, PushRegistration, Resolution, ToolUpdateAction } from "@pitwall/protocol";
 import { notificationPage, pwaAsset } from "./ui/pwa/index.ts";
 import { fontAsset } from "./ui/material/shell.ts";
 import { Owner, type Approval, type Env } from "./owner.ts";
@@ -253,6 +253,12 @@ async function loadoutApi(request: Request, url: URL, owner: DurableObjectStub<O
   if (!sameOrigin(request)) return json({ error: "Bad origin" }, 403);
   const body = await readJson(request, LOADOUT_BODY_LIMIT);
   if ("refused" in body) return body.refused;
+  if (path === "/api/loadout/tool-update") {
+    const parsed = z.strictObject({ daemon: DaemonId, command: ToolUpdateAction }).safeParse(body.raw);
+    if (!parsed.success) return json({ error: "Invalid tool update request." }, 400);
+    const result = await owner.toolUpdate(parsed.data.daemon, parsed.data.command);
+    return json(result.error ? { error: result.error } : { ok: true }, result.status);
+  }
   if (path === "/api/loadout/view") {
     const parsed = ViewRequest.safeParse(body.raw);
     if (!parsed.success) return json({ error: firstIssue(parsed.error) }, 400);

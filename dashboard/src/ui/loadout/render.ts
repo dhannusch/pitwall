@@ -1,3 +1,4 @@
+import type { ToolUpdates } from "@pitwall/protocol";
 import { noComputers } from '../material/empty.ts';
 import type { Tool } from "@pitwall/protocol";
 import { esc } from "../floor/html.ts";
@@ -93,7 +94,39 @@ const tiles = [
 ] as const;
 
 /** The page body for one computer. Every owner and daemon string is escaped here. */
-export function renderLoadout(view: LoadoutView): string {
+const installDocs = {
+  claude: "https://code.claude.com/docs/en/setup",
+  codex: "https://github.com/openai/codex#quickstart",
+};
+
+function updateControls(updates: ToolUpdates, connected: boolean): string {
+  const notices = tools.map((tool) => {
+    const update = updates.tools[tool];
+    if (!update) return "";
+    const name = toolNames[tool];
+    if (update.state === "updated") return `<p><strong>${name}</strong> · ${esc(update.summary)}</p>`;
+    const versions = `<span class="mono">${esc(update.current)} → ${esc(update.latest)}</span>`;
+    if (update.state === "queued") return `<p><strong>${name}</strong> · ${versions} · Waiting for the tool to be idle</p>`;
+    if (update.state === "updating") return `<p><strong>${name}</strong> · ${versions} · Updating…</p>`;
+    const action = { action: "update", tool, current: update.current, latest: update.latest };
+    const control = update.canUpdate && connected
+      ? `<button type="button" class="small" data-focus="update-${tool}" data-tool-update="${json(action)}">${update.state === "failed" ? "Retry update" : "Update"}</button>`
+      : update.command ? `<code>${esc(update.command)}</code>`
+      : `<a href="${installDocs[tool]}">Update using your installation method</a>`;
+    return `<div class="tool-update-row"><p><strong>${name}</strong> · ${versions} · ${update.state === "failed" ? esc(update.summary) : "Update available"}</p>
+      ${control}${update.state === "failed" && update.command && update.canUpdate && connected ? `<code>${esc(update.command)}</code>` : ""}</div>`;
+  }).join("");
+  return `<section class="well tool-updates" id="tool-updates" aria-labelledby="tool-updates-title">
+    <h2 id="tool-updates-title">Tool updates</h2>${notices}
+    <div class="tool-update-row"><div><strong>Keep coding tools up to date automatically</strong>
+      <p class="lede">Applies to writable npm installs between Pitwall jobs.</p></div>
+      <button type="button" class="small" role="switch" aria-label="Keep coding tools up to date automatically"
+        aria-checked="${updates.automatic}" data-focus="automatic-updates"
+        data-tool-update="${json({ action: "automatic", enabled: !updates.automatic })}"${connected ? "" : " disabled"}>${updates.automatic ? "On" : "Off"}</button>
+    </div></section>`;
+}
+
+export function renderLoadout(view: LoadoutView, updates?: ToolUpdates): string {
   const checked = view.checkedAt
     ? `Checked <time datetime="${view.checkedAt.toISOString()}" data-local>${esc(view.checkedAt.toUTCString())}</time>.`
     : "Not checked yet.";
@@ -109,6 +142,7 @@ export function renderLoadout(view: LoadoutView): string {
   <header class="overview"><div><h1 id="page-title">Loadout</h1><p class="lede">What Claude Code and Codex get on this computer. ${checked}</p></div>
     <label class="computer"><span>Computer</span><span class="select"><span class="led tone-${view.computer.connected ? "ok" : "warn"}"></span><select id="computer" data-focus="computer">${options}</select>${chevron}</span></label></header>
   <p class="lede"><a href="/logins?daemon=${encodeURIComponent(view.computer.id)}">Check tool sign-ins →</a></p>
+  ${updates ? updateControls(updates, view.computer.connected) : ""}
   <section class="tiles" aria-label="Summary">${tiles.map((t) => `<div class="tile count tone-${t.tone}"><span class="count-label"><span class="led"></span>${t.label}</span><span class="figure">${view.counts[t.key]}</span></div>`).join("")}</section>
   <section class="well items" aria-labelledby="items-title"><h2 id="items-title" class="sr-only">Items by tool</h2>
     <div class="items-head" aria-hidden="true"><span>Item</span>${tools.map((tool) => `<span class="tool-head">${chip(tool)}<b>${view.tools[tool].name}</b>${view.tools[tool].version ? `<span class="mono">${esc(view.tools[tool].version!)}</span>` : ""}</span>`).join("")}</div>
