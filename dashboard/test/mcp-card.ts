@@ -94,6 +94,7 @@ export function runCard(script: string, options: { popups?: boolean } = {}) {
     return created;
   }
   const document = {
+    documentElement: { style: { colorScheme: '' } },
     hidden: false,
     getElementById: element,
     createElement: (tag: string) => new Element(tag),
@@ -112,6 +113,7 @@ export function runCard(script: string, options: { popups?: boolean } = {}) {
   }
   return {
     element, sent, deliver, opened, navigations,
+    rootStyle: document.documentElement.style,
     calls: () => sent.filter(message => message.method === 'tools/call'),
     linkRequests: () => sent.filter(message => message.method === 'ui/open-link'),
     initialize(hostCapabilities: object = { serverTools: {} }) {
