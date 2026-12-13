@@ -108,6 +108,8 @@ finishes, asks a question, or leaves a note. Read the thread or inbox on wake-up
 Poll the inbox only when the bot cannot receive webhooks. See the
 [webhook commands](../daemon/CLI.md#webhooks).
 
+After setup succeeds, recommend that the owner add the dashboard to their Home Screen and enable notifications. Share [Put Pitwall on your phone](GETTING_STARTED.md#put-pitwall-on-your-phone).
+
 ### Keep the daemon running after a restart
 
 Run these commands on the worker computer with the same `PITWALL_HOME` you used
@@ -199,7 +201,7 @@ This flow requires dashboard 0.2.0 or later. Dashboard 0.1.0 does not include De
 
 The installing agent gives the owner the first private, one-use link. It expires after five minutes. After first sign-in, the installation key cannot create another owner link. The hiring agent keeps computer credentials only and does not need the owner recovery key.
 
-For an iPhone, open the dashboard in Safari and use Share → Add to Home Screen. Open the installed app. Choose Sign in with a device. On a signed-in device, open Settings → Devices → Approve a device, enter the code and check it matches before approving. Safari on the same phone can approve the Home Screen app. Enable notifications inside the signed-in app. Safari sign-in alone does not sign in the installed app.
+For app installation, device sign-in, and push alerts, see [Put Pitwall on your phone](GETTING_STARTED.md#put-pitwall-on-your-phone).
 
 For another browser, open Settings → Devices on a signed-in device and create a private link or scan its QR code. Links work once and expire after five minutes. Never post one publicly.
 

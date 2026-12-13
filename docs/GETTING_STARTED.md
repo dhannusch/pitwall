@@ -122,7 +122,19 @@ node daemon/src/cli/main.ts pair https://your-worker.example.workers.dev
 
 Replace the example URL with your actual deployment. The command prints a pairing code and owner page. Sign in, approve that computer, and keep the daemon running. It connects outbound; no inbound daemon port is needed.
 
-Use Loadout to review instructions and permissions. Use Connectors to approve an agent's access to a specific computer and its required scopes. For phone notifications, install the dashboard to the Home Screen on a supported device and allow notifications. Do not share the owner link as a public demo.
+Use Loadout to review instructions and permissions. Use Connectors to approve an agent's access to a specific computer and its required scopes. Do not share the owner link as a public demo.
+
+## Put Pitwall on your phone
+
+Open Pitwall as a full-screen app on your phone and get push alerts when jobs finish or fail or a worker's sign-in expires.
+
+1. Open your dashboard's HTTPS address and install the app for your device.
+   - **iPhone or iPad.** In Safari, tap **Share** (under the page menu on some layouts), then **Add to Home Screen**. Turn on **Open as Web App** if shown, then tap **Add**. Web push requires iOS or iPadOS 16.4 or later.
+   - **Android.** In Chrome, open the three-dot menu and choose **Install app** or **Add to Home screen**, then confirm installation. Some versions show **Install and create shortcut** followed by **Install**.
+   - **Desktop.** In Chrome or Edge, click the install icon in the address bar. In Safari on macOS 14 or later, choose **File → Add to Dock**, then click **Add**.
+2. Open the installed app. On iPhone and iPad, the app signs in separately from Safari. If the app asks you to sign in, choose **Sign in with a device**, then **Get sign-in code**.
+3. If you requested a code, use a signed-in device to open **Settings → Devices and sign-in → Approve a device**. Enter the code, choose **Review device**, and check that the code matches before choosing **Approve**. You can also approve from signed-in Safari on the same iPhone or iPad.
+4. In the installed app, open **Settings → Notifications** if the page did not open after sign-in. Choose **Enable notifications** and allow notifications when prompted. Use **Send test notification** to check delivery.
 
 ## Start after a restart
 
