@@ -71,7 +71,7 @@ function prepare(db: DatabaseSync) {
 
 export class Store {
   readonly #db: DatabaseSync;
-  #transactionId = 0;
+  #transactionDepth = 0;
   readonly #sql: ReturnType<typeof prepare>;
 
   private constructor(db: DatabaseSync) {
@@ -81,7 +81,7 @@ export class Store {
 
   static open(path: string): Store {
     const db = new DatabaseSync(path);
-    db.exec("PRAGMA journal_mode = WAL");
+    db.exec("PRAGMA busy_timeout = 1000; PRAGMA journal_mode = WAL");
     db.exec(tables);
     db.exec("BEGIN IMMEDIATE");
     try {
@@ -109,15 +109,19 @@ export class Store {
   get database(): DatabaseSync { return this.#db; }
 
   transaction<T>(action: () => T): T {
-    const point = `store_${++this.#transactionId}`;
-    this.#db.exec(`SAVEPOINT ${point}`);
+    const nested = this.#transactionDepth > 0;
+    const point = `store_${this.#transactionDepth}`;
+    this.#db.exec(nested ? `SAVEPOINT ${point}` : "BEGIN IMMEDIATE");
+    this.#transactionDepth++;
     try {
       const result = action();
-      this.#db.exec(`RELEASE ${point}`);
+      this.#db.exec(nested ? `RELEASE ${point}` : "COMMIT");
       return result;
     } catch (error) {
-      this.#db.exec(`ROLLBACK TO ${point}; RELEASE ${point}`);
+      this.#db.exec(nested ? `ROLLBACK TO ${point}; RELEASE ${point}` : "ROLLBACK");
       throw error;
+    } finally {
+      this.#transactionDepth--;
     }
   }
 

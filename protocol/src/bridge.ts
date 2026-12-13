@@ -10,10 +10,14 @@ export const BridgeCall = z.object({
 });
 export type BridgeCall = z.infer<typeof BridgeCall>;
 
-export const AgentHooks = z.record(z.string().min(1), z.object({
+const AgentHook = z.object({
   url: z.url({ protocol: /^https?$/ }),
   secret: z.string().min(16),
-}));
+});
+export const AgentHooks = z.preprocess(
+  (input) => input !== null && typeof input === "object" && !Array.isArray(input) ? Object.entries(input) : null,
+  z.array(z.tuple([AgentId, AgentHook])).transform((entries) => Object.fromEntries(entries)),
+);
 export type AgentHooks = z.infer<typeof AgentHooks>;
 
 export const WebhookNotice = z.object({

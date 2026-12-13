@@ -1,3 +1,4 @@
+import { createHmac } from "node:crypto";
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -5,13 +6,16 @@ import { createServer } from "node:http";
 import { Readable } from "node:stream";
 import { setTimeout as sleep } from "node:timers/promises";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { AgentId, BridgeCall, JobId, MessageId } from "@pitwall/protocol";
+import { AgentId, BridgeCall, JobId, MessageId, WebhookNotice } from "@pitwall/protocol";
 import { loadConfig, pitwallPaths } from "../config.ts";
 import type { Driver, DriverEvent, DriverStart } from "../drivers/driver.ts";
+import { answer } from "../daemon.ts";
+import { RemoteCommands } from "../remote.ts";
+import { Roots } from "../roots.ts";
 import { Jobs } from "../jobs.ts";
 import { Store } from "../store/store.ts";
 import { Bridge } from "./bridge.ts";
-import { signWebhook, verifyWebhook } from "./webhooks.ts";
+import { signHubWebhook, signWebhook, verifyWebhook } from "./webhooks.ts";
 
 class Worker implements Driver {
   stream = new Readable({ objectMode: true, read() {} });
@@ -129,12 +133,19 @@ describe("worker bridge", () => {
   });
 
   it("retries signed webhook notices with the same id after an HTTP failure", async () => {
-    const received: { id: string; valid: boolean }[] = [];
+    const received: { id: string; valid: boolean; hubValid: boolean }[] = [];
     const secret = "fixture-webhook-secret-123456";
     const server = createServer(async (req, res) => {
-      let body = "";
-      for await (const chunk of req) body += chunk;
-      received.push({ id: JSON.parse(body).id, valid: verifyWebhook(secret, String(req.headers["x-pitwall-timestamp"]), body, String(req.headers["x-pitwall-signature"])) });
+      const chunks: Buffer[] = [];
+      for await (const chunk of req) chunks.push(chunk);
+      const bytes = Buffer.concat(chunks);
+      const body = bytes.toString("utf8");
+      const hub = createHmac("sha256", secret).update(bytes).digest("hex");
+      received.push({
+        id: WebhookNotice.parse(JSON.parse(body)).id,
+        valid: verifyWebhook(secret, String(req.headers["x-pitwall-timestamp"]), body, String(req.headers["x-pitwall-signature"])),
+        hubValid: req.headers["x-hub-signature-256"] === `sha256=${hub}`,
+      });
       res.writeHead(received.length === 1 ? 503 : 200).end();
     });
     await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
@@ -144,9 +155,54 @@ describe("worker bridge", () => {
       await bridge.call(call("note", "ready"), new AbortController().signal);
       await until(() => received.length >= 2);
       expect(received[0]!.id).toBe(received[1]!.id);
-      expect(received.every((r) => r.valid)).toBe(true);
+      expect(received.every((r) => r.valid && r.hubValid)).toBe(true);
       expect(store.listMessages(jobs.get(id).id)).toHaveLength(1);
     } finally { await new Promise<void>((resolve) => server.close(() => resolve())); }
+  });
+
+  it("routes a connector run's terminal result to the registered connector ID", async () => {
+    await jobs.stop(id);
+    worker = new Worker();
+    const agent = "connector:test-grant";
+    const secret = "fixture-" + crypto.randomUUID();
+    const notices: WebhookNotice[] = [];
+    const server = createServer(async (req, res) => {
+      const chunks: Buffer[] = [];
+      for await (const chunk of req) chunks.push(chunk);
+      notices.push(WebhookNotice.parse(JSON.parse(Buffer.concat(chunks).toString())));
+      res.writeHead(200).end();
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    try {
+      const address = server.address();
+      if (!address || typeof address === "string") throw new Error("no receiver port");
+      writeFileSync(join(home, "agents.json"), JSON.stringify({ [agent]: { url: `http://127.0.0.1:${address.port}/wake`, secret } }), { mode: 0o600 });
+      // Unregistered agents' older rows must leave room for this notice.
+      const backlog = store.database.prepare("INSERT INTO bridge_deliveries (id, agent, payload) VALUES (?, 'unregistered', '{}')");
+      for (let i = 0; i < 20; i++) backlog.run(`old-${i}`);
+      const roots = new Roots(paths, store);
+      const commands = new RemoteCommands({
+        store,
+        execute: (command, requestedBy) => answer(jobs, JSON.stringify({ ...command, agent: requestedBy, wait: false }),
+          new AbortController().signal, () => {}, roots, bridge),
+      });
+      commands.handle({
+        type: "remote.request", seq: 1, request: crypto.randomUUID(), agent,
+        command: { op: "run", worker: "claude", task: "Finish without a summary" },
+      });
+      await commands.close();
+      const job = jobs.list().find((item) => item.requestedBy === agent);
+      if (!job) throw new Error("connector job was not created");
+      await until(() => jobs.get(job.id).state === "working");
+      worker.end("");
+      await until(() => notices.length === 1);
+      const messages = store.listMessages(job.id);
+      expect(messages).toMatchObject([{ kind: "result", from: { worker: job.id }, body: "Job completed." }]);
+      expect(notices).toMatchObject([{ id: messages[0]?.id, job: job.id, agent, kind: "result" }]);
+      expect(store.database.prepare("SELECT agent FROM bridge_deliveries WHERE id = ?").get(notices[0]!.id)).toEqual({ agent });
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
   });
 
   it("refuses a reply id that belongs to another job", async () => {
@@ -167,6 +223,11 @@ describe("worker bridge", () => {
 });
 
 describe("webhook signatures", () => {
+  it("matches the RFC 4231 HMAC-SHA256 known-answer vector", () => {
+    expect(signHubWebhook("\x0b".repeat(20), Buffer.from("Hi There"))).toBe(
+      "sha256=b0344c61d8db38535ca8afceaf0bf12b881dc200c9833da726e9376c2e32cff7",
+    );
+  });
   it("authenticates the timestamp and exact body and rejects stale notices", () => {
     const timestamp = String(Math.floor(Date.now() / 1000));
     const body = '{"id":"message-1"}';

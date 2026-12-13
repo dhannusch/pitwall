@@ -284,19 +284,28 @@ Each worker gets a per-job MCP server with two tools: `ask({question})` and `not
 
 The tool waits 120 seconds by default. Set `askTimeoutSeconds` in `$PITWALL_HOME/config.json` to a positive number up to 540. On expiry, it tells the worker to end its turn. The job stays `input-required`. A later `reply` waits for that turn to end, then resumes the same session with the answer. A daemon restart preserves the pending question. `stop` closes the job and prevents a late resume.
 
-### Agent webhook configuration
+## Webhooks
 
-In `$PITWALL_HOME/agents.json`, map agent ids to webhook endpoints and signing secrets. This file contains webhook configuration, never CLI login credentials. Keep it private to the owner.
+Register a webhook on the worker computer under the installation's `PITWALL_HOME`.
 
-```json
-{ "grok": { "url": "https://agent.example/wake", "secret": "replace-with-a-long-random-secret" } }
+```sh
+pitwall hooks set <agent> --url <https-url> --secret-file <private-file>
+pitwall hooks remove <agent>
+pitwall hooks list
 ```
 
-The daemon sends a short JSON notice for each worker question, note and result. It includes `event: "pitwall.message"`, `id`, `job`, `agent`, `kind` and `at`. Full message bodies stay in the thread and inbox. No webhook is needed when the agent polls the inbox.
+Use `--secret-stdin` in place of `--secret-file` to read from standard input. Pitwall strips one trailing newline. The secret must be at least 16 characters. Use HTTPS, or HTTP on `localhost`, `127.0.0.1`, or `[::1]` for testing. Pitwall stores hooks in a private `agents.json` file and lists only `agent` and `url`. Removing a missing hook succeeds.
 
-Headers are `X-Pitwall-Id` (the message id), `X-Pitwall-Timestamp` (Unix seconds) and `X-Pitwall-Signature` (`sha256=` followed by a hex HMAC-SHA256 of `<timestamp>.<exact request body>` using the configured secret). Verify the signature and reject timestamps older than five minutes. The exported `verifyWebhook` helper does both.
+Use the ID passed to CLI `--agent` or set in `PITWALL_AGENT`. For a connector job, use `connector:<grantId>`. To learn the ID, read `requested_by` from `pitwall status <job>` for the bot's first job. When you set or replace a hook, Pitwall skips its pending deliveries and returns their count as `skipped`. A request already underway can still arrive.
 
-Return a 2xx response after accepting a notice. Other responses and connection failures retry with increasing delays, capped at 60 seconds. Delivery state survives restarts. A response can be lost, so deduplicate by notice id. The worker's message is stored once regardless of delivery retries.
+Pitwall POSTs a short JSON notice for each worker question, note, and terminal result. It includes `event: "pitwall.message"`, `id`, `job`, `agent`, `kind`, and `at`. Read the full message in the job's thread or inbox. If the bot cannot receive webhooks, poll `pitwall inbox`.
+
+Pitwall sends both signature formats. For either format, compute the HMAC with the configured secret and compare signatures in constant time. Use the original body bytes before parsing JSON.
+
+- `X-Hub-Signature-256` is `sha256=` followed by the hex HMAC-SHA256 of the raw body.
+- `X-Pitwall-Signature` is `sha256=` followed by the hex HMAC-SHA256 of `<timestamp>.<raw body>`. Use `X-Pitwall-Timestamp` as the Unix timestamp in seconds. Reject timestamps more than five minutes from the current time. The exported `verifyWebhook` helper checks the signature and timestamp.
+
+Return a 2xx response after accepting a notice. Other responses and connection failures retry with increasing delays, capped at 60 seconds. Delivery is at least once and pending deliveries survive restarts. Deduplicate by notice `id`, also sent as `X-Pitwall-Id`.
 
 ## The job object
 
@@ -382,6 +391,8 @@ Codex runs in its `workspace-write` sandbox, which keeps every `.git` folder rea
 | --- | --- | --- |
 | `bad_args` | 2 | An unknown command or flag, a missing argument, or flags that conflict. |
 | `wait_timeout` | 1 | Waiting expired. `error.job` holds the current job. The job keeps running. |
+| `bad_hooks_config` | 1 | `agents.json` is invalid. Pitwall leaves the file untouched. |
+| `hooks_failed` | 1 | Pitwall could not read or save the hook configuration, read the secret, or update the delivery queue. |
 | `bad_config` | 1 | `config.json` is not valid JSON, or its `roots` is not a list of strings. |
 | `daemon_unavailable` | 1 | The daemon did not start or did not answer. The message names the log. |
 | `dir_not_found` | 1 | `--dir` does not exist. |

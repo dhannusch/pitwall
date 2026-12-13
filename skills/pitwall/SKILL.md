@@ -53,11 +53,10 @@ Start with `usage` and `roots` on the selected installation. Use a stable, disti
 agent ID for this bot on `run`, `inbox` and `reply`. All bots on the same computer
 share its capacity and the owner's plan limits. Respect its current limits.
 
-For MCP use the exposed tools; for CLI commands use `pitwall --help` and the local
-skill. Save the job ID and dashboard link when submitting work. Follow `status`,
-read `inbox` or `thread`, and answer questions with `reply`. A wait timeout leaves
-the job running; do not submit it again. Use a stable message ID when retrying a
-reply. Failed and canceled jobs cannot be resumed.
+Use the exposed MCP tools when connected. For CLI commands, use `pitwall --help`
+and the local skill. Save the job ID and dashboard link when submitting work.
+Answer questions with `reply`. If a wait times out, the job keeps running. Use a
+stable message ID when retrying a reply. Failed and canceled jobs cannot be resumed.
 
 Omit the project directory for scratch tasks. Get owner approval before adding
 project folders. Workers run in separate worktrees and do not inherit uncommitted
@@ -70,3 +69,14 @@ card shows its progress.
 Never inspect or copy CLI login tokens. If sign-in is needed, direct the owner to
 the selected dashboard's Tool sign-in page. Only the hiring bot creates jobs;
 the worker's `ask` and `note` tools return to that bot.
+
+## Wake-up by webhook (default)
+
+Register a hook first if the bot can receive webhooks. Use the CLI agent ID or
+the connector job's `requested_by` from status. For Grok Bot, create a routine
+with a webhook trigger and register its URL and signing secret on the worker
+computer with `pitwall hooks set` and `--secret-file`. Keep the secret out of
+chat and logs. Save the job ID and end your turn after starting the job. The
+webhook wakes you when the worker finishes, asks a question, or leaves a note.
+Read the thread or inbox, then reply or summarize for the owner. Poll the inbox
+only if you cannot receive webhooks. Avoid keeping a helper waiting on the job.

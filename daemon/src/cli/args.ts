@@ -1,11 +1,13 @@
+import { AgentId } from "@pitwall/protocol";
 import { resolve } from "node:path";
 import { parseArgs, type ParseArgsOptionsConfig } from "node:util";
 import { expandHome } from "../config.ts";
 import type { AutostartCommand } from "./autostart.ts";
+import type { HooksCommand } from "./hooks.ts";
 import { helpFor } from "./help.ts";
 import { BaseBranch, PitwallError, PruneAge, WorkerChoice, type Request } from "./wire.ts";
 
-export type Command = { kind: "init"; dashboardUrl: string; worker: "auto" | "claude" | "codex" } | { kind: "help"; text: string } | { kind: "daemon" } | { kind: "start" } | AutostartCommand | { kind: "pair"; dashboardUrl: string } | { kind: "call"; request: Request };
+export type Command = { kind: "init"; dashboardUrl: string; worker: "auto" | "claude" | "codex" } | { kind: "help"; text: string } | { kind: "daemon" } | { kind: "start" } | AutostartCommand | HooksCommand | { kind: "pair"; dashboardUrl: string } | { kind: "call"; request: Request };
 
 export type ArgsContext = {
   cwd: string;
@@ -190,6 +192,29 @@ const specs: Record<string, Spec> = {
       return { kind: "autostart", action, shellHook: values["shell-hook"] === true };
     },
   },
+  hooks: {
+    options: { url: { type: "string" }, "secret-file": { type: "string" }, "secret-stdin": { type: "boolean" } },
+    build: (values, [action, agent, ...extra], ctx) => {
+      const hasOptions = Object.keys(values).length > 0;
+      if (action === "list" && agent === undefined && !hasOptions) return { kind: "hooks", action };
+      const id = AgentId.safeParse(agent);
+      if (extra.length || !id.success || !id.data.trim()) throw bad("use hooks set <agent>, hooks remove <agent>, or hooks list");
+      if (action === "remove" && !hasOptions) return { kind: "hooks", action, agent: id.data };
+      const file = string(values, "secret-file");
+      const stdin = values["secret-stdin"] === true;
+      if (action !== "set" || file === "" || (file !== undefined) === stdin) {
+        throw bad("hooks set needs --url and exactly one of --secret-file or --secret-stdin");
+      }
+      const raw = string(values, "url");
+      const url = raw === undefined ? null : URL.parse(raw);
+      if (!url || url.username || url.password || url.hash ||
+        !(url.protocol === "https:" || (url.protocol === "http:" && ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname)))) {
+        throw bad("hooks set needs an HTTPS URL or an HTTP loopback URL, without credentials or a fragment");
+      }
+      const source = file === undefined ? { stdin: ctx.stdin } : { file: resolve(ctx.cwd, expandHome(file)) };
+      return { kind: "hooks", action, agent: id.data, url: url.href, source };
+    },
+  },
   daemon: {
     options: {},
     build: (_, positionals) => {
@@ -205,12 +230,13 @@ export function parseCommand(argv: readonly string[], ctx: ArgsContext): Command
   if (name === undefined || name === "--help" || name === "-h") return { kind: "help", text: helpFor() };
   if (name === "help") return { kind: "help", text: helpFor(rest[0]) };
   const spec = specs[name];
-  if (!spec || !Object.hasOwn(specs, name)) throw bad(`unknown command ${name}. Commands: init, start, autostart, run, status, reply, stop, pr, prune, usage, allow, disallow, roots, pair, inbox, thread. Run pitwall --help.`);
+  if (!spec || !Object.hasOwn(specs, name)) throw bad(`unknown command ${name}. Commands: init, start, autostart, run, status, reply, stop, pr, prune, usage, allow, disallow, roots, pair, inbox, thread, hooks. Run pitwall --help.`);
   if (rest.includes("--help") || rest.includes("-h")) return { kind: "help", text: helpFor(name) };
   let parsed: { values: Values; positionals: string[] };
   try {
     parsed = parseArgs({ args: [...rest], options: spec.options, allowPositionals: true, strict: true });
   } catch (error) {
+    if (name === "hooks") throw bad("invalid hooks arguments. Run pitwall hooks --help.");
     throw bad(`${(error as Error).message}. Run pitwall ${name} --help.`);
   }
   return spec.build(parsed.values, parsed.positionals, ctx);

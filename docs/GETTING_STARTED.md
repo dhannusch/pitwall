@@ -55,6 +55,19 @@ Replace `~/code/my-app` with an existing Git repository. Pitwall creates a separ
 
 See the [CLI reference](../daemon/CLI.md) for replies, stopping, inbox messages, webhooks, allowed roots and daemon lifecycle. In that reference, substitute `node daemon/src/cli/main.ts` for the future installed `pitwall` command when running from this checkout.
 
+## Wake the hiring bot by webhook (recommended default)
+
+Register a webhook for the hiring bot's agent ID on the worker computer. Use
+the ID passed to `--agent` for CLI jobs or read `requested_by` in the first job's status for a
+connector job. For Grok Bot, create a routine with a webhook trigger. Register
+its URL and signing secret with `pitwall hooks set` and `--secret-file`. Keep the
+secret out of chat and logs.
+
+End the bot's turn after it starts a job. The webhook wakes it when the worker
+finishes, asks a question, or leaves a note. Read the thread or inbox on wake-up.
+Poll the inbox only when the bot cannot receive webhooks. See the
+[webhook commands](../daemon/CLI.md#webhooks).
+
 ## Working with GitHub and several projects
 
 Connect GitHub first if workers should push or open pull requests. See [Connect GitHub](INSTALLATION.md#connect-github). The commands below use the installed `pitwall` command. From this checkout, use `node daemon/src/cli/main.ts` instead.

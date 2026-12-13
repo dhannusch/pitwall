@@ -41,7 +41,11 @@ it("pairs, tests and writes a skill once across repeated init commands", async (
   expect((await initialize(f.paths, "https://pitwall.example", "auto", f.options)).status).toBe("ready");
   expect((await initialize(f.paths, "https://pitwall.example", "auto", f.options)).status).toBe("ready");
   expect(f.counts()).toEqual({ runs: 1, pairings: 1 });
-  expect(readFileSync(join(f.paths.home, "skills/pitwall/SKILL.md"), "utf8")).toBe(agentSkill);
+  const skill = readFileSync(join(f.paths.home, "skills/pitwall/SKILL.md"), "utf8");
+  expect(skill).toBe(agentSkill);
+  expect(skill).toContain("Wake-up by webhook (default)");
+  expect(skill).toContain("--secret-file");
+  expect(skill).toContain("end your turn after starting the job");
 });
 
 it("recovers a submitted job when its response was lost, without another paid turn", async () => {
