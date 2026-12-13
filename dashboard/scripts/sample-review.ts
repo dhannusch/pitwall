@@ -6,15 +6,22 @@ import { ownerLink } from './dev.ts';
 // Set PITWALL_SAMPLE_UPDATE=fail to make the Claude Code update fail. Send SIGUSR1 to drop Studio Mac's link,
 // and SIGUSR1 again to reconnect it, to see the page go offline and recover.
 // Usage: node dashboard/scripts/sample-review.ts. It prints a one-time sign-in link, then runs until Ctrl-C.
+// With --fixed-clock, the Worker and the sample data share one frozen time, so captures never change.
+// The README screenshot script (screenshots.ts) runs it that way.
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createHash, randomBytes } from "node:crypto";
 import type { ItemState, Loadout, LoadoutSkill } from "@pitwall/protocol";
 import { approve, signIn, wranglerDev } from "./dev.ts";
+import { fileURLToPath } from "node:url";
+import { SCREENSHOT_NOW } from "./screenshots/clock.ts";
 
+const fixedClock = process.argv.includes("--fixed-clock");
+const now = fixedClock ? SCREENSHOT_NOW : Date.now();
 const adminKey = randomBytes(24).toString("hex");
-const dev = await wranglerDev("wrangler.jsonc", mkdtempSync(join(tmpdir(), "pw-sample-")), { PITWALL_ADMIN_KEY: adminKey });
+const entry = fixedClock ? fileURLToPath(new URL("./screenshots/worker.ts", import.meta.url)) : undefined;
+const dev = await wranglerDev("wrangler.jsonc", mkdtempSync(join(tmpdir(), "pw-sample-")), { PITWALL_ADMIN_KEY: adminKey }, entry);
 const origin = dev.origin;
 const cookie = await signIn(origin, adminKey);
 const post = (path: string, body: unknown) => fetch(origin + path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
@@ -25,8 +32,8 @@ async function pairComputer(name: string): Promise<{ daemonId: string; key: stri
   return await (await post("/pair/claim", { claim })).json() as { daemonId: string; key: string };
 }
 
-const at = (minutesAgo: number) => new Date(Date.now() - minutesAgo * 60_000).toISOString();
-const inMinutes = (minutes: number) => new Date(Date.now() + minutes * 60_000).toISOString();
+const at = (minutesAgo: number) => new Date(now - minutesAgo * 60_000).toISOString();
+const inMinutes = (minutes: number) => new Date(now + minutes * 60_000).toISOString();
 const workers = [
   { id: "claude", tool: "claude", plan: "Max", login: "ok", limits: [{ window: "5h", status: "allowed", resetsAt: inMinutes(133) }, { window: "week", status: "allowed_warning", resetsAt: inMinutes(4 * 1440 + 300) }] },
   { id: "codex", tool: "codex", plan: "Pro", login: "ok", limits: [{ window: "5h", usedPercent: 38, resetsAt: inMinutes(95) }, { window: "week", usedPercent: 71, resetsAt: inMinutes(2 * 1440 + 60) }] },
@@ -50,7 +57,7 @@ const exportTask = "Build the daily usage export for the ledger app: one row per
 const jobs = [
   { id: "job-188", requestedBy: "grok", worker: "claude", title: "Retry webhook delivery", task: webhookTask, dir: "/Users/owner/code/pitwall", state: "working", sessionId: "3d7429be-3d9f-4e78-8c9b-dbed317460f4" },
   { id: "job-187", requestedBy: "grok", worker: "codex", generatedTitle: "Daily usage export", task: exportTask, dir: "/Users/owner/code/ledger", state: "input-required" },
-  { id: "job-190", requestedBy: "grok", worker: "codex", task: "Recover replay after a reconnect", dir: "/Users/owner/code/pitwall", state: "submitted" },
+  { id: "job-190", requestedBy: "grok", worker: "codex", title: "Restore activity replay", task: "Recover replay after a reconnect", dir: "/Users/owner/code/pitwall", state: "submitted" },
   { id: "job-185", requestedBy: "grok", worker: "claude", task: "Fix the flaky clock test", dir: "/Users/owner/code/pitwall", state: "completed",
     result: { summary: "Replaced the wall clock with an injected clock. `npm test` passes 20 times in a row.", files: ["daemon/src/clock.ts", "daemon/test/clock.test.ts"], branch: "fix/flaky-clock",
       diff: "--- a/daemon/src/clock.ts\n+++ b/daemon/src/clock.ts\n@@ -1,3 +1,5 @@\n-export const now = () => Date.now();\n+export type Clock = () => number;\n+export const systemClock: Clock = () => Date.now();\n" } },
@@ -122,7 +129,7 @@ function fakeLoadoutDaemon(send: (frame: Record<string, unknown>) => void) {
     codex: { state: "available", current: "0.172.0", latest: "0.174.0", method: "homebrew", command: "brew upgrade --cask codex", canUpdate: false },
   } };
   const report = () => send({ type: "loadout.status", status: {
-    revision, applied, progress, checkedAt: new Date().toISOString(), tools: probes, toolUpdates: updates,
+    revision, applied, progress, checkedAt: new Date(fixedClock ? now : Date.now()).toISOString(), tools: probes, toolUpdates: updates,
     items: [...disk].map(([key, file]) => {
       const [item, tool] = key.split("|");
       return { item, tool, state: file.state, path: file.path, ...(file.text === undefined ? {} : { text: file.text }) };

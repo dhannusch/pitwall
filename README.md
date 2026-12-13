@@ -11,12 +11,9 @@ Pitwall is open source and self-hosted. The workers run on your computer. The da
 
 [Get started](docs/GETTING_STARTED.md) · [Setup flow](docs/INSTALLATION.md) · [CLI reference](daemon/CLI.md) · [Contribute](CONTRIBUTING.md) · [Security](SECURITY.md)
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/images/job-monitor-night.jpg">
-  <img src="docs/images/job-monitor-frost.jpg" alt="Pitwall job monitor showing three concurrent jobs across Claude Code and Codex, shared plan capacity, and a worker waiting for input">
-</picture>
-
-*The running app with fictional sample data. Each row is a separate job. Multiple jobs can use the same tool at once.*
+<p align="center">
+  <img src="docs/images/jobs-phone.png" width="310" alt="Pitwall on a phone showing shared plan capacity and three active jobs, one waiting for input">
+</p>
 
 ## See the work, not just the final answer
 
@@ -30,11 +27,19 @@ Pitwall is open source and self-hosted. The workers run on your computer. The da
 - **Connect an agent.** Set up the dashboard's OAuth MCP connector and start jobs with `pitwall_run` by default. Clients that support MCP Apps show the owner a live job card in chat. Computer access and connector permissions require the owner's approval.
 
 <details>
-<summary>See Loadout in the Night theme</summary>
+<summary>See a job, tool updates and the desktop dashboard</summary>
 
-![Loadout showing shared instructions, local drift and per-tool setup](docs/images/loadout-night.jpg)
+<p align="center">
+  <img src="docs/images/job-phone.png" width="42%" alt="A running Claude Code job showing the latest command and a collapsed prompt">
+  <img src="docs/images/loadout-phone.png" width="42%" alt="Loadout showing available Claude Code and Codex updates">
+</p>
 
-*Fictional sample setup. Changes apply to new jobs; running jobs keep their setup.*
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/jobs-desktop-dark.png">
+  <img src="docs/images/jobs-desktop-light.png" alt="Desktop job monitor with recent results and a Codex job asking whether to export CSV or JSON">
+</picture>
+
+*All screenshots use fictional data from the [local sample dashboard](docs/images/README.md).*
 
 </details>
 
