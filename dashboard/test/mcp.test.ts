@@ -273,6 +273,25 @@ describe('MCP job card', () => {
   beforeEach(() => vi.useFakeTimers());
   afterEach(() => vi.useRealTimers());
 
+  it('uses the host theme and keeps it across unrelated context changes', () => {
+    const card = runCard(script);
+    card.deliver({id: 1, result: {hostContext: {theme: 'dark'}}});
+    expect(card.rootStyle.colorScheme).toBe('dark');
+    const method = 'ui/notifications/host-context-changed';
+    card.deliver({method, params: {displayMode: 'inline'}});
+    expect(card.rootStyle.colorScheme).toBe('dark');
+    card.deliver({method, params: {theme: 'light'}});
+    expect(card.rootStyle.colorScheme).toBe('light');
+  });
+
+  it('leaves the color scheme to CSS without a valid host theme', () => {
+    const card = runCard(script);
+    card.initialize();
+    card.deliver({method: 'ui/notifications/host-context-changed', params: {theme: 'invalid'}});
+    expect(card.rootStyle.colorScheme).toBe('');
+    expect(resource.text).toMatch(/:root\s*\{[^}]*background-color:\s*light-dark\(/);
+  });
+
   it('serves a closed CSP and exposes the two read tools to the app and model', () => {
     expect(resource).toMatchObject({
       mimeType: 'text/html;profile=mcp-app',

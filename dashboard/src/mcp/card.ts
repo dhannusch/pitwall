@@ -5,7 +5,8 @@ export const app = (origin: string) => String.raw`<!doctype html>
 <head>
 <meta charset="utf-8">
 <style>
-body{font:14px/1.5 system-ui;margin:20px;color:light-dark(#202633,#eee);color-scheme:light dark}
+:root{color-scheme:light dark;background-color:light-dark(#fff,#171b24);color:light-dark(#202633,#eee)}
+body{font:14px/1.5 system-ui;margin:20px}
 h2{font-size:18px;margin:8px 0}
 #title{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;overflow-wrap:anywhere}
 p,ul{overflow-wrap:anywhere}
@@ -17,8 +18,8 @@ ul{padding-left:18px}
 #summary pre{white-space:pre;overflow-x:auto;max-width:100%;box-sizing:border-box;padding:8px;border-radius:4px;background:light-dark(#0000000d,#ffffff14)}
 #summary code{font-family:monospace}
 #summary.collapsed{max-height:18em;overflow:clip}
-#summary-toggle{font:inherit;color:inherit;margin:4px 0 8px}
-#state,#notice{font-size:12px;opacity:.7}
+#summary-toggle{font:inherit;color:inherit;background:light-dark(#eff1f5,#363e4e);border:1px solid light-dark(#737e90,#929eb2);border-radius:4px;margin:4px 0 8px}
+#state,#notice{font-size:12px;color:light-dark(#525e70,#b8c2d1)}
 </style>
 </head>
 <body>
@@ -64,6 +65,10 @@ const linkTimeout = 1500;
 
 const summaryBox = element('summary');
 const summaryToggle = element('summary-toggle');
+
+function applyTheme(theme) {
+  if (theme === 'light' || theme === 'dark') document.documentElement.style.colorScheme = theme;
+}
 
 function updateSummaryToggle() {
   summaryBox.className = !summaryToggle.hidden && !expanded ? 'collapsed' : '';
@@ -330,6 +335,11 @@ addEventListener('message', event => {
   const message = event.data;
   if (message?.jsonrpc !== '2.0') return;
 
+  if (message.method === 'ui/notifications/host-context-changed') {
+    applyTheme(message.params?.theme);
+    return;
+  }
+
   if (message.method === 'ui/notifications/tool-result') {
     stop();
     const data = message.params?.structuredContent;
@@ -349,6 +359,7 @@ addEventListener('message', event => {
   if (message.method) return;
   if (message.id === 1) {
     clearTimeout(initializeTimeout);
+    applyTheme(message.result?.hostContext?.theme);
     const capability = message.result?.hostCapabilities?.serverTools;
     allowToolPolling = !!message.result && capability !== false && capability !== null;
     const openLinks = message.result?.hostCapabilities?.openLinks;
