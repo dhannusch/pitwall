@@ -63,11 +63,14 @@ and is safe to repeat. Workers share the owner's plan limits.
 
 ## Wake-up by webhook (default)
 
-Register a hook first if the bot can receive webhooks. Use the CLI agent ID or
-the connector job's requested_by from status. For Grok Bot, create a routine
-with a webhook trigger and register its URL and signing secret on the worker
-computer with pitwall hooks set and --secret-file. Keep the secret out of
-chat and logs. Save the job ID and end your turn after starting the job. The
+Pass your own stable agent ID as agent to pitwall_run, pitwall_inbox, and
+pitwall_reply. Without agent, connector jobs are attributed to the shared
+connector:<grantId> ID. Use the same ID with CLI --agent.
+
+If you can receive webhooks, register a hook on the worker computer with
+pitwall hooks set <agent> and --secret-file. For Grok Bot, create a routine
+with a webhook trigger to get the URL and signing secret. Keep the secret out
+of chat and logs. Save the job ID and end your turn after starting the job. The
 webhook wakes you when the worker finishes, asks a question, or leaves a note.
 Read the thread or inbox, then reply or summarize for the owner. Poll the inbox
 only if you cannot receive webhooks. Avoid keeping a helper waiting on the job.

@@ -27,9 +27,11 @@ export class RemoteCommands {
       this.#store.publish({ type: "remote.result", request: message.request, result }); return true;
     }
     this.#store.database.prepare("INSERT INTO remote_requests (id, fingerprint) VALUES (?, ?)").run(message.request, fingerprint);
+    const { command } = message;
+    const agent = ("agent" in command ? command.agent : undefined) ?? message.agent;
     const work = (async () => {
       let result: RemoteResult;
-      try { result = await this.#execute(message.command, message.agent, message.request); }
+      try { result = await this.#execute(command, agent, message.request); }
       catch { result = { ok: false, error: { code: "internal", message: "The command failed. Check the computer's status before retrying." } }; }
       if (!result.ok) result = { ...result, error: { ...result.error, code: result.error.code.slice(0,100), message: result.error.message.slice(0,2000) } };
       // Mask before either storage or transport. Bound results rather than silently truncating JSON.
