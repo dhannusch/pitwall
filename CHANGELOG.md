@@ -1,8 +1,6 @@
 # Changelog
 
-## Unreleased
-
-Version 0.2.2 is prepared and has yet to ship on npm or GitHub Releases.
+## [0.2.2](https://github.com/dhannusch/pitwall/releases/tag/v0.2.2) - 2026-12-13
 
 ### Added
 
