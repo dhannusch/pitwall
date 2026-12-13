@@ -26,7 +26,7 @@ Pitwall is open source and self-hosted. The workers run on your computer. The da
 - **Watch shared capacity.** See the limits the CLIs report. Codex exposes percentages; Claude exposes status and reset times. Concurrent jobs share the underlying account's limits.
 - **Manage the setup.** Loadout shares instructions, skills, MCP servers and defaults across both tools. It shows local edits and what needs applying.
 - **Publish to GitHub.** Sign the computer's GitHub CLI in from the dashboard. Each project job works on its own branch. Open a pull request with `pitwall pr`, the job page's Open PR button or the worker itself. Pitwall never merges. See [Connect GitHub](docs/INSTALLATION.md#connect-github).
-- **Use your phone.** The responsive dashboard supports Home Screen installation and push alerts. Pair more than one computer and switch between them.
+- [Put Pitwall on your phone](docs/GETTING_STARTED.md#put-pitwall-on-your-phone) to use the dashboard as an app and get push alerts. Pair more than one computer and switch between them.
 - **Connect an agent.** Set up the dashboard's OAuth MCP connector and start jobs with `pitwall_run` by default. Clients that support MCP Apps show the owner a live job card in chat. Computer access and connector permissions require the owner's approval.
 
 <details>
