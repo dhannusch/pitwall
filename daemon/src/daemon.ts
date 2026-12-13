@@ -7,7 +7,7 @@ import { createInterface } from "node:readline";
 import { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
 import { loadConfig, type Paths } from "./config.ts";
-import { jobView, usageView } from "./cli/views.ts";
+import { jobView, pruneView, usageView } from "./cli/views.ts";
 import { PitwallError, Request, type RequestOf, type Response } from "./cli/wire.ts";
 import { ClaudeDriver } from "./drivers/claude.ts";
 import { CodexDriver } from "./drivers/codex.ts";
@@ -18,8 +18,12 @@ import { defaultRoots, startTailer } from "./tailer/tailer.ts";
 import { Bridge, messageView } from "./bridge/bridge.ts";
 import { LoadoutService } from "./loadout/service.ts";
 import { Logins } from "./logins.ts";
+import { publishJob } from "./publish.ts";
+import { PublishCommands } from "./publish-commands.ts";
 import { Roots } from "./roots.ts";
-import { Store } from "./store/store.ts";
+import { ToolUpdateService } from "./tool-updates/service.ts";
+import { type ConnectorCaller, Store } from "./store/store.ts";
+import { Titles, cliGenerate } from "./titles.ts";
 
 const driverFor: Record<Tool, (sandbox: { writableRoots: readonly string[] }) => Driver> = {
   claude: () => new ClaudeDriver(),
@@ -31,7 +35,7 @@ const driverFor: Record<Tool, (sandbox: { writableRoots: readonly string[] }) =>
 };
 export const drivers: DriverFactory = (tool, sandbox) => driverFor[tool](sandbox);
 
-type Op<K extends Request["op"]> = (jobs: Jobs, request: RequestOf<K>, signal: AbortSignal, roots: Roots, bridge?: Bridge, loadout?: LoadoutService) => Promise<unknown>;
+type Op<K extends Request["op"]> = (jobs: Jobs, request: RequestOf<K>, signal: AbortSignal, roots: Roots, bridge?: Bridge, loadout?: LoadoutService, logins?: Logins, caller?: ConnectorCaller) => Promise<unknown>;
 
 const full = async (jobs: Jobs, id: string) => {
   const job = jobs.get(id);
@@ -44,15 +48,15 @@ const ops: { [K in Request["op"]]: Op<K> } = {
     await loadout.sync();
     return { loadout: loadout.status() };
   },
-  async run(jobs, request, signal) {
-    const job = await jobs.run(request);
+  async run(jobs, request, signal, _roots, _bridge, _loadout, _logins, caller) {
+    const job = await jobs.run(request, caller?.connector);
     if (request.wait) await waitForJob(jobs, job.id, request.timeout, signal);
     return full(jobs, job.id);
   },
-  async status(jobs, { job }) {
+  async status(jobs, { job }, _signal, _roots, _bridge, loadout, _logins, caller) {
     if (job !== undefined) return full(jobs, job);
-    const list = jobs.list().map(async (j) => jobView(j, { branch: await jobs.branch(j.id), diff: false }));
-    return { jobs: await Promise.all(list) };
+    const list = jobs.list(caller).filter((job) => !job.dismissed).map(async (j) => jobView(j, { branch: await jobs.branch(j.id), diff: false }));
+    return { jobs: await Promise.all(list), toolUpdates: loadout?.updates?.status() };
   },
   async reply(jobs, request, signal, _roots, bridge) {
     const job = await (bridge ? bridge.reply(request) : jobs.reply(request));
@@ -62,8 +66,14 @@ const ops: { [K in Request["op"]]: Op<K> } = {
   async stop(jobs, { job }) {
     return full(jobs, (await jobs.stop(job)).id);
   },
+  async prune(jobs, request) {
+    return pruneView(await jobs.prune(request));
+  },
+  async pr(jobs, { job, title, body, base, draft }) {
+    return publishJob(jobs, job, { title, body, base, draft });
+  },
   async bridge(_jobs, request, signal, _roots, bridge) { return bridge!.call(request.call, signal); },
-  async inbox(_jobs, request, _signal, _roots, bridge) { return bridge!.inbox(request.agent, request.after); },
+  async inbox(_jobs, request, _signal, _roots, bridge, _loadout, _logins, caller) { return bridge!.inbox(request.agent, request.after, caller?.connector); },
   async thread(jobs, request, _signal, _roots, bridge) {
     const job = jobs.get(request.job);
     return { job_id: job.id, messages: bridge!.store.listMessages(job.id).map(messageView) };
@@ -71,8 +81,8 @@ const ops: { [K in Request["op"]]: Op<K> } = {
   async roots(_jobs, _request, _signal, roots) { return roots.list(); },
   async allow(_jobs, request, _signal, roots) { return roots.change("allow", request.path, request.agent); },
   async disallow(_jobs, request, _signal, roots) { return roots.change("disallow", request.path, request.agent); },
-  async usage(jobs) {
-    return usageView(jobs.workers(), jobs.autoPick());
+  async usage(jobs, _request, _signal, _roots, _bridge, _loadout, logins) {
+    return usageView(jobs.workers(), jobs.autoPick(), logins?.githubStatus);
   },
 };
 
@@ -92,12 +102,15 @@ function parseJson(line: string): unknown {
 }
 
 /** Answers one request line. Every failure becomes a coded error, never a thrown one. */
-export async function answer(jobs: Jobs, line: string, signal: AbortSignal, log: (line: string) => void, roots: Roots, bridge?: Bridge, loadout?: LoadoutService): Promise<Response> {
+export async function answer(jobs: Jobs, line: string, signal: AbortSignal, log: (line: string) => void, roots: Roots, bridge?: Bridge, loadout?: LoadoutService, logins?: Logins, caller?: ConnectorCaller): Promise<Response> {
   try {
     const request = Request.safeParse(parseJson(line));
     if (!request.success) return { ok: false, error: { code: "bad_args", message: z.prettifyError(request.error) } };
+    const data = request.data;
+    const target = "job" in data ? data.job : "parent" in data ? data.parent : undefined;
+    if (caller && target !== undefined) jobs.get(target, caller);
     const op = ops[request.data.op] as Op<Request["op"]>;
-    return { ok: true, result: await op(jobs, request.data, signal, roots, bridge, loadout) };
+    return { ok: true, result: await op(jobs, request.data, signal, roots, bridge, loadout, logins, caller) };
   } catch (error) {
     if (error instanceof PitwallError) return { ok: false, error: { code: error.code, message: error.message, ...(error.job === undefined ? {} : { job: error.job }) } };
     log(`internal error: ${error instanceof Error ? error.stack : String(error)}`);
@@ -105,8 +118,16 @@ export async function answer(jobs: Jobs, line: string, signal: AbortSignal, log:
   }
 }
 
+export function connectorCommands(jobs: Jobs, roots: Roots, bridge: Bridge, log: (line: string) => void, loadout?: LoadoutService, logins?: Logins) {
+  const store = bridge.store;
+  return new RemoteCommands({ store, execute: (command, agent, request, connector) => {
+    const payload = { ...command, agent, wait: false, ...(command.op === "reply" ? { messageId: request } : {}) };
+    return answer(jobs, JSON.stringify(payload), new AbortController().signal, log, roots, bridge, loadout, logins, { agent, connector });
+  } });
+}
+
 /** One JSON request line in, one JSON response line out, per connection. A closed connection cancels a `--wait`. */
-function serve(jobs: Jobs, roots: Roots, bridge: Bridge, loadout: LoadoutService, log: (line: string) => void): Server {
+function serve(jobs: Jobs, roots: Roots, bridge: Bridge, loadout: LoadoutService, logins: Logins, log: (line: string) => void): Server {
   return createServer((socket) => {
     const abort = new AbortController();
     socket.on("close", () => abort.abort());
@@ -116,7 +137,7 @@ function serve(jobs: Jobs, roots: Roots, bridge: Bridge, loadout: LoadoutService
       lines.close();
       // Keep reading, and dropping, so the client's hang-up still reaches "close".
       socket.resume();
-      const response = await answer(jobs, line, abort.signal, log, roots, bridge, loadout);
+      const response = await answer(jobs, line, abort.signal, log, roots, bridge, loadout, logins);
       if (!socket.destroyed) socket.end(`${JSON.stringify(response)}\n`);
     });
   });
@@ -149,8 +170,9 @@ export function startServices(paths: Paths, store: Store, log: (line: string) =>
   let link: Link | undefined;
   let origin: string | undefined;
   const remote = jobs ? remoteJobs({ store, jobs }) : undefined;
+  const publishes = jobs ? new PublishCommands({ store, publish: (job) => publishJob(jobs, job) }) : undefined;
   const onCommand: CommandHandler = (message, send, signal) =>
-    loadout?.handle(message) || logins?.handle(message) || commands?.handle(message) ? undefined : remote?.(message, send, signal);
+    loadout?.handle(message) || logins?.handle(message) || commands?.handle(message) || publishes?.handle(message) ? undefined : remote?.(message, send, signal);
   const connect = () => {
     try {
       const paired = existsSync(join(paths.home, "link.db")) ? pairedDashboard(paths.home) : undefined;
@@ -167,8 +189,13 @@ export function startServices(paths: Paths, store: Store, log: (line: string) =>
   };
   connect();
   const pairing = setInterval(connect, 1000);
+  const retention = setInterval(() => {
+    try { commands?.cleanup(); } catch (error) { report(error); }
+  }, 3600_000);
   return async () => {
     clearInterval(pairing);
+    clearInterval(retention);
+    await publishes?.close();
     link?.close();
     await stopTailer();
   };
@@ -179,6 +206,7 @@ export function startServices(paths: Paths, store: Store, log: (line: string) =>
  * so starting twice converges to one daemon.
  */
 export async function runDaemon(paths: Paths, log = (line: string) => console.log(`${new Date().toISOString()} ${line}`)): Promise<void> {
+  delete process.env.CLAUDE_CODE_OAUTH_TOKEN;
   mkdirSync(paths.home, { recursive: true, mode: 0o700 });
   mkdirSync(paths.jobs, { recursive: true });
   const lock = holdLock(paths.lock);
@@ -194,9 +222,15 @@ export async function runDaemon(paths: Paths, log = (line: string) => console.lo
   const logins = new Logins({ store, log });
   const jobs = new Jobs({
     store, mcpServers: (job) => bridge.servers(job), setup: (_job, tool, jobDir) => loadout.setup(tool, jobDir),
-    jobsDir: paths.jobs, dataHome: paths.home, config: () => loadConfig(paths.config), drivers, log,
+    jobsDir: paths.jobs, dataHome: paths.home, config: () => loadConfig(paths.config), drivers: (tool, sandbox) => tool === "claude" ? new ClaudeDriver({ savedLogin: () => store.savedClaudeLogin }) : drivers(tool, sandbox), log,
     onLogin: (tool, reading) => logins.report(tool, reading),
   });
+  const updates = new ToolUpdateService({
+    store, log, changed: () => loadout.publishUpdates(),
+    reserve: (tool, work) => jobs.reserveTool(tool, work),
+    refresh: (tool) => loadout.refreshTools(tool),
+  });
+  loadout.updates = updates;
   bridge = new Bridge(store, paths, jobs, log);
   jobs.reconcile();
   const roots = new Roots(paths, store);
@@ -207,17 +241,20 @@ export async function runDaemon(paths: Paths, log = (line: string) => console.lo
     // A broken config must not prevent status or stop from reaching existing jobs.
     log(error.message);
   }
-  const server = serve(jobs, roots, bridge, loadout, log);
+  const server = serve(jobs, roots, bridge, loadout, logins, log);
   await new Promise<void>((resolve, reject) => server.once("error", reject).listen(paths.socket, resolve));
   writeFileSync(`${paths.pid}.tmp`, `${process.pid}\n`);
   renameSync(`${paths.pid}.tmp`, paths.pid);
   log(`daemon ${process.pid} listening on ${paths.socket}`);
   loadout.start();
+  updates.start();
   logins.start();
-  const commands = new RemoteCommands({ store, execute: (command, agent, request) => {
-    const payload = { ...command, agent, wait: false, ...(command.op === "reply" ? { messageId: request } : {}) };
-    return answer(jobs, JSON.stringify(payload), new AbortController().signal, log, roots, bridge);
-  } });
+  const titles = new Titles({
+    store, log, generate: cliGenerate({ dir: join(paths.home, "titles") }),
+    enabled: () => { try { return loadConfig(paths.config).generateTitles !== false; } catch { return false; } },
+  });
+  titles.start();
+  const commands = connectorCommands(jobs, roots, bridge, log, loadout, logins);
   const stopServices = startServices(paths, store, log, jobs, loadout, logins, commands);
   let stopping = false;
   const shutdown = async (signal: NodeJS.Signals) => {
@@ -229,6 +266,8 @@ export async function runDaemon(paths: Paths, log = (line: string) => console.lo
     rmSync(paths.pid, { force: true });
     await bridge.close();
     await commands.close();
+    await titles.close();
+    await updates.close();
     await jobs.close();
     await loadout.close();
     await logins.close();

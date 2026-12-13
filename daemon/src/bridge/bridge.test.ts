@@ -1,3 +1,4 @@
+import { createHmac } from "node:crypto";
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -5,13 +6,15 @@ import { createServer } from "node:http";
 import { Readable } from "node:stream";
 import { setTimeout as sleep } from "node:timers/promises";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { AgentId, BridgeCall, JobId, MessageId } from "@pitwall/protocol";
+import { AgentId, BridgeCall, DashboardMessage, JobId, MessageId, WebhookNotice } from "@pitwall/protocol";
 import { loadConfig, pitwallPaths } from "../config.ts";
 import type { Driver, DriverEvent, DriverStart } from "../drivers/driver.ts";
+import { connectorCommands } from "../daemon.ts";
+import { Roots } from "../roots.ts";
 import { Jobs } from "../jobs.ts";
 import { Store } from "../store/store.ts";
 import { Bridge } from "./bridge.ts";
-import { signWebhook, verifyWebhook } from "./webhooks.ts";
+import { signHubWebhook, signWebhook, verifyWebhook } from "./webhooks.ts";
 
 class Worker implements Driver {
   stream = new Readable({ objectMode: true, read() {} });
@@ -129,12 +132,19 @@ describe("worker bridge", () => {
   });
 
   it("retries signed webhook notices with the same id after an HTTP failure", async () => {
-    const received: { id: string; valid: boolean }[] = [];
+    const received: { id: string; valid: boolean; hubValid: boolean }[] = [];
     const secret = "fixture-webhook-secret-123456";
     const server = createServer(async (req, res) => {
-      let body = "";
-      for await (const chunk of req) body += chunk;
-      received.push({ id: JSON.parse(body).id, valid: verifyWebhook(secret, String(req.headers["x-pitwall-timestamp"]), body, String(req.headers["x-pitwall-signature"])) });
+      const chunks: Buffer[] = [];
+      for await (const chunk of req) chunks.push(chunk);
+      const bytes = Buffer.concat(chunks);
+      const body = bytes.toString("utf8");
+      const hub = createHmac("sha256", secret).update(bytes).digest("hex");
+      received.push({
+        id: WebhookNotice.parse(JSON.parse(body)).id,
+        valid: verifyWebhook(secret, String(req.headers["x-pitwall-timestamp"]), body, String(req.headers["x-pitwall-signature"])),
+        hubValid: req.headers["x-hub-signature-256"] === `sha256=${hub}`,
+      });
       res.writeHead(received.length === 1 ? 503 : 200).end();
     });
     await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
@@ -144,9 +154,108 @@ describe("worker bridge", () => {
       await bridge.call(call("note", "ready"), new AbortController().signal);
       await until(() => received.length >= 2);
       expect(received[0]!.id).toBe(received[1]!.id);
-      expect(received.every((r) => r.valid)).toBe(true);
+      expect(received.every((r) => r.valid && r.hubValid)).toBe(true);
       expect(store.listMessages(jobs.get(id).id)).toHaveLength(1);
     } finally { await new Promise<void>((resolve) => server.close(() => resolve())); }
+  });
+
+  it.each([undefined, "hiring-bot"])("routes a connector run and its terminal result with agent %s", async (bot) => {
+    await jobs.stop(id);
+    worker = new Worker();
+    const connector = "connector:test-grant";
+    const agent = bot ?? connector;
+    const secret = "fixture-" + crypto.randomUUID();
+    const notices: WebhookNotice[] = [];
+    const server = createServer(async (req, res) => {
+      const chunks: Buffer[] = [];
+      for await (const chunk of req) chunks.push(chunk);
+      notices.push(WebhookNotice.parse(JSON.parse(Buffer.concat(chunks).toString())));
+      res.writeHead(200).end();
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    try {
+      const address = server.address();
+      if (!address || typeof address === "string") throw new Error("no receiver port");
+      writeFileSync(join(home, "agents.json"), JSON.stringify({ [agent]: { url: `http://127.0.0.1:${address.port}/wake`, secret } }), { mode: 0o600 });
+      // Unregistered agents' older rows must leave room for this notice.
+      const backlog = store.database.prepare("INSERT INTO bridge_deliveries (id, agent, payload) VALUES (?, 'unregistered', '{}')");
+      for (let i = 0; i < 20; i++) backlog.run(`old-${i}`);
+      const roots = new Roots(paths, store);
+      const commands = connectorCommands(jobs, roots, bridge, () => {});
+      const remote = (command: unknown) => DashboardMessage.parse({
+        type: "remote.request", seq: 1, request: crypto.randomUUID(), agent: connector, command,
+      });
+      const run = remote({ op: "run", worker: "claude", task: "Finish without a summary", agent: bot });
+      commands.handle(run);
+      await commands.close();
+      commands.handle(run);
+      expect(jobs.list().filter((item) => item.requestedBy === agent)).toHaveLength(1);
+      const job = jobs.list().find((item) => item.requestedBy === agent);
+      if (!job) throw new Error("connector job was not created");
+      await until(() => jobs.get(job.id).state === "working");
+      worker.end("");
+      await until(() => notices.length === 1);
+      const messages = store.listMessages(job.id);
+      expect(messages).toMatchObject([{ kind: "result", from: { worker: job.id }, body: "Job completed." }]);
+      expect(notices).toMatchObject([{ id: messages[0]?.id, job: job.id, agent, kind: "result" }]);
+      expect(store.database.prepare("SELECT agent FROM bridge_deliveries WHERE id = ?").get(notices[0]!.id)).toEqual({ agent });
+
+      const execute = async (command: unknown, source = connector) => {
+        commands.handle(DashboardMessage.parse({ ...remote(command), agent: source }));
+        await commands.close();
+        return store.changesAfter(0).at(-1)?.message;
+      };
+      expect(await execute({ op: "status", job: job.id, agent: bot })).toMatchObject({
+        result: { ok: true, result: { job_id: job.id, requested_by: agent } },
+      });
+      const missing = { result: { ok: false, error: { code: "job_not_found", message: `no job ${job.id}` } } };
+      for (const command of [
+        { op: "status", job: job.id },
+        { op: "thread", job: job.id },
+        { op: "reply", job: job.id, text: "Follow up" },
+        { op: "stop", job: job.id },
+        { op: "run", parent: job.id, task: "Child job" },
+      ]) {
+        expect(await execute({ ...command, agent: "other-bot" })).toMatchObject(missing);
+        expect(await execute({ ...command, agent }, "connector:other")).toMatchObject(missing);
+      }
+      expect(jobs.get(job.id).state).toBe("completed");
+      expect(store.listMessages(job.id)).toEqual(messages);
+      expect(await execute({ op: "status", agent: bot })).toMatchObject({
+        result: { ok: true, result: { jobs: [{ job_id: job.id }] } },
+      });
+      expect(await execute({ op: "status", agent: "other-bot" })).toMatchObject({
+        result: { ok: true, result: { jobs: [] } },
+      });
+      expect(await execute({ op: "thread", agent: bot, job: job.id })).toMatchObject({
+        result: { ok: true, result: { messages: [{ kind: "result" }] } },
+      });
+      expect(await execute({ op: "roots" })).toMatchObject({ result: { ok: true, result: { roots: [] } } });
+      expect(await execute({ op: "inbox", agent }, "connector:other")).toMatchObject({
+        result: { ok: true, result: { messages: [] } },
+      });
+      expect(await execute({ op: "inbox", agent: bot })).toMatchObject({
+        result: { ok: true, result: { messages: [{ job_id: job.id, kind: "result" }] } },
+      });
+      expect(await execute({ op: "inbox", agent: "other-bot" })).toMatchObject({
+        result: { ok: true, result: { messages: [] } },
+      });
+
+      worker = new Worker();
+      expect(await execute({ op: "reply", job: job.id, text: "Follow up", agent: bot })).toMatchObject({
+        result: { ok: true },
+      });
+      expect(store.listMessages(job.id)).toContainEqual(expect.objectContaining({
+        from: { agent }, body: "Follow up",
+      }));
+
+      // A job that records no connection, such as one started before scoping, stays with its hiring agent.
+      const legacy = store.createJob({ id: JobId.parse("job-1e9ac700"), requestedBy: AgentId.parse(agent), worker: job.worker, task: "Older job", dir: job.dir });
+      expect(await execute({ op: "status", job: legacy.id, agent }, "connector:other")).toMatchObject({ result: { ok: true, result: { job_id: legacy.id } } });
+      expect(await execute({ op: "thread", job: legacy.id, agent: "other-bot" })).toMatchObject({ result: { ok: false, error: { code: "job_not_found" } } });
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
   });
 
   it("refuses a reply id that belongs to another job", async () => {
@@ -167,6 +276,11 @@ describe("worker bridge", () => {
 });
 
 describe("webhook signatures", () => {
+  it("matches the RFC 4231 HMAC-SHA256 known-answer vector", () => {
+    expect(signHubWebhook("\x0b".repeat(20), Buffer.from("Hi There"))).toBe(
+      "sha256=b0344c61d8db38535ca8afceaf0bf12b881dc200c9833da726e9376c2e32cff7",
+    );
+  });
   it("authenticates the timestamp and exact body and rejects stale notices", () => {
     const timestamp = String(Math.floor(Date.now() / 1000));
     const body = '{"id":"message-1"}';

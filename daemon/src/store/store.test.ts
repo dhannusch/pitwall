@@ -202,6 +202,12 @@ describe("durable change feed", () => {
     store.close();
     store = Store.open(path);
     expect(store.sourceId).toBe(source);
+    expect(store.savedClaudeLogin).toBe(false);
+    store.preferSavedClaudeLogin();
+    store.preferSavedClaudeLogin();
+    store.close();
+    store=Store.open(path);
+    expect(store.savedClaudeLogin).toBe(true);
     expect(store.changesAfter(0)).toEqual(changes);
     expect(store.changesAfter(cursor)).toEqual([]);
     store.updateJob(job.id, { move: "complete" });

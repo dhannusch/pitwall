@@ -1,0 +1,80 @@
+{
+  "date": "2026-12-05",
+  "designApproved": true,
+  "implementationBranch": "codex/claude-browser-sign-in",
+  "cliProbe": {
+    "package": "@anthropic-ai/claude-code@2.1.332",
+    "platform": "Linux",
+    "isolatedHome": true,
+    "approvalUrlAndPromptObserved": true,
+    "interactiveTerminalRequired": false,
+    "accountSignedIn": false,
+    "credentialsInspected": false
+  },
+  "localBrowser": {
+    "realWorkerAndDaemonLink": true,
+    "browserEncryptionScript": true,
+    "syntheticCliOnly": true,
+    "completionReachedConnected": true,
+    "codeFieldClearedAfterSubmit": true,
+    "phoneLayout": "code-phone.jpg"
+  },
+  "standardTests": 490,
+  "packageChecks": 7,
+  "realOwnerSignIn": "passed and approved by owner",
+  "realClaudeJob": {
+    "jobId": "job-14ccb105",
+    "askReplied": true,
+    "summary": "CLAUDE-READY",
+    "files": [],
+    "resumedAfterDaemonRestart": true,
+    "restartSummary": "CLAUDE-RESTART-READY",
+    "syntheticEnvironmentOverrideIgnored": true
+  },
+  "publicReview": {
+    "date": "2026-12-05T20:38:19.951Z",
+    "origin": "https://pitwall-claude-review.dhannusch.workers.dev",
+    "daemonId": "ca4fda04-42bf-4d82-8eaa-d03d073b615e",
+    "container": "pitwall-claude-browser-check",
+    "actualClaudeVersion": "2.1.332",
+    "freshContainerWithoutMounts": true,
+    "officialApprovalStatePrepared": true,
+    "publicEncryptionKeyLength": 87,
+    "cancelAccepted": true,
+    "anonymousRouteProtected": true,
+    "ownerSignIn": "passed and approved by owner",
+    "installedCliMatchesCheckedBuild": true,
+    "completionRouteRejectsAnonymousRequests": true,
+    "deployedVersion": "eb4d8331-be28-4888-9a6b-f820fe4d8eac"
+  },
+  "sourceCommit": "e1768389ecece65cdbd1b4145cfc81fe35e66441",
+  "pullRequest": "https://github.com/dhannusch/pitwall/pull/16",
+  "formPolish": {
+    "darkInputVisible": true,
+    "border": "1px solid rgb(149,161,178)",
+    "background": "rgb(28,34,43)",
+    "disabledWhenEmpty": true,
+    "disabledWhenWhitespaceOnly": true,
+    "enabledWithText": true,
+    "disabledAfterClearing": true,
+    "verifiedInBrowser": true
+  },
+  "release": {
+    "version": "0.2.1",
+    "sourceCommit": "b90b683f43c6c1964f1fd6c983f4cbdb93db5756",
+    "workflow": "https://github.com/dhannusch/pitwall/actions/runs/47568663789",
+    "productionVersion": "4b83eb85-3146-4103-97ef-2edacb93840c",
+    "namespacePreserved": true,
+    "secretBindingPreserved": true,
+    "computers": 1,
+    "jobs": 5,
+    "sessions": 3,
+    "notificationSubscriptions": 1,
+    "anonymousRoutesProtected": true,
+    "registryIntegrityMatches": true,
+    "provenancePresent": true,
+    "realBotAcceptance": "pending package update and production sign-in",
+    "freshPublicInstallPassed": true,
+    "cliHelpPassed": true
+  }
+}

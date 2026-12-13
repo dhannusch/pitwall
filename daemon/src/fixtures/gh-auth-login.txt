@@ -1,0 +1,7 @@
+! Failed to copy one-time code to clipboard
+! First copy your one-time code: ABCD-1234
+Open this URL to continue in your web browser: https://github.com/login/device
+✓ Authentication complete.
+- gh config set -h github.com git_protocol https
+✓ Configured git protocol
+✓ Logged in as fixture-account

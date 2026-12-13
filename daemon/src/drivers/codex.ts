@@ -105,11 +105,18 @@ const sandboxes: readonly SandboxMode[] = ["workspace-write", "read-only", "dang
 
 /** `thread/start` and `thread/resume` parameters for one run, with the loadout's model, effort, sandbox and instructions. */
 export function threadParams(dir: string, mcpServers: readonly McpServer[], setup?: JobSetup): ThreadStartParams {
+  const sandbox = sandboxes.find((mode) => mode === setup?.permissions) ?? "workspace-write";
   return {
     cwd: dir,
     approvalPolicy: "never",
-    sandbox: sandboxes.find((mode) => mode === setup?.permissions) ?? "workspace-write",
-    config: { ...mcpConfig(mcpServers), ...(setup?.effort ? { model_reasoning_effort: setup.effort } : {}) },
+    sandbox,
+    config: {
+      ...mcpConfig(mcpServers),
+      ...(setup?.effort ? { model_reasoning_effort: setup.effort } : {}),
+      // Workers research, install packages and push, so the workspace sandbox gets the network. The dotted key
+      // merges with the writable roots the daemon passes with -c. A nested sandbox_workspace_write table would replace them.
+      ...(sandbox === "workspace-write" ? { "sandbox_workspace_write.network_access": true } : {}),
+    },
     ...(setup?.model ? { model: setup.model } : {}),
     ...(setup?.instructions ? { developerInstructions: setup.instructions.text } : {}),
   };
@@ -235,10 +242,10 @@ export class CodexDriver implements Driver {
   readonly #notifications: { [M in keyof ServerNotifications]: (params: ServerNotifications[M]) => void } = {
     "turn/started": (p) => this.#beginTurn(p.turn.id),
     "turn/completed": (p) => this.#endTurn(p.turn),
-    "item/started": (p) => this.#item(itemStarted, p.item),
+    "item/started": (p) => this.#item(itemStarted, p.item, p.turnId),
     "item/completed": (p) => {
       if (p.item.type === "agentMessage" && this.#turn?.id === p.turnId) this.#turn.text = p.item.text;
-      this.#item(itemCompleted, p.item);
+      this.#item(itemCompleted, p.item, p.turnId);
     },
     error: (p) => this.#activity("message", `error ${p.error.message}${p.willRetry ? " (retrying)" : ""}`),
     "thread/tokenUsage/updated": (p) =>
@@ -305,7 +312,8 @@ export class CodexDriver implements Driver {
     });
   }
 
-  #item(table: ItemTable, item: ThreadItem) {
+  #item(table: ItemTable, item: ThreadItem, turnId: string) {
+    if (this.#turn?.id !== turnId) return;
     const describe = table[item.type] as ((item: ThreadItem, dir: string) => Activity[]) | undefined;
     for (const [kind, line] of describe?.(item, this.#dir) ?? []) this.#activity(kind, line);
   }

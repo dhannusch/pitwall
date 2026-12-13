@@ -101,12 +101,21 @@ const lineRules: Rules = {
     message.content.flatMap((block) => dispatch(blockRules, block, at)),
   ),
   rate_limit_event: rule(
-    z.object({ rate_limit_info: z.object({ rateLimitType: z.string().optional(), resetsAt: z.number().optional(),
-      status: z.enum(["allowed", "allowed_warning", "rejected"]).optional().catch(undefined) }) }),
-    ({ rate_limit_info: { rateLimitType, resetsAt, status } }) => {
+    z.object({ rate_limit_info: z.object({
+      rateLimitType: z.string().optional(),
+      resetsAt: z.number().optional(),
+      status: z.enum(["allowed", "allowed_warning", "rejected"]).optional().catch(undefined),
+      utilization: z.number().min(0).max(1).optional().catch(undefined),
+    }) }),
+    ({ rate_limit_info: { rateLimitType, resetsAt, status, utilization } }) => {
       const window = windows[rateLimitType ?? ""];
       if (window === undefined || resetsAt === undefined) return [];
-      return [{ type: "limits", limits: [{ window, resetsAt: new Date(resetsAt * 1000), ...(status ? { status } : {}) }] }];
+      return [{ type: "limits", limits: [{
+        window,
+        resetsAt: new Date(resetsAt * 1000),
+        ...(status ? { status } : {}),
+        ...(utilization === undefined ? {} : { usedPercent: utilization * 100 }),
+      }] }];
     },
   ),
   result: rule(Result, (result, at) => [
@@ -151,7 +160,7 @@ export function claudeArgs(mcpServers: readonly McpServer[], sessionId: string |
     ...["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose"],
     ...["--mcp-config", JSON.stringify(mcpConfig), "--strict-mcp-config"],
     ...["--setting-sources", "project,local"],
-    ...["--permission-mode", setup?.permissions ?? "bypassPermissions"],
+    ...["--permission-mode", setup?.permissions ?? "dontAsk"],
     // Nobody can answer the built-in question tool in print mode. Questions go through the `ask` MCP tool.
     ...["--disallowedTools", "AskUserQuestion"],
     ...(setup?.model ? ["--model", setup.model] : []),
@@ -169,14 +178,16 @@ type Run = { proc: ChildProcessWithoutNullStreams; exit: Promise<Exit> };
 export class ClaudeDriver implements Driver {
   readonly events: AsyncIterable<DriverEvent>;
   readonly #bin: string;
+  readonly #savedLogin: () => boolean;
   #run: Run | undefined;
   #started: (run: Run) => void = () => {};
   #sessionId: string | undefined;
   #busy = false;
   #stderr = "";
 
-  constructor({ bin = "claude" }: { bin?: string } = {}) {
+  constructor({ bin = "claude", savedLogin = () => false }: { bin?: string; savedLogin?: () => boolean } = {}) {
     this.#bin = bin;
+    this.#savedLogin = savedLogin;
     this.events = this.#read(new Promise((resolve) => (this.#started = resolve)));
   }
 
@@ -188,7 +199,7 @@ export class ClaudeDriver implements Driver {
     if (this.#run) throw new Error("claude driver already started");
     const proc = spawn(this.#bin, claudeArgs(mcpServers, sessionId, setup), {
       cwd: dir,
-      env: { ...workerEnv(process.env, ["CLAUDE_CODE_OAUTH_TOKEN"]), MCP_TOOL_TIMEOUT: mcpToolTimeoutMs },
+      env: { ...workerEnv(process.env, this.#savedLogin() ? [] : ["CLAUDE_CODE_OAUTH_TOKEN"]), MCP_TOOL_TIMEOUT: mcpToolTimeoutMs },
       stdio: ["pipe", "pipe", "pipe"],
     });
     const exit = new Promise<Exit>((resolve) => {

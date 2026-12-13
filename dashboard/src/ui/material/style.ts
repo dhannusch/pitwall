@@ -109,6 +109,9 @@ button:disabled{opacity:.55;cursor:default;filter:none;transform:none}
 .tone-idle{--led:var(--muted);--halo:var(--key)}
 @keyframes led-pulse{0%,100%{opacity:1}50%{opacity:.45}}
 .tone-busy .led,.led.tone-busy{animation:led-pulse 1s ease-in-out infinite}
+/* A Working badge pulses only while the job's last activity is recent. */
+.badge.tone-busy .led{animation:none}
+.recent .badge.tone-busy .led,.badge.tone-busy.recent .led{animation:led-pulse 1s ease-in-out infinite}
 .key{font:500 12px/1.4 var(--mono);color:var(--muted);background:var(--key);border-radius:6px;padding:2px 7px;box-shadow:var(--key-shadow);font-variant-numeric:tabular-nums}
 .badge{display:inline-flex;align-items:center;gap:8px;width:fit-content;padding:4px 10px 4px 9px;border-radius:999px;background:var(--key);box-shadow:var(--key-shadow);font-size:12px;font-weight:500;line-height:1.3;white-space:nowrap;color:var(--text)}
 .badge .led{width:7px;height:7px}
@@ -139,7 +142,7 @@ button:disabled{opacity:.55;cursor:default;filter:none;transform:none}
 @media(max-width:600px){.setup-empty{padding:22px}}
 
 /* Fields: recessed wells; toggles: a knob in a well */
-input[type="text"],input:not([type]){min-height:46px;padding:0 14px;border:0;border-radius:14px;background:var(--well);box-shadow:var(--well-shadow);color:var(--text)}
+input[type="text"],input[type="password"],input:not([type]){min-height:46px;padding:0 14px;border:0;border-radius:14px;background:var(--well);box-shadow:var(--well-shadow);color:var(--text)}
 input::placeholder{color:var(--muted);opacity:1}
 select{appearance:none;-webkit-appearance:none;min-height:44px;padding:0 40px 0 16px;border:1px solid var(--edge);border-radius:999px;background:var(--raised);box-shadow:var(--raised-shadow);color:var(--text);font:500 14px var(--sans);cursor:pointer}
 .select{position:relative;display:inline-grid}

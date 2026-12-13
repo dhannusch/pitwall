@@ -1,10 +1,21 @@
 # README artwork
 
-The screenshots were captured from the running dashboard on 2026-12-04 using `node dashboard/scripts/sample-review.ts`. They contain fictional sample jobs, computer names and paths. They do not show a production account or real job transcript.
+Run these commands from the repository root after `npm ci`.
 
-- `job-monitor-frost.jpg`: concurrent jobs in the Frost theme.
-- `job-monitor-night.jpg`: the same monitor in the Night theme.
-- `loadout-night.jpg`: shared setup and a simulated local edit.
+```sh
+npx playwright install chromium
+npm run screenshots
+```
+
+The script starts a temporary dashboard on 127.0.0.1 with a simulated daemon, fictional jobs and a fixed clock. It writes the following PNGs here.
+
+- `jobs-phone.png` shows the job monitor on a phone.
+- `job-phone.png` shows a running job.
+- `loadout-phone.png` shows Tool updates.
+- `jobs-desktop-light.png` and `jobs-desktop-dark.png` show the monitor in Frost and Night.
+- `social/pitwall-x.png` frames the phone monitor for a 1600 × 900 social post.
+
+Run `npm run screenshots -- --social` to rebuild just the social image. Use `npm run screenshots -- --out DIR` to preview the full set in another directory.
 
 `pitwall-light.svg` and `pitwall-dark.svg` combine the approved original Twin Turn symbol with the Sora 600 wordmark. Text is outlined, so GitHub does not need to load a font. The source symbol and font, with its OFL license, are in `dashboard/src/ui/floor/assets/`. These are portable exports of the existing identity, not a new logo direction.
 

@@ -3,8 +3,8 @@ import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
-const documents = ['README.md', 'CONTRIBUTING.md', 'SECURITY.md', 'CODE_OF_CONDUCT.md',
-  'THIRD_PARTY_NOTICES.md', 'docs/GETTING_STARTED.md', 'docs/INSTALLATION.md', 'docs/RELEASING.md', 'docs/OPEN_SOURCE_READINESS.md', 'docs/images/README.md'];
+const documents = ['README.md', 'CHANGELOG.md', 'CONTRIBUTING.md', 'SECURITY.md', 'CODE_OF_CONDUCT.md',
+  'THIRD_PARTY_NOTICES.md', 'docs/GETTING_STARTED.md', 'docs/INSTALLATION.md', 'docs/RELEASING.md', 'docs/OPEN_SOURCE_READINESS.md', 'docs/images/README.md', 'skills/pitwall/SKILL.md'];
 const errors = [];
 let checked = 0;
 for (const document of documents) {

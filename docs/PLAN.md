@@ -37,6 +37,8 @@ The daemon ships to npm under a scoped name, because `pitwall` is taken there. T
 | P14 | Remote MCP on the dashboard | P8, P6 | |
 | P15 | Install and release | all above | yes |
 | P16 | Smoke test on the real Grok Bot computer | P15 | yes |
+| P17 | GitHub sign-in: protocol and daemon | P13, P15b | yes |
+| P18 | GitHub sign-in: dashboard row | P17 | yes |
 
 P3 and P4 can be built side by side. So can P7 and P8, and P11 can run next to P9 and P10. Two PRs never edit the same files. The "Files" line in each section is the boundary.
 
@@ -175,7 +177,7 @@ Every PR has the same base checks, so each section lists only what it adds.
 
 - [ ] **Waits for:** P8 and P6.
 - [ ] **Files:** `dashboard/src/mcp/`.
-- [ ] **Change:** an MCP endpoint on the dashboard with OAuth. It offers the same operations as the CLI and passes them to the daemon over its WebSocket. This lets an agent use Pitwall as a Grok custom connector, which must be on the public internet. Results include a card for clients that render MCP Apps, with a text and link fallback.
+- [ ] **Change:** an MCP endpoint on the dashboard with OAuth. It offers the same operations as the CLI and passes them to the daemon over its WebSocket. This lets an agent use Pitwall as a Grok custom connector, which must be on the public internet. Results include a card that tries to poll for job updates through the host. Results also include text and a job link.
 - [ ] **Result:** an agent can hire workers through a connector, not only through a shell.
 - [ ] **Live:** add the endpoint as a custom connector in Grok and have the agent start a job. It shows up on the floor.
 
@@ -197,11 +199,40 @@ Approved design: 2026-12-05. Complete before the remaining P16 phone test.
 - **Live:** isolated dashboard. On a real iPhone, approve the Home Screen app separately from Safari, enable notifications, verify new-device and expiry alerts, renew from another live device, revoke access and complete Cloudflare key rotation/recovery. Do not use the production account's owner sessions as disposable test data.
 - **Owner review:** required before landing. Deployment, merge and publication still require owner authorization. The current public 0.1.0 release does not include this correction.
 
+## P15b. Claude browser completion
+
+Approved 2026-12-05. Complete before the remaining Claude part of P16.
+
+- **Change:** start the unmodified CLI from Tool sign-in, show the official approval page and accept an encrypted one-time completion code without a remote terminal. Keep Codex device sign-in. Prefer the saved Claude login only for this Pitwall installation after success.
+- **Checks:** protocol schemas, real child-process tests, browser-to-daemon encryption, wrong codes, cancellation, expiry, restart invalidation, no durable completion data, old-daemon guidance, typecheck, all tests and package checks.
+- **Live:** prepare the official CLI flow in a fresh Linux home, exercise the whole local browser path with a synthetic CLI, then use an isolated public review and actual Claude Code. The owner completes browser approval and enters the code only in Pitwall. Verify one tiny Claude job before claiming authentication accepted. Never read login files or ask for a saved token.
+- **Owner review:** required before merge and publication. The owner completed real sign-in and approved this flow. The isolated Claude ask/reply and restart checks passed. Real Bot P16 acceptance remains separate.
+
 ## P16. Smoke test on the real Grok Bot computer
+
+Grok Bot rendered the card for `pitwall_run` job-490e1ab3 on 2026-12-11. A live host check of the new polling behavior remains open.
 
 - [ ] **Waits for:** P15.
 - [ ] **Change:** none in code, unless the smoke test fails.
 - [ ] **Live:** your Grok Bot installs Pitwall, hires each worker once, answers one `ask`, and you stop one job from your phone. Record the OS, the shell, and whether routine webhooks carry the request body.
+- [ ] **Owner review:** yes.
+
+## P17. GitHub sign-in: protocol and daemon
+
+- [ ] **Waits for:** P13 and P15b.
+- [ ] **Files:** `protocol/src/login.ts`, `protocol/src/wire.ts`, `daemon/src/logins.ts`, `dashboard/src/owner.ts`.
+- [ ] **Change:** the owner can sign the computer's GitHub CLI in to github.com from Tool sign-in, the same way Codex signs in. The daemon runs `gh auth login --web`, shows its code, then runs `gh auth setup-git` so git pushes through `gh`. It checks `gh auth status` at start and every 5 minutes and reports `ok`, `missing` or `not-installed`, never the account. GitHub is a login target, not a worker. The dashboard stores the status and flow. Its GitHub row comes in a later PR.
+- [ ] **Unit:** the recorded `gh` output, start, cancel, success and failure with a fake runner, one `setup-git` per success, the status mapping, the wire schemas and the dashboard storing the status.
+- [ ] **Live:** in a fresh container with `gh` and no GitHub login, start GitHub sign-in from the dashboard, enter the code on a phone, then push a branch from a tiny job. Check that no token or account name appears in any Pitwall log or storage.
+- [ ] **Owner review:** yes.
+
+## P18. GitHub sign-in: dashboard row
+
+- [ ] **Waits for:** P17.
+- [ ] **Files:** `dashboard/src/ui/logins/index.ts`, `dashboard/src/owner.ts`, `dashboard/src/ui/floor/logos.ts`.
+- [ ] **Change:** Tool sign-in shows a third card, GitHub, after Claude Code and Codex. Its label comes from the reported GitHub status. It shows the device code and the GitHub sign-in link while waiting, offers Start, Cancel and Check sign-in, and asks for the GitHub CLI when it is not installed. "Connected" shows only when the flow succeeded and the status is still `ok`. A later status that is not `ok` clears a stored success.
+- [ ] **Unit:** each card state, Connected only with an `ok` status, and Start sending `login.start` for `github`.
+- [ ] **Live:** on a computer with `gh` and no GitHub login, sign in from the GitHub card on a phone and see it turn to Signed in.
 - [ ] **Owner review:** yes.
 
 ## Still unproven
@@ -209,7 +240,6 @@ Approved design: 2026-12-05. Complete before the remaining P16 phone test.
 - What OS and shell the Grok Bot computer runs, and how Grok Bot's shell calls handle a detached command. P16 settles it. The container is a stand-in until then.
 - Whether Grok Bot routine webhooks pass the request body. P6 sends a short wake-up that works either way.
 - A used percent for Claude. P9 shows status and reset time unless another source turns up.
-- Whether Grok accepts Pitwall as a custom connector with OAuth. Tack's experience suggests yes. P14 checks it.
 - Driver behavior on full-size models. P3 and P4 rerun the spike on default models.
 
 ## Owner decisions before P9

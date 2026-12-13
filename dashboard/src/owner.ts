@@ -3,7 +3,7 @@ import { Mcp } from "./mcp/index.ts";
 import { PushStore } from "./push/store.ts";
 import { z } from "zod";
 import { DurableObject } from "cloudflare:workers";
-import { PushRegistration, emptyLoadout, parseDaemonMessage, parseTranscriptFrame, type LoginFlow, type Tool, type DashboardMessage, type ItemKey, type Loadout, type Resolution, type Worker } from "@pitwall/protocol";
+import { DISMISS_UNTRACKED_FEATURE, Job, JobId, LoadoutStatus, LoginEnvelope, PUBLISH_FEATURE, PublishError, PushRegistration, emptyLoadout, parseDaemonMessage, parseTranscriptFrame, type GithubLogin, type LoginFlow, type LoginTarget, type DashboardMessage, type ItemKey, type JobPr, type Loadout, type Resolution, type ToolUpdateAction, type Worker } from "@pitwall/protocol";
 import { safeEqual, bearer, json, normalizeCode, randomCode, randomToken, sha256Hex } from "./util.ts";
 
 export interface Env {
@@ -16,11 +16,23 @@ const OPEN_PAIRINGS = 10;
 const DAY_MS = 24 * 3600_000;
 const RESOLUTION_TTL_MS = 3600_000;
 const RUNNING = "('submitted', 'working', 'input-required')";
+// A publication can push for two minutes and call gh several times. After this the page offers a retry.
+const PUBLISH_TTL_MS = 5 * 60_000;
+// A daemon restart or a network change drops the link for a few seconds. Pages call a computer
+// offline only after this long without contact, so a brief drop never flashes "offline".
+export const RECONNECT_GRACE_MS = 15_000;
+// Jobs in these states may still be committing, so the daemon refuses to publish them.
+const BUSY = ["submitted", "working"];
 
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS job_commands (seq INTEGER PRIMARY KEY AUTOINCREMENT, daemon TEXT NOT NULL, job TEXT NOT NULL, UNIQUE(daemon, job)) STRICT;
 CREATE TABLE IF NOT EXISTS sign_in_links (token_hash TEXT PRIMARY KEY, expires_at INTEGER NOT NULL, used_at INTEGER) STRICT;
 CREATE TABLE IF NOT EXISTS sessions (id_hash TEXT PRIMARY KEY, expires_at INTEGER NOT NULL) STRICT;
+CREATE TABLE IF NOT EXISTS daemon_capabilities (daemon TEXT PRIMARY KEY, data TEXT NOT NULL) STRICT;
+CREATE TABLE IF NOT EXISTS job_publishes (
+  daemon TEXT NOT NULL, job TEXT NOT NULL, request TEXT NOT NULL, state TEXT NOT NULL, error TEXT, at INTEGER NOT NULL,
+  PRIMARY KEY (daemon, job)
+) STRICT;
 CREATE TABLE IF NOT EXISTS pairings (
   code_hash TEXT PRIMARY KEY,
   claim_hash TEXT NOT NULL UNIQUE,
@@ -50,6 +62,7 @@ CREATE TABLE IF NOT EXISTS events (
 ) STRICT;
 CREATE INDEX IF NOT EXISTS events_by_job ON events (daemon, job);
 CREATE TABLE IF NOT EXISTS login_flows (daemon TEXT NOT NULL, tool TEXT NOT NULL, data TEXT NOT NULL, PRIMARY KEY (daemon, tool)) STRICT;
+CREATE TABLE IF NOT EXISTS integrations (daemon TEXT NOT NULL, name TEXT NOT NULL, login TEXT NOT NULL, PRIMARY KEY (daemon, name)) STRICT;
 CREATE TABLE IF NOT EXISTS loadouts (daemon TEXT PRIMARY KEY, data TEXT NOT NULL, restore TEXT NOT NULL, saved_at INTEGER NOT NULL) STRICT;
 CREATE TABLE IF NOT EXISTS loadout_status (daemon TEXT PRIMARY KEY, data TEXT NOT NULL, received_at INTEGER NOT NULL) STRICT;
 CREATE TABLE IF NOT EXISTS loadout_resolutions (
@@ -70,6 +83,10 @@ export type Claim = { status: "waiting" } | { status: "paired"; daemonId: string
 export type SavedLoadout = { loadout: Loadout; restore: ItemKey[]; savedAt: number };
 export type LoadoutSave = { status: 200; revision: number } | { status: 404 | 409 | 503; error: string };
 export type ResolveStart = { status: 202; request: string } | { status: 404 | 503; error: string };
+/** The page's view of a job's latest "Open PR" request. A success clears it, because the job then carries its `pr`. */
+export type PublishView = { supported: boolean; state: "idle" | "pending" | "failed"; error?: PublishError };
+export type PublishStart = { status: 200 | 202 | 404 | 409 | 503; error?: string; pr?: JobPr };
+
 export type ResolutionState = { state: "pending" } | { state: "done"; result: Resolution };
 
 export type DaemonView = {
@@ -125,7 +142,7 @@ export class Owner extends DurableObject<Env> {
       this.#access = new AccessStore(this.#sql, fn => ctx.storage.transactionSync(fn), await sha256Hex(env.PITWALL_ADMIN_KEY ?? ''));
       await this.#schedulePush();
     });
-    this.#mcp = new Mcp({sql:this.#sql, session:async request=>{
+    this.#mcp = new Mcp({sql:this.#sql, schedule:()=>this.#schedulePush(), session:async request=>{
       const url=new URL(request.url),name=url.protocol==='https:'?'__Host-pitwall':'pitwall_session';
       const token=(request.headers.get('cookie')??'').split(';').map(part=>part.trim().split('=')).find(part=>part[0]===name)?.[1];
       return token&&await this.sessionValid(token)?token:null;
@@ -341,6 +358,8 @@ export class Owner extends DurableObject<Env> {
     if (view) this.#closeReader(view);
     else {
       const [daemon] = this.ctx.getTags(ws);
+      // The grace window for showing the computer offline starts when its link drops.
+      if (daemon) this.#sql.exec("UPDATE daemons SET last_seen_at = ? WHERE id = ?", Date.now(), daemon);
       if (daemon) for (const viewer of this.ctx.getWebSockets(`viewer:${daemon}`)) viewer.close(1012, "Computer disconnected");
     }
     try { ws.close(); } catch {}
@@ -367,14 +386,60 @@ export class Owner extends DurableObject<Env> {
   stopJob(daemon: string, job: string): { status: number; error?: string } {
     const row = this.#one<{ data: string }>("SELECT data FROM jobs WHERE daemon = ? AND id = ?", daemon, job);
     if (!row) return { status: 404, error: "Job not found." };
-    const state = JSON.parse(row.data) as { state: string; untracked?: boolean };
-    if (state.untracked) return { status: 409, error: "This job was started outside Pitwall and cannot be stopped here." };
-    if (!["submitted", "working", "input-required"].includes(state.state)) return { status: 200 };
+    const record = Job.parse(JSON.parse(row.data));
+    if (record.dismissed) return { status: 200 };
+    if (record.untracked && !this.#can(daemon, DISMISS_UNTRACKED_FEATURE)) {
+      return { status: 409, error: "Update Pitwall on this computer to dismiss external sessions." };
+    }
+    if (!record.untracked && !["submitted", "working", "input-required"].includes(record.state)) return { status: 200 };
     const link = this.ctx.getWebSockets(daemon)[0];
     if (!link) return { status: 503, error: "Computer offline. Reconnect before stopping this job." };
     this.#sql.exec("INSERT INTO job_commands (daemon, job) VALUES (?, ?) ON CONFLICT DO NOTHING", daemon, job);
     const pending = this.#one<{ seq: number }>("SELECT seq FROM job_commands WHERE daemon = ? AND job = ?", daemon, job)!;
     link.send(JSON.stringify({ type: "job.stop", seq: pending.seq, job }));
+    return { status: 202 };
+  }
+
+  #publishView(daemon: string, job: string): PublishView {
+    const supported = this.#can(daemon, PUBLISH_FEATURE);
+    const row = this.#one<{ state: string; error: string | null; at: number }>("SELECT state, error, at FROM job_publishes WHERE daemon = ? AND job = ?", daemon, job);
+    if (!row) return { supported, state: "idle" };
+    if (row.state === "pending") {
+      if (row.at > Date.now() - PUBLISH_TTL_MS) return { supported, state: "pending" };
+      return { supported, state: "failed", error: { code: "no_answer", message: "The computer did not answer. Check that it is online, then try again." } };
+    }
+    const error = PublishError.safeParse(JSON.parse(row.error ?? "null"));
+    return { supported, state: "failed", ...(error.success ? { error: error.data } : {}) };
+  }
+
+  /**
+   * Asks the daemon to push the job's branch and open its pull request. Repeated clicks while one
+   * request is pending return that request. A job that already has a pull request returns it.
+   * Only a daemon that announced the publish feature is ever sent the command.
+   */
+  publishJob(daemon: string, job: string): PublishStart {
+    const row = this.#one<{ data: string }>("SELECT data FROM jobs WHERE daemon = ? AND id = ?", daemon, job);
+    if (!row) return { status: 404, error: "Job not found." };
+    const data = JSON.parse(row.data) as { state: string; untracked?: boolean; pr?: JobPr; result?: { branch?: string } };
+    if (data.pr) return { status: 200, pr: data.pr };
+    if (data.untracked) return { status: 409, error: "This job was started outside Pitwall and has no branch to publish." };
+    if (!data.result?.branch) return { status: 409, error: "This job has no branch to publish." };
+    if (BUSY.includes(data.state)) return { status: 409, error: "Wait for the worker's turn to end, then open the pull request." };
+    if (!this.#can(daemon, PUBLISH_FEATURE)) return { status: 409, error: "Update Pitwall on this computer to open pull requests here." };
+    if (this.#publishView(daemon, job).state === "pending") return { status: 202 };
+    const link = this.#link(daemon);
+    if (!link) return { status: 503, error: "Computer offline. Reconnect it before opening a pull request." };
+    const request = crypto.randomUUID();
+    this.#sql.exec(
+      "INSERT INTO job_publishes (daemon, job, request, state, error, at) VALUES (?, ?, ?, 'pending', NULL, ?) ON CONFLICT DO UPDATE SET request = excluded.request, state = excluded.state, error = NULL, at = excluded.at",
+      daemon, job, request, Date.now(),
+    );
+    try {
+      link.send(JSON.stringify({ type: "job.publish", seq: 1, job: JobId.parse(job), request } satisfies DashboardMessage));
+    } catch {
+      this.#sql.exec("DELETE FROM job_publishes WHERE daemon = ? AND job = ? AND request = ?", daemon, job, request);
+      return { status: 503, error: "Computer disconnected. Reconnect it before opening a pull request." };
+    }
     return { status: 202 };
   }
 
@@ -402,6 +467,8 @@ export class Owner extends DurableObject<Env> {
       switch (message.type) {
         case "hello": {
           this.#expireLoginFlows(daemon, true);
+          // Capabilities and features share one list. Both name what this daemon can do.
+          this.#sql.exec("INSERT INTO daemon_capabilities VALUES (?,?) ON CONFLICT(daemon) DO UPDATE SET data = excluded.data", daemon, JSON.stringify([...message.capabilities ?? [], ...message.features ?? []]));
           const previous = new Map(this.#all<{ id: string; data: string }>("SELECT id, data FROM workers WHERE daemon = ?", daemon).map(row => [row.id, JSON.parse(row.data) as Worker]));
           this.#sql.exec("UPDATE daemons SET version = ? WHERE id = ?", message.version, daemon);
           this.#sql.exec("DELETE FROM workers WHERE daemon = ?", daemon);
@@ -447,11 +514,21 @@ export class Owner extends DurableObject<Env> {
         case "remote.result":
           this.#mcp.receive(daemon, message.request, message.result);
           break;
+        case "publish.result":
+          // Only the request the page is waiting on changes anything. A late answer to an older click is dropped.
+          if (message.result.ok) this.#sql.exec("DELETE FROM job_publishes WHERE daemon = ? AND job = ? AND request = ?", daemon, message.job, message.request);
+          else this.#sql.exec("UPDATE job_publishes SET state = 'failed', error = ? WHERE daemon = ? AND job = ? AND request = ?", JSON.stringify(message.result.error), daemon, message.job, message.request);
+          break;
         case "login.flow": {
           const current = this.#loginFlow(daemon, message.tool);
-          if (current?.id === message.flow.id && (current.state === "starting" || current.state === "waiting")) this.#saveLoginFlow(daemon, message.tool, message.flow);
+          if (current?.id === message.flow.id && ["starting", "waiting", "browser", "completing"].includes(current.state)) this.#saveLoginFlow(daemon, message.tool, message.flow);
           break;
         }
+        case "integration.update":
+          // A confirmed sign-in must not outlive a later report that the login is gone.
+          if (message.login !== "ok") this.#sql.exec("DELETE FROM login_flows WHERE daemon = ? AND tool = ? AND json_extract(data, '$.state') = 'succeeded'", daemon, message.name);
+          this.#sql.exec("INSERT INTO integrations (daemon, name, login) VALUES (?, ?, ?) ON CONFLICT DO UPDATE SET login = excluded.login", daemon, message.name, message.login);
+          break;
         case "loadout.status":
           this.#sql.exec(
             "INSERT INTO loadout_status (daemon, data, received_at) VALUES (?, ?, ?) ON CONFLICT DO UPDATE SET data = excluded.data, received_at = excluded.received_at",
@@ -475,6 +552,8 @@ export class Owner extends DurableObject<Env> {
   }
 
   #upsertWorker(daemon: string, worker: Worker, sequence: number, previous?: Worker): void {
+    // A confirmed sign-in must not outlive a later report that the login is gone.
+    if (worker.login !== "ok") this.#sql.exec("DELETE FROM login_flows WHERE daemon = ? AND tool = ? AND json_extract(data, '$.state') = 'succeeded'", daemon, worker.tool);
     const row = this.#one<{ data: string }>("SELECT data FROM workers WHERE daemon = ? AND id = ?", daemon, worker.id);
     const computer = this.#one<{ name: string }>("SELECT name FROM daemons WHERE id = ?", daemon)?.name ?? "your computer";
     this.#push.worker(daemon, worker, sequence, computer, Date.now(), previous ?? (row ? JSON.parse(row.data) as Worker : undefined));
@@ -514,8 +593,10 @@ export class Owner extends DurableObject<Env> {
     }
     const deadlines = this.#all<{ data: string }>("SELECT data FROM login_flows").flatMap(row => {
       const flow = JSON.parse(row.data) as LoginFlow;
-      return flow.state === "waiting" ? [new Date(flow.expiresAt).getTime()] : flow.state === "starting" ? [new Date(flow.at).getTime() + 35_000] : [];
+      return "expiresAt" in flow ? [new Date(flow.expiresAt).getTime()] : flow.state === "starting" ? [new Date(flow.at).getTime() + 35_000] : [];
     });
+    const expiry = this.#mcp.nextExpiry();
+    if (expiry !== undefined) deadlines.push(expiry);
     const accessDeadline=this.#access.next();
     if(accessDeadline!==undefined)deadlines.push(accessDeadline);
     const push = this.#push.next();
@@ -527,6 +608,7 @@ export class Owner extends DurableObject<Env> {
   }
 
   override async alarm(): Promise<void> {
+    this.#mcp.cleanup();
     this.#access.warnings();
     this.#closeExpiredViewers();
     await this.#schedulePush();
@@ -536,34 +618,71 @@ export class Owner extends DurableObject<Env> {
   }
 
   // Only the current flow is retained. Expiration and terminal steps discard its code.
-  #saveLoginFlow(daemon: string, tool: Tool, flow: LoginFlow): void {
+  #saveLoginFlow(daemon: string, tool: LoginTarget, flow: LoginFlow): void {
     this.#sql.exec("INSERT INTO login_flows (daemon, tool, data) VALUES (?, ?, ?) ON CONFLICT DO UPDATE SET data = excluded.data", daemon, tool, JSON.stringify(flow));
   }
 
-  #loginFlow(daemon: string, tool: Tool): LoginFlow | null {
+  #loginFlow(daemon: string, tool: LoginTarget): LoginFlow | null {
     const row = this.#one<{ data: string }>("SELECT data FROM login_flows WHERE daemon = ? AND tool = ?", daemon, tool);
     return row ? JSON.parse(row.data) as LoginFlow : null;
   }
 
   #expireLoginFlows(daemon: string, interrupted = false): void {
-    for (const tool of ["claude", "codex"] as const) {
+    for (const tool of ["claude", "codex", "github"] as const) {
       const flow = this.#loginFlow(daemon, tool);
-      if (!flow || (flow.state !== "waiting" && flow.state !== "starting")) continue;
-      const deadline = flow.state === "waiting" ? new Date(flow.expiresAt).getTime() : new Date(flow.at).getTime() + 35_000;
+      if (!flow || !["starting", "waiting", "browser", "completing"].includes(flow.state)) continue;
+      const deadline = "expiresAt" in flow ? new Date(flow.expiresAt).getTime() : new Date(flow.at).getTime() + 35_000;
       if (interrupted || deadline <= Date.now()) this.#saveLoginFlow(daemon, tool, { state: "failed", id: flow.id, at: new Date(), reason: interrupted ? "interrupted" : "expired" });
     }
   }
 
   loginState(daemon: string | null) {
-    const daemons = this.#all<{ id: string; name: string }>("SELECT id, name FROM daemons ORDER BY paired_at").map(d => ({ ...d, connected: this.#link(d.id) !== undefined }));
+    const daemons = this.#computers();
     const selected = daemon ?? (daemons.find(d => d.connected) ?? daemons[0])?.id ?? null;
     if (selected !== null && !daemons.some(d => d.id === selected)) return null;
     if (selected) this.#expireLoginFlows(selected);
     const workers = selected ? this.#all<{ data: string }>("SELECT data FROM workers WHERE daemon = ?", selected).map(row => JSON.parse(row.data) as Worker) : [];
-    return { daemons, daemon: selected, workers, flows: { claude: selected ? this.#loginFlow(selected, "claude") : null, codex: selected ? this.#loginFlow(selected, "codex") : null } };
+    // `github` is null until the daemon reports it. Older daemons never do, and cannot sign in to GitHub.
+    const github = selected ? this.#github(selected) : null;
+    // Show a succeeded flow only while the daemon still reports that tool's login as ok.
+    const flow = (tool: LoginTarget) => {
+      const found = selected ? this.#loginFlow(selected, tool) : null;
+      const login = tool === "github" ? github : workers.find(w => w.tool === tool)?.login;
+      return found?.state === "succeeded" && login !== "ok" ? null : found;
+    };
+    return { daemons, daemon: selected, workers, claudeBrowser: selected ? this.#claudeBrowser(selected) : false, github, flows: { claude: flow("claude"), codex: flow("codex"), github: flow("github") } };
   }
 
-  loginCommand(daemon: string, tool: Tool, action: "start" | "cancel" | "check", id?: string): { status: number; error?: string } {
+  #github(daemon: string): GithubLogin | null {
+    return this.#one<{ login: GithubLogin }>("SELECT login FROM integrations WHERE daemon = ? AND name = 'github'", daemon)?.login ?? null;
+  }
+
+  #claudeBrowser(daemon: string): boolean {
+    return this.#can(daemon, "claude-browser-login");
+  }
+
+  #can(daemon: string, feature: string): boolean {
+    const row = this.#one<{data:string}>("SELECT data FROM daemon_capabilities WHERE daemon = ?", daemon);
+    return !!row && (JSON.parse(row.data) as string[]).includes(feature);
+  }
+
+  /** Forward ciphertext directly to the live computer. No SQL, outbox or mutation cache. */
+  async completeClaude(daemon: string, id: string, raw: unknown, session: string) {
+    const hash = await sha256Hex(session);
+    if (!this.#access.live(hash)) return {status:401,error:"Sign in first."};
+    if (!this.#access.limit("claude-code:" + hash, 10, 60_000)) return {status:429,error:"Too many attempts. Wait a minute and try again."};
+    this.#expireLoginFlows(daemon);
+    const flow = this.#loginFlow(daemon,"claude"), parsed = LoginEnvelope.safeParse(raw);
+    const link = this.#link(daemon);
+    if (!link) return {status:503,error:"Computer offline. Reconnect it and start sign-in again."};
+    if (!parsed.success || flow?.id !== id || flow.state !== "browser") return {status:409,error:"This sign-in is no longer waiting for a code. Start again."};
+    try {
+      link.send(JSON.stringify({type:"login.complete",seq:1,tool:"claude",flow:id,envelope:parsed.data} satisfies DashboardMessage));
+    } catch { return {status:503,error:"Computer disconnected. Reconnect it and start sign-in again."}; }
+    return {status:202};
+  }
+
+  loginCommand(daemon: string, tool: LoginTarget, action: "start" | "cancel" | "check", id?: string): { status: number; error?: string } {
     if (!this.#one("SELECT id FROM daemons WHERE id = ?", daemon)) return { status: 404, error: "Computer not found." };
     const link = this.#link(daemon);
     if (!link) return { status: 503, error: "Computer offline. Reconnect before signing in." };
@@ -572,12 +691,13 @@ export class Owner extends DurableObject<Env> {
     let message: DashboardMessage;
     if (action === "check") message = { type: "login.check", seq: 1, tool };
     else if (action === "cancel") {
-      if (!current || current.id !== id || !["starting", "waiting"].includes(current.state)) return { status: 409, error: "That sign-in is no longer running." };
+      if (!current || current.id !== id || !["starting", "waiting", "browser", "completing"].includes(current.state)) return { status: 409, error: "That sign-in is no longer running." };
       message = { type: "login.cancel", seq: 1, tool, flow: current.id };
       this.#saveLoginFlow(daemon, tool, { state: "failed", id: current.id, at: new Date(), reason: "canceled" });
     } else {
-      if (tool === "claude") return { status: 409, error: "Claude Code needs sign-in at the computer." };
-      if (current && ["starting", "waiting"].includes(current.state)) return { status: 202 };
+      if (tool === "claude" && !this.#claudeBrowser(daemon)) return { status: 409, error: "Update Pitwall on this computer to enable Claude browser sign-in." };
+      if (tool === "github" && this.#github(daemon) === null) return { status: 409, error: "Update Pitwall on this computer to enable GitHub sign-in." };
+      if (current && ["starting", "waiting", "browser", "completing"].includes(current.state)) return { status: 202 };
       const flow = crypto.randomUUID();
       this.#saveLoginFlow(daemon, tool, { state: "starting", id: flow, at: new Date() });
       message = { type: "login.start", seq: 1, tool, flow };
@@ -599,6 +719,19 @@ export class Owner extends DurableObject<Env> {
 
   #link(daemon: string): WebSocket | undefined {
     return this.ctx.getWebSockets(daemon)[0];
+  }
+
+  /**
+   * Whether pages show a computer as online: its link is open, or it dropped less than
+   * RECONNECT_GRACE_MS ago and is probably reconnecting. Commands still need an open link.
+   */
+  #online(daemon: string, lastSeenAt: number | null): boolean {
+    return this.#link(daemon) !== undefined || (lastSeenAt !== null && Date.now() - lastSeenAt < RECONNECT_GRACE_MS);
+  }
+
+  #computers(): { id: string; name: string; connected: boolean }[] {
+    return this.#all<{ id: string; name: string; last_seen_at: number | null }>("SELECT id, name, last_seen_at FROM daemons ORDER BY paired_at")
+      .map((d) => ({ id: d.id, name: d.name, connected: this.#online(d.id, d.last_seen_at) }));
   }
 
   /**
@@ -648,10 +781,30 @@ export class Owner extends DurableObject<Env> {
 
   // ---- reads for the owner --------------------------------------------------------
 
+  toolUpdate(daemon: string, command: ToolUpdateAction): { status: number; error?: string } {
+    const link = this.#link(daemon);
+    if (!link) return { status: 409, error: "Connect this computer to change tool updates." };
+    const row = this.#one<{ data: string }>("SELECT data FROM loadout_status WHERE daemon = ?", daemon);
+    const updates = LoadoutStatus.safeParse(row && JSON.parse(row.data)).data?.toolUpdates;
+    if (!updates) return { status: 409, error: "This computer has not reported tool update support." };
+    if (command.action === "update") {
+      const status = updates.tools[command.tool];
+      if (!status || status.state === "updated" || !status.canUpdate ||
+          status.current !== command.current || status.latest !== command.latest) {
+        return { status: 409, error: "This update changed. Check the current tool version." };
+      }
+    }
+    try {
+      link.send(JSON.stringify({ type: "tool.update", seq: 1, command } satisfies DashboardMessage));
+      return { status: 202 };
+    } catch {
+      return { status: 409, error: "The computer disconnected. Try again when it is online." };
+    }
+  }
+
   /** One computer's loadout as saved and as its daemon last reported it, or null for an unknown id. */
   loadoutState(daemon: string | null) {
-    const daemons = this.#all<{ id: string; name: string }>("SELECT id, name FROM daemons ORDER BY paired_at")
-      .map((d) => ({ ...d, connected: this.#link(d.id) !== undefined }));
+    const daemons = this.#computers();
     if (daemon !== null && !daemons.some((d) => d.id === daemon)) return null;
     const selected = daemon ?? (daemons.find((d) => d.connected) ?? daemons[0])?.id ?? null;
     if (selected === null) return { daemons, daemon: null, saved: null, status: null, running: 0 };
@@ -662,7 +815,15 @@ export class Owner extends DurableObject<Env> {
         AND coalesce(json_extract(data, '$.untracked'), 0) = 0`,
       selected,
     )?.n ?? 0;
-    return { daemons, daemon: selected, saved: this.#savedLoadout(selected), status: status && (JSON.parse(status.data) as unknown), running };
+    // A tool update waits for every job Pitwall runs with that tool. Untracked runs do not hold it.
+    const busy = Object.fromEntries(this.#all<{ tool: string; n: number }>(
+      `SELECT json_extract(w.data, '$.tool') AS tool, count(*) AS n FROM jobs j
+        JOIN workers w ON w.daemon = j.daemon AND w.id = json_extract(j.data, '$.worker')
+        WHERE j.daemon = ? AND json_extract(j.data, '$.state') IN ${RUNNING} AND coalesce(json_extract(j.data, '$.untracked'), 0) = 0
+        GROUP BY tool`,
+      selected,
+    ).map((r) => [r.tool, r.n]));
+    return { daemons, daemon: selected, saved: this.#savedLoadout(selected), status: status && (JSON.parse(status.data) as unknown), running, busy };
   }
 
   /** One short activity line per job. Full transcripts never enter this projection. */
@@ -697,14 +858,14 @@ export class Owner extends DurableObject<Env> {
       pairedAt: d.paired_at,
       lastSeenAt: d.last_seen_at,
       ackedSeq: d.acked_seq,
-      connected: this.ctx.getWebSockets(d.id).length > 0,
+      connected: this.#online(d.id, d.last_seen_at),
     }));
     const rows = (table: "workers" | "jobs") =>
-      this.#all<{ daemon: string; data: string }>(`SELECT daemon, data FROM ${table} ORDER BY rowid`).map((r) => ({
+      this.#all<{ daemon: string; data: string }>(`SELECT daemon, data FROM ${table} ORDER BY rowid`).map((r): Row => ({
         daemon: r.daemon,
         ...(JSON.parse(r.data) as Row),
       }));
-    return { daemons, workers: rows("workers"), jobs: rows("jobs") };
+    return { daemons, workers: rows("workers"), jobs: rows("jobs").filter((job) => job.dismissed !== true) };
   }
 
   jobView(daemon: string, id: string) {
@@ -712,7 +873,7 @@ export class Owner extends DurableObject<Env> {
     if (!row) return null;
     const job = JSON.parse(row.data) as { worker: string };
     const worker = this.#one<{ data: string }>("SELECT data FROM workers WHERE daemon = ? AND id = ?", daemon, job.worker);
-    return { daemon: this.state().daemons.find(d => d.id === daemon), job,
+    return { daemon: this.state().daemons.find(d => d.id === daemon), job, publish: this.#publishView(daemon, id),
       worker: worker ? JSON.parse(worker.data) : null,
       events: this.events(daemon, id),
       messages: this.#all<{ data: string }>("SELECT data FROM messages WHERE daemon = ? AND job = ? ORDER BY rowid", daemon, id).map(r => JSON.parse(r.data)) };

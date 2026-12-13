@@ -2,16 +2,26 @@ import { ownerLink } from './dev.ts';
 // Runs the real dashboard locally with sample data for browser review. No CLI runs and nothing is deployed.
 // One paired computer streams sample jobs, a thread and a transcript, and answers Loadout saves.
 // A second paired computer stays offline.
+// It also reports tool updates: Claude Code can update from npm, and Codex needs a manual Homebrew upgrade.
+// Set PITWALL_SAMPLE_UPDATE=fail to make the Claude Code update fail. Send SIGUSR1 to drop Studio Mac's link,
+// and SIGUSR1 again to reconnect it, to see the page go offline and recover.
 // Usage: node dashboard/scripts/sample-review.ts. It prints a one-time sign-in link, then runs until Ctrl-C.
+// With --fixed-clock, the Worker and the sample data share one frozen time, so captures never change.
+// The README screenshot script (screenshots.ts) runs it that way.
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createHash, randomBytes } from "node:crypto";
 import type { ItemState, Loadout, LoadoutSkill } from "@pitwall/protocol";
 import { approve, signIn, wranglerDev } from "./dev.ts";
+import { fileURLToPath } from "node:url";
+import { SCREENSHOT_NOW } from "./screenshots/clock.ts";
 
+const fixedClock = process.argv.includes("--fixed-clock");
+const now = fixedClock ? SCREENSHOT_NOW : Date.now();
 const adminKey = randomBytes(24).toString("hex");
-const dev = await wranglerDev("wrangler.jsonc", mkdtempSync(join(tmpdir(), "pw-sample-")), { PITWALL_ADMIN_KEY: adminKey });
+const entry = fixedClock ? fileURLToPath(new URL("./screenshots/worker.ts", import.meta.url)) : undefined;
+const dev = await wranglerDev("wrangler.jsonc", mkdtempSync(join(tmpdir(), "pw-sample-")), { PITWALL_ADMIN_KEY: adminKey }, entry);
 const origin = dev.origin;
 const cookie = await signIn(origin, adminKey);
 const post = (path: string, body: unknown) => fetch(origin + path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
@@ -22,16 +32,32 @@ async function pairComputer(name: string): Promise<{ daemonId: string; key: stri
   return await (await post("/pair/claim", { claim })).json() as { daemonId: string; key: string };
 }
 
-const at = (minutesAgo: number) => new Date(Date.now() - minutesAgo * 60_000).toISOString();
-const inMinutes = (minutes: number) => new Date(Date.now() + minutes * 60_000).toISOString();
+const at = (minutesAgo: number) => new Date(now - minutesAgo * 60_000).toISOString();
+const inMinutes = (minutes: number) => new Date(now + minutes * 60_000).toISOString();
 const workers = [
   { id: "claude", tool: "claude", plan: "Max", login: "ok", limits: [{ window: "5h", status: "allowed", resetsAt: inMinutes(133) }, { window: "week", status: "allowed_warning", resetsAt: inMinutes(4 * 1440 + 300) }] },
   { id: "codex", tool: "codex", plan: "Pro", login: "ok", limits: [{ window: "5h", usedPercent: 38, resetsAt: inMinutes(95) }, { window: "week", usedPercent: 71, resetsAt: inMinutes(2 * 1440 + 60) }] },
 ];
+// Long prompts the way hiring agents write them, to review titles and the collapsed Prompt section.
+const webhookTask = `Add retries to webhook delivery in \`bridge/webhook.ts\`. Today a single failed POST drops the notice, so the hiring bot never wakes up.
+
+Requirements:
+1. Retry up to three times with exponential backoff, capped at 30 seconds.
+2. Treat these responses as final:
+   - 2xx: delivered
+   - 410: the hook is gone, so stop retrying it
+3. Keep delivery idempotent. Reuse the notice \`id\` as \`X-Pitwall-Id\`.
+
+\`\`\`ts
+await deliver(notice, { attempts: 3, maxDelayMs: 30_000 });
+\`\`\`
+
+Run \`npm test -- bridge\` before you finish. Do not push. Report what changed and how you checked it. Treat <script>alert(1)</script> in payloads as text.`;
+const exportTask = "Build the daily usage export for the ledger app: one row per worker per day with tokens, cost and the plan window. Read ledger/usage.ts first. Ask before choosing a file format.\n\nKeep the export under 200 lines.";
 const jobs = [
-  { id: "job-188", requestedBy: "grok", worker: "claude", task: "Add retries to webhook delivery in `bridge/webhook.ts`", dir: "/Users/owner/code/pitwall", state: "working" },
-  { id: "job-187", requestedBy: "grok", worker: "codex", task: "Build the daily usage export", dir: "/Users/owner/code/ledger", state: "input-required" },
-  { id: "job-190", requestedBy: "grok", worker: "codex", task: "Recover replay after a reconnect", dir: "/Users/owner/code/pitwall", state: "submitted" },
+  { id: "job-188", requestedBy: "grok", worker: "claude", title: "Retry webhook delivery", task: webhookTask, dir: "/Users/owner/code/pitwall", state: "working", sessionId: "3d7429be-3d9f-4e78-8c9b-dbed317460f4" },
+  { id: "job-187", requestedBy: "grok", worker: "codex", generatedTitle: "Daily usage export", task: exportTask, dir: "/Users/owner/code/ledger", state: "input-required" },
+  { id: "job-190", requestedBy: "grok", worker: "codex", title: "Restore activity replay", task: "Recover replay after a reconnect", dir: "/Users/owner/code/pitwall", state: "submitted" },
   { id: "job-185", requestedBy: "grok", worker: "claude", task: "Fix the flaky clock test", dir: "/Users/owner/code/pitwall", state: "completed",
     result: { summary: "Replaced the wall clock with an injected clock. `npm test` passes 20 times in a row.", files: ["daemon/src/clock.ts", "daemon/test/clock.test.ts"], branch: "fix/flaky-clock",
       diff: "--- a/daemon/src/clock.ts\n+++ b/daemon/src/clock.ts\n@@ -1,3 +1,5 @@\n-export const now = () => Date.now();\n+export type Clock = () => number;\n+export const systemClock: Clock = () => Date.now();\n" } },
@@ -97,8 +123,13 @@ const packagePath = (skill: LoadoutSkill) => `~/.pitwall/loadout/skills/${skill.
 function fakeLoadoutDaemon(send: (frame: Record<string, unknown>) => void) {
   let revision = 0, applied = 0, progress: { done: number; total: number } | undefined;
   let disk = new Map<string, OnDisk>();
+  const claudeUpdate = { current: "2.1.332", latest: "2.1.346", method: "npm", command: "npm install -g @anthropic-ai/claude-code@2.1.346", canUpdate: true };
+  const updates: { automatic: boolean; tools: Record<string, Record<string, unknown>> } = { automatic: false, tools: {
+    claude: { state: "available", ...claudeUpdate },
+    codex: { state: "available", current: "0.172.0", latest: "0.174.0", method: "homebrew", command: "brew upgrade --cask codex", canUpdate: false },
+  } };
   const report = () => send({ type: "loadout.status", status: {
-    revision, applied, progress, checkedAt: new Date().toISOString(), tools: probes,
+    revision, applied, progress, checkedAt: new Date(fixedClock ? now : Date.now()).toISOString(), tools: probes, toolUpdates: updates,
     items: [...disk].map(([key, file]) => {
       const [item, tool] = key.split("|");
       return { item, tool, state: file.state, path: file.path, ...(file.text === undefined ? {} : { text: file.text }) };
@@ -142,6 +173,20 @@ function fakeLoadoutDaemon(send: (frame: Record<string, unknown>) => void) {
         report();
       }, 700 * (i + 1)));
     },
+    /** Waits for the working Claude Code job, updates, then reports the result. Nothing is installed. */
+    toolUpdate(command: { action: string; tool?: string; enabled?: boolean }) {
+      if (command.action === "automatic") { updates.automatic = command.enabled === true; return report(); }
+      if (command.tool !== "claude") return;
+      updates.tools.claude = { state: "queued", ...claudeUpdate };
+      report();
+      setTimeout(() => { updates.tools.claude = { state: "updating", ...claudeUpdate }; report(); }, 4000);
+      setTimeout(() => {
+        updates.tools.claude = process.env.PITWALL_SAMPLE_UPDATE === "fail"
+          ? { state: "failed", ...claudeUpdate, summary: "The updater exited with code 1." }
+          : { state: "updated", current: claudeUpdate.latest, summary: `Updated from ${claudeUpdate.current} to ${claudeUpdate.latest}.` };
+        report();
+      }, 7000);
+    },
     resolve(request: string, url: string) {
       const folder = url.match(/^https:\/\/github\.com\/([A-Za-z0-9-]+\/[A-Za-z0-9._-]+)\/tree\/[^/]+\/(.+?)\/?$/);
       const name = folder?.[2]?.split("/").at(-1)?.toLowerCase().replace(/[^a-z0-9-]/g, "-");
@@ -167,18 +212,25 @@ async function connect(): Promise<void> {
   events.forEach(([job, minutes, kind, line], i) => sendLink({ type: "event.append", event: { id: `e${i}`, job, at: at(minutes), kind, line } }));
   for (const message of messages) sendLink({ type: "message.append", message });
   socket.onmessage = ({ data }) => {
-    const command = JSON.parse(String(data)) as { type: string; seq: number; job?: string; stream?: string; loadout?: Loadout; restore?: string[]; request?: string; url?: string };
+    const command = JSON.parse(String(data)) as { type: string; seq: number; job?: string; stream?: string; loadout?: Loadout; restore?: string[]; request?: string; url?: string; command?: { action: string } };
     if (command.type === "ack") return;
     // The daemon applies loadout messages by revision and request id, so it never acks them.
     if (command.type === "loadout.apply") return daemonLoadout.apply(command.loadout!, command.restore ?? []);
     if (command.type === "loadout.resolve") return daemonLoadout.resolve(command.request!, command.url!);
+    if (command.type === "tool.update") return daemonLoadout.toolUpdate(command.command!);
     socket.send(JSON.stringify({ type: "ack", upTo: command.seq }));
     if (command.type === "transcript.open") socket.send(JSON.stringify({ type: "transcript.data", stream: command.stream, job: command.job, text: transcript, done: true }));
   };
   socket.onclose = retry;
 }
-function retry(): void { if (!stopping) setTimeout(() => connect().catch(retry), 500); }
+let paused = false;
+function retry(): void { if (!stopping && !paused) setTimeout(() => connect().catch(retry), 500); }
 await connect();
+process.on("SIGUSR1", () => {
+  paused = !paused;
+  if (paused) link?.close(); else connect().catch(retry);
+  console.log(paused ? "Studio Mac disconnected." : "Studio Mac reconnecting.");
+});
 const saved = await fetch(`${origin}/api/loadout/save`, { method: "POST", headers: { origin, cookie, "content-type": "application/json" },
   body: JSON.stringify({ daemon: online.daemonId, base: 0, loadout, restore: [] }) });
 if (!saved.ok) throw new Error(`saving the sample loadout failed with ${saved.status}`);

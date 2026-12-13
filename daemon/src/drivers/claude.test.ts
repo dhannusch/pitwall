@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { ClaudeDriver, claudeArgs, parseClaudeLine, refusesLogin } from "./claude.ts";
 import type { DriverEvent } from "./driver.ts";
 
@@ -91,6 +91,22 @@ describe("refusesLogin", () => {
 });
 
 describe("parseClaudeLine on other lines", () => {
+  it.each([
+    ["five_hour", "5h", 0, 0],
+    ["seven_day", "week", 0.875, 87.5],
+    ["five_hour", "5h", 1, 100],
+    ["seven_day", "week", 1.5, undefined],
+    ["five_hour", "5h", "0.5", undefined],
+  ])("reads utilization for %s (input %s)", (rateLimitType, window, utilization, usedPercent) => {
+    const events = parseClaudeLine({ type: "rate_limit_event", rate_limit_info: {
+      rateLimitType, utilization, status: "allowed", resetsAt: 1796083800,
+    } }, at);
+    expect(events).toEqual([{ type: "limits", limits: [{
+      window, status: "allowed", resetsAt: new Date("2026-12-01T00:10:00.000Z"),
+      ...(usedPercent === undefined ? {} : { usedPercent }),
+    }] }]);
+  });
+
   it("keeps known rate-limit status and drops unknown status without losing the reset", () => {
     for (const status of ["allowed_warning", "rejected", "future_status"]) {
       const events = parseClaudeLine({ type: "rate_limit_event", rate_limit_info: {
@@ -122,11 +138,17 @@ describe("parseClaudeLine on other lines", () => {
 describe("claudeArgs", () => {
   const flag = (args: string[], name: string) => (args.includes(name) ? args[args.indexOf(name) + 1] : undefined);
 
-  it("keeps user settings out and bypasses permissions when the loadout sets nothing", () => {
+  it("keeps user settings out and checks permissions when the loadout sets nothing", () => {
     const args = claudeArgs([], undefined);
     expect(flag(args, "--setting-sources")).toBe("project,local");
-    expect(flag(args, "--permission-mode")).toBe("bypassPermissions");
+    expect(flag(args, "--permission-mode")).toBe("dontAsk");
+    expect(flag(claudeArgs([], "resume", { mcpServers: [] }), "--permission-mode")).toBe("dontAsk");
     for (const name of ["--model", "--effort", "--plugin-dir", "--append-system-prompt-file", "--resume"]) expect(args).not.toContain(name);
+  });
+
+  it("honors a pinned bypass on resume", () => {
+    const args = claudeArgs([], "resume", { mcpServers: [], permissions: "bypassPermissions" });
+    expect(flag(args, "--permission-mode")).toBe("bypassPermissions");
   });
 
   it("passes the loadout's instructions, skills, model, effort and permissions", () => {
@@ -160,6 +182,16 @@ describe("ClaudeDriver", () => {
     })();
     return { events, done };
   }
+
+  it.each([true,false])("uses the selected credential source for a real child process (saved=%s)",async saved=>{
+    vi.stubEnv("CLAUDE_CODE_OAUTH_TOKEN","test-environment-override");
+    const driver=new ClaudeDriver({bin,savedLogin:()=>saved});
+    const {events,done}=drain(driver);
+    try {
+      await driver.start({...start,task:"credential-source"});await driver.close();await done;
+      expect(turnEnds(events)).toContainEqual(expect.objectContaining({type:"turn-end",text:saved?"saved":"environment"}));
+    } finally {vi.unstubAllEnvs();await driver.close()}
+  });
 
   it("captures the session and ends events with no failure when closed after a turn", async () => {
     const driver = new ClaudeDriver({ bin });

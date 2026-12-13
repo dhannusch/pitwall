@@ -1,15 +1,17 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Readable } from "node:stream";
 import { setTimeout as sleep } from "node:timers/promises";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { AgentId, JobId, WorkerId, type Job, type Worker } from "@pitwall/protocol";
+import { AgentId, EventId, JobId, WorkerId, type Job, type Worker } from "@pitwall/protocol";
 import type { Driver, DriverEvent, DriverStart } from "./drivers/driver.ts";
+import { publishGuidance } from "./guidance.ts";
 import { Jobs, pickWorker, type Tool, type TurnLogin } from "./jobs.ts";
 import { pitwallPaths } from "./config.ts";
 import { Roots } from "./roots.ts";
+import { Bridge } from "./bridge/bridge.ts";
 import { answer } from "./daemon.ts";
 import { PitwallError, type RequestOf } from "./cli/wire.ts";
 import { Store } from "./store/store.ts";
@@ -194,12 +196,33 @@ describe("run", () => {
     ]);
   });
 
+  it("opens each remote's tracking ref folders so the worker can push its branch", async () => {
+    git(repo, "remote", "add", "origin", "https://example.com/repo.git");
+    const { driver } = await started();
+    const gitDir = realpathSync(join(repo, ".git"));
+    expect(driver.writableRoots.slice(4)).toEqual([
+      join(gitDir, "refs", "remotes", "origin", "pitwall"),
+      join(gitDir, "logs", "refs", "remotes", "origin", "pitwall"),
+    ]);
+    expect(driver.writableRoots).not.toContain(join(gitDir, "config"));
+  });
+
   it("runs a job without a dir in an empty scratch repo", async () => {
     const { job, driver } = await started({ dir: undefined, worker: "claude" });
     expect(job.dir).toBe(join(root, "jobs", job.id, "work"));
     expect(existsSync(join(job.dir, ".git"))).toBe(true);
     expect(driver.tool).toBe("claude");
     expect(driver.writableRoots).toEqual([]);
+    expect(driver.started?.setup?.instructions).toBeUndefined();
+    expect(existsSync(join(root, "jobs", job.id, "instructions.md"))).toBe(false);
+  });
+
+  it("tells a worker on a job branch how to publish it, in a file outside the worktree", async () => {
+    const { job, driver } = await started();
+    const file = join(root, "jobs", job.id, "instructions.md");
+    const text = publishGuidance(`pitwall/${job.id}`, repo)!;
+    expect(driver.started?.setup?.instructions).toEqual({ file, text });
+    expect(readFileSync(file, "utf8")).toBe(text);
   });
 
   it("picks a worker for auto from the usage readings", async () => {
@@ -270,6 +293,7 @@ describe("driver events", () => {
     const { job, driver } = await started();
     driver.emit({ type: "turn-end", outcome, text: "it broke" });
     expect((await jobs.settled(job.id)).state).toBe(state);
+    expect(store.listMessages(job.id)).toMatchObject([{ kind: "result", body: "it broke", from: { worker: job.id } }]);
     await until(() => driver.closed, Boolean, "close");
   });
 
@@ -296,8 +320,9 @@ describe("driver events", () => {
     expect(logins).toEqual([["codex", "valid"]]);
   });
 
-  it("moves a completed job back to working when the worker starts another turn", async () => {
-    const { job, driver } = await started();
+  it("resumes when Claude handles a reply after the previous turn ends", async () => {
+    const { job, driver } = await started({ worker: "claude" });
+    await jobs.reply({ op: "reply", job: job.id, text: "also add docs", agent: "grok", wait: false });
     driver.emit({ type: "turn-end", outcome: "completed", text: "done" });
     await jobs.settled(job.id);
     driver.emit({ type: "activity", at: now, kind: "usage", line: "tokens total=10" });
@@ -313,6 +338,7 @@ describe("driver events", () => {
     const ended = await jobs.settled(job.id);
     expect(ended.state).toBe("failed");
     expect(ended.result?.summary).toMatch(/process ended/);
+    expect(store.listMessages(job.id)).toMatchObject([{ kind: "result", body: ended.result?.summary, from: { worker: job.id } }]);
   });
 
   it("fails the job when the worker cannot start", async () => {
@@ -328,6 +354,7 @@ describe("driver events", () => {
     const job = await failing.run(runRequest());
     const ended = await failing.settled(job.id);
     expect(ended).toMatchObject({ state: "failed", result: { summary: "could not start the worker: spawn codex ENOENT" } });
+    expect(store.listMessages(job.id)).toMatchObject([{ kind: "result", body: ended.result?.summary, from: { worker: job.id } }]);
   });
 
   it("starts the worker with the loadout's setup and servers beside the bridge", async () => {
@@ -341,7 +368,8 @@ describe("driver events", () => {
       mcpServers: () => [bridge],
       setup: async (job, tool, jobDir) => {
         asked.push(`${job.id} ${tool} ${jobDir}`);
-        return { model: "opus", plugin: join(jobDir, "loadout/plugin"), mcpServers: [server] };
+        const instructions = { file: join(jobDir, "loadout/AGENTS.md"), text: "Run the checks." };
+        return { instructions, model: "opus", plugin: join(jobDir, "loadout/plugin"), mcpServers: [server] };
       },
       drivers: (tool, sandbox) => {
         const driver = new FakeDriver(tool, sandbox.writableRoots);
@@ -353,6 +381,8 @@ describe("driver events", () => {
     await until(() => drivers.at(-1)?.started, Boolean, "the worker start");
     expect(asked).toEqual([`${job.id} codex ${join(root, "jobs", job.id)}`]);
     expect(lastDriver().started).toMatchObject({ mcpServers: [bridge, server], setup: { model: "opus", plugin: join(root, "jobs", job.id, "loadout/plugin") } });
+    const text = `Run the checks.\n\n${publishGuidance(`pitwall/${job.id}`, repo)}`;
+    expect(lastDriver().started?.setup?.instructions).toEqual({ file: join(root, "jobs", job.id, "instructions.md"), text });
     await withLoadout.stop(job.id);
   });
 });
@@ -385,9 +415,13 @@ describe("reply", () => {
     driver.emit({ type: "turn-end", outcome: "completed", text: "done" });
     await jobs.settled(job.id);
     await until(() => driver.closed, Boolean, "idle close");
+    const file = join(root, "jobs", job.id, "instructions.md");
+    writeFileSync(file, "stale");
     expect((await reply(job, "now add docs")).state).toBe("working");
     await until(() => drivers[1]?.started, Boolean, "a second process");
     expect(lastDriver().started).toMatchObject({ task: "now add docs", dir: job.dir, sessionId: driver.sessionId, mcpServers: [] });
+    expect(lastDriver().started?.setup?.instructions).toEqual(driver.started?.setup?.instructions);
+    expect(readFileSync(file, "utf8")).toBe(publishGuidance(`pitwall/${job.id}`, repo));
   });
 
   it("refuses a canceled job with job_closed", async () => {
@@ -404,6 +438,8 @@ describe("stop", () => {
     const { job, driver } = await started();
     const stopped = await jobs.stop(job.id);
     expect(stopped.state).toBe("canceled");
+    await jobs.stop(job.id);
+    expect(store.listMessages(job.id)).toMatchObject([{ kind: "result", body: "Job canceled.", from: { worker: job.id } }]);
     expect(driver.interrupts).toBe(1);
     await until(() => driver.closed, Boolean, "close");
   });
@@ -415,6 +451,21 @@ describe("stop", () => {
     expect((await jobs.stop(job.id)).state).toBe("completed");
     expect((await jobs.stop(job.id)).state).toBe("completed");
     expect(driver.interrupts).toBe(0);
+  });
+
+  it("dismisses external jobs idempotently and hides them from status lists", async () => {
+    const id = JobId.parse("untracked-codex-session");
+    store.createJob({ id, requestedBy: AgentId.parse("codex_exec"), worker: WorkerId.parse("codex"),
+      task: "External job", dir: "/workspace", untracked: true });
+    store.updateJob(id, { move: "start" });
+    const request = (body: unknown) => answer(jobs, JSON.stringify(body), new AbortController().signal, () => {},
+      new Roots(pitwallPaths({ PITWALL_HOME: root }), store));
+    expect(await request({ op: "status" })).toMatchObject({ ok: true, result: { jobs: [{ job_id: id }] } });
+    const stop = { op: "stop", job: id };
+    const dismissed = await request(stop);
+    expect(dismissed).toMatchObject({ ok: true, result: { job_id: id, dismissed: true, state: "working" } });
+    expect(await request(stop)).toEqual(dismissed);
+    expect(await request({ op: "status" })).toMatchObject({ ok: true, result: { jobs: [] } });
   });
 
   it("reports an unknown job as job_not_found", async () => {
@@ -434,6 +485,9 @@ describe("reconcile", () => {
     store.updateJob(JobId.parse("job-untracked"), { move: "start" });
     jobs.reconcile();
     expect(jobs.get("job-left")).toMatchObject({ state: "failed", result: { summary: "The Pitwall daemon stopped while this job ran." } });
+    jobs.reconcile();
+    const id = JobId.parse("job-left");
+    expect(store.listMessages(id)).toMatchObject([{ kind: "result", from: { worker: id }, body: "The Pitwall daemon stopped while this job ran." }]);
     expect(jobs.get("job-untracked").state).toBe("working");
     expect(store.listWorkers().map((w) => w.id)).toEqual(["claude", "codex"]);
   });
@@ -506,6 +560,22 @@ describe("handoff parent", () => {
 });
 
 
+describe("job titles", () => {
+  withJobs();
+  const request = (body: unknown) => answer(jobs, JSON.stringify(body), new AbortController().signal, () => {}, new Roots(pitwallPaths({ PITWALL_HOME: root }), store));
+
+  it("stores an explicit title with collapsed spaces and prints it, or a derived one, over the request boundary", async () => {
+    const titled = await request({ ...runRequest(), title: "Fix the\nlogin   flake" });
+    expect(titled).toMatchObject({ ok: true, result: { title: "Fix the login flake", task: "add a test" } });
+    const stored = jobs.list().find((j) => j.title !== undefined)!;
+    expect(stored.title).toBe("Fix the login flake");
+    const untitled = await request({ ...runRequest(), task: "Add a test for parseDate. Then run the suite." });
+    expect(untitled).toMatchObject({ ok: true, result: { title: "Add a test for parseDate" } });
+    expect(jobs.list().filter((j) => j.title === undefined)).toHaveLength(1);
+    expect(await request({ ...runRequest(), title: "x".repeat(121) })).toMatchObject({ ok: false, error: { code: "bad_args" } });
+  });
+});
+
 describe("stopping during startup", () => {
   withJobs();
   it("closes a worker whose start promise has not resolved", async () => {
@@ -519,5 +589,165 @@ describe("stopping during startup", () => {
     expect((await jobs.stop(job.id)).state).toBe("canceled");
     await sleep(20);
     expect(driver.closed).toBe(true);
+  });
+});
+
+describe("prune over the daemon request boundary", () => {
+  withJobs();
+
+  const request = (body: RequestOf<"prune"> | RequestOf<"reply">, bridge?: Bridge) =>
+    answer(jobs, JSON.stringify(body), new AbortController().signal, () => {}, new Roots(pitwallPaths({ PITWALL_HOME: root }), store), bridge);
+  const prune = (options: Partial<RequestOf<"prune">> = {}) =>
+    request({ op: "prune", jobs: [], olderThan: 1, yes: true, force: false, agent: "grok", ...options });
+
+  async function stopAfterTurn(run: Awaited<ReturnType<typeof started>>) {
+    run.driver.emit({ type: "turn-end", outcome: "completed", text: "work is saved" });
+    await jobs.settled(run.job.id);
+    await until(() => run.driver.closed, Boolean, "idle close");
+    return run.job;
+  }
+
+  function recordAge(job: Job, at = new Date(now.getTime() - 2 * 86_400_000)) {
+    store.appendEvent({ id: EventId.parse(`${job.id}-last-event`), job: job.id, at, kind: "message", line: "last activity" });
+  }
+
+  const branch = (job: Job) => `pitwall/${job.id}`;
+  const work = (job: Job) => join(root, "jobs", job.id, "work");
+  const marker = (job: Job) => join(root, "jobs", job.id, "pruned.json");
+  const skipped = (job: Job, reason: string) => ({ job_id: job.id, reason });
+  const removed = (job: Job, ref: string | null = branch(job)) => ({ job_id: job.id, branch: ref, deleted_branch: ref !== null });
+
+  it("previews a clean named job, removes its worktree and branch once, and preserves history", async () => {
+    const job = await stopAfterTurn(await started({ dir: join(repo, "src") }));
+    const other = await stopAfterTurn(await started());
+    recordAge(job);
+    writeFileSync(join(repo, ".git", "info", "exclude"), "node_modules/\n");
+    mkdirSync(join(work(job), "node_modules"));
+    writeFileSync(join(work(job), "node_modules", "package"), "ignored");
+    const before = { job: jobs.get(job.id), messages: store.listMessages(job.id), events: store.listEvents(job.id) };
+    const checkout = git(repo, "worktree", "list", "--porcelain");
+    const targets = { jobs: [job.id, "job-unknown", job.id] };
+    expect(await prune({ ...targets, yes: false })).toEqual({
+      ok: true, result: { dry_run: true, removed: [removed(job)], skipped: [{ job_id: "job-unknown", reason: "not_found" }] },
+    });
+    expect(existsSync(work(job))).toBe(true);
+    expect(existsSync(marker(job))).toBe(false);
+    expect(git(repo, "worktree", "list", "--porcelain")).toBe(checkout);
+
+    expect(await prune(targets)).toMatchObject({ ok: true, result: { dry_run: false, removed: [removed(job)] } });
+    expect(existsSync(work(job))).toBe(false);
+    expect(existsSync(marker(job))).toBe(true);
+    expect(existsSync(work(other))).toBe(true);
+    expect(git(repo, "worktree", "list", "--porcelain")).not.toContain(work(job));
+    expect(git(repo, "branch", "--list", branch(job))).toBe("");
+    expect(await prune(targets)).toMatchObject({ ok: true, result: { removed: [], skipped: [skipped(job, "already pruned"), { job_id: "job-unknown", reason: "not_found" }] } });
+
+    const bridge = new Bridge(store, pitwallPaths({ PITWALL_HOME: root }), jobs, () => {});
+    try {
+      expect(await request({ op: "reply", job: job.id, text: "resume", agent: "grok", wait: false }, bridge)).toMatchObject({
+        ok: false, error: { code: "folder_pruned" },
+      });
+    } finally {
+      await bridge.close();
+    }
+    expect({ job: jobs.get(job.id), messages: store.listMessages(job.id), events: store.listEvents(job.id) }).toEqual(before);
+  });
+
+  it("protects dirty work and unpublished commits, and accepts a tip in a remote-tracking ref", async () => {
+    const job = await stopAfterTurn(await started());
+    writeFileSync(join(work(job), "new.txt"), "work");
+    expect(await prune({ olderThan: 0 })).toMatchObject({ result: { skipped: [skipped(job, "uncommitted or untracked changes")] } });
+    git(work(job), "add", "new.txt");
+    git(work(job), "commit", "-qm", "new work");
+    expect(await prune({ olderThan: 0 })).toMatchObject({ result: { skipped: [skipped(job, "unpushed commits")] } });
+    expect(existsSync(work(job))).toBe(true);
+    expect(await prune({ olderThan: 0, force: true })).toMatchObject({ result: { removed: [removed(job)] } });
+
+    const pushed = await stopAfterTurn(await started());
+    git(work(pushed), "commit", "--allow-empty", "-qm", "published work");
+    git(repo, "update-ref", "refs/remotes/origin/published", branch(pushed));
+    expect(await prune({ jobs: [pushed.id], olderThan: 0 })).toMatchObject({ result: { removed: [removed(pushed)] } });
+    expect(existsSync(work(pushed))).toBe(false);
+    expect(git(repo, "branch", "--list", branch(pushed))).toBe("");
+    expect(git(repo, "rev-parse", "--verify", "refs/remotes/origin/published")).toMatch(/[a-f0-9]{40}/);
+  });
+
+  it("skips a working job, an unanswered question, and a completed job with an open worker even with force", async () => {
+    const waiting = await started();
+    jobs.requireInput(waiting.job.id);
+    const running = await started();
+    const idle = await started();
+    // Keep the idle process available until the check completes.
+    store.updateJob(idle.job.id, { move: "complete" });
+    const ids = [waiting.job.id, running.job.id, idle.job.id];
+    expect(await prune({ jobs: ids, olderThan: 0, force: true })).toMatchObject({
+      result: { removed: [], skipped: [waiting, running, idle].map(({ job }) => skipped(job, "job has a live run")) },
+    });
+    for (const { job } of [waiting, running, idle]) expect(existsSync(work(job))).toBe(true);
+  });
+
+  it("retries branch cleanup after Git has already removed the worktree", async () => {
+    const job = await stopAfterTurn(await started());
+    const main = git(repo, "branch", "--show-current").trim();
+    git(work(job), "checkout", "--detach");
+    git(repo, "checkout", branch(job));
+
+    const options = { jobs: [job.id], olderThan: 0 };
+    expect(await prune(options)).toMatchObject({ result: { skipped: [skipped(job, "could not inspect or remove job folder")] } });
+    expect(existsSync(work(job))).toBe(false);
+    expect(await request({ op: "reply", job: job.id, text: "resume", agent: "grok", wait: false })).toMatchObject({
+      ok: false, error: { code: "folder_pruned" },
+    });
+
+    git(repo, "checkout", main);
+    expect(await prune(options)).toMatchObject({ result: { removed: [removed(job)] } });
+    expect(git(repo, "branch", "--list", branch(job))).toBe("");
+    expect(await prune(options)).toMatchObject({ result: { skipped: [skipped(job, "already pruned")] } });
+  });
+
+  it("applies the default age to named jobs and requires force for scratch folders", async () => {
+    const young = await stopAfterTurn(await started());
+    recordAge(young);
+    store.appendEvent({ id: EventId.parse("newest"), job: young.id, at: now, kind: "message", line: "recent" });
+    store.appendEvent({ id: EventId.parse("late-insert"), job: young.id, at: earlier, kind: "message", line: "older event received later" });
+    const scratch = await stopAfterTurn(await started({ dir: undefined }));
+    writeFileSync(join(work(scratch), "output"), "scratch output");
+    utimesSync(work(scratch), now, now);
+    expect(await prune({ jobs: [young.id, scratch.id], force: true })).toMatchObject({
+      result: { skipped: [skipped(young, "job is too recent"), skipped(scratch, "job is too recent")] },
+    });
+    expect(await prune({ jobs: [scratch.id], olderThan: 0 })).toMatchObject({
+      result: { skipped: [skipped(scratch, "scratch folder requires --force")] },
+    });
+    expect(await prune({ jobs: [scratch.id], olderThan: 0, force: true })).toMatchObject({ result: { removed: [removed(scratch, null)] } });
+    expect(existsSync(work(scratch))).toBe(false);
+    expect(existsSync(work(young))).toBe(true);
+  });
+});
+
+describe("tool maintenance", () => {
+  withJobs();
+
+  it("waits for an existing process to close and holds new starts on that tool", async () => {
+    const { job, driver } = await started({ dir: undefined });
+    expect(jobs.reserveTool("codex", async () => { throw new Error("must remain queued"); })).toBeUndefined();
+    await jobs.stop(job.id);
+    await until(() => driver.closed, Boolean, "the driver to close");
+
+    let finish = () => {};
+    const update = new Promise<void>((resolve) => { finish = resolve; });
+    const reserved = jobs.reserveTool("codex", () => update);
+    expect(reserved).toBeDefined();
+    try {
+      const waiting = await jobs.run(runRequest({ dir: undefined }));
+      await started({ worker: "claude", dir: undefined });
+      expect(jobs.get(waiting.id).state).toBe("submitted");
+      expect(drivers.map((item) => item.tool)).toEqual(["codex", "claude"]);
+      finish();
+      await reserved;
+      await working(waiting.id);
+    } finally {
+      finish();
+    }
   });
 });

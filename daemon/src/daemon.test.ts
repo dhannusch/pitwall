@@ -5,7 +5,7 @@ import { basename, join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 // Black-box tests: the real CLI and daemon processes, talking over the real socket.
 
@@ -48,7 +48,7 @@ function kill(pid: number, signal: NodeJS.Signals) {
   }
 }
 
-const env = () => ({ ...process.env, PITWALL_HOME: home, CODEX_HOME: join(home, "codex"), CLAUDE_CONFIG_DIR: join(home, "claude") });
+const env = () => ({ ...process.env, PATH: `${home}:${process.env.PATH ?? ""}`, PITWALL_HOME: home, CODEX_HOME: join(home, "codex"), CLAUDE_CONFIG_DIR: join(home, "claude") });
 const pitwall = async (...args: string[]) => {
   const [bin, ...flags] = node();
   return JSON.parse((await run(bin, [...flags, ...args], { env: env() })).stdout) as unknown;
@@ -79,6 +79,15 @@ async function listening(output: () => string) {
 }
 
 describe("the daemon", () => {
+  it("starts on request and reuses the same daemon", { timeout: 20_000 }, async () => {
+    expect(readPid()).toBeUndefined();
+    const answer = await pitwall("start");
+    const pid = readPid();
+    expect(pid).toBeGreaterThan(0);
+    expect(answer).toEqual({ running: true, pid, started: true });
+    expect(await pitwall("start")).toEqual({ running: true, pid, started: false });
+  });
+
   it("manages roots over the socket without losing access when config is invalid", { timeout: 20_000 }, async () => {
     const folder = mkdtempSync(join(tmpdir(), "pw-allowed-"));
     try {
@@ -86,11 +95,11 @@ describe("the daemon", () => {
       expect(await pitwall("roots")).toMatchObject({ roots: [expect.stringContaining("pw-allowed-")] });
       expect(await pitwall("disallow", folder)).toEqual({ roots: [] });
       writeFileSync(join(home, "config.json"), "invalid");
-      expect(await pitwall("status")).toEqual({ jobs: [] });
+      expect(await pitwall("status")).toMatchObject({ jobs: [], toolUpdates: { automatic: false } });
       const pid = readPid()!;
       process.kill(pid, "SIGTERM");
       while (alive(pid)) await sleep(20);
-      expect(await pitwall("status")).toEqual({ jobs: [] });
+      expect(await pitwall("status")).toMatchObject({ jobs: [], toolUpdates: { automatic: false } });
       await expect(pitwall("roots")).rejects.toMatchObject({ stderr: expect.stringContaining('"code": "bad_config"') });
     } finally {
       rmSync(folder, { recursive: true, force: true });
@@ -104,17 +113,33 @@ describe("the daemon", () => {
     expect(await second.exit).toBe(0);
     expect(second.output()).toContain("another daemon holds");
     expect(readPid()).toBe(first.child.pid);
-    expect(await pitwall("status")).toEqual({ jobs: [] });
+    expect(await pitwall("status")).toMatchObject({ jobs: [], toolUpdates: { automatic: false } });
   });
 
   it("starts once when several commands find no daemon at the same time", { timeout: 20_000 }, async () => {
-    const answers = await Promise.all([pitwall("status"), pitwall("usage"), pitwall("status")]);
-    expect(answers[0]).toEqual({ jobs: [] });
+    const answers = await Promise.all([pitwall("status"), pitwall("usage"), pitwall("start"), pitwall("start")]);
+    expect(answers[0]).toMatchObject({ jobs: [], toolUpdates: { automatic: false } });
     expect(answers[1]).toMatchObject({ auto: "codex" });
     const pid = readPid();
     expect(pid !== undefined && alive(pid)).toBe(true);
+    expect(answers.slice(2)).toEqual([
+      { running: true, pid, started: expect.any(Boolean) },
+      { running: true, pid, started: expect.any(Boolean) },
+    ]);
     const log = readFileSync(join(home, "daemon.log"), "utf8");
     expect(log.match(/listening/g)).toHaveLength(1);
+  });
+
+  it("reports the GitHub login in usage after the daemon checks gh", { timeout: 20_000 }, async () => {
+    writeFileSync(join(home, "gh"), '#!/bin/sh\nprintf "%s\\n" "fixture-account"\nexit 0\n', { mode: 0o700 });
+    const server = daemon();
+    await vi.waitFor(() => expect(server.output()).toContain("login: github is ok"), { timeout: 5000 });
+
+    expect(await pitwall("usage")).toEqual({
+      workers: expect.any(Array),
+      auto: expect.toBeOneOf(["claude", "codex", null]),
+      integrations: { github: { login: "ok" } },
+    });
   });
 
   it("replaces the socket and pid file a killed daemon left behind", { timeout: 20_000 }, async () => {
@@ -123,7 +148,7 @@ describe("the daemon", () => {
     process.kill(killed, "SIGKILL");
     while (alive(killed)) await sleep(20);
     expect(existsSync(join(home, "pitwall.sock"))).toBe(true);
-    expect(await pitwall("status")).toEqual({ jobs: [] });
+    expect(await pitwall("status")).toMatchObject({ jobs: [], toolUpdates: { automatic: false } });
     const replacement = readPid()!;
     expect(replacement).not.toBe(killed);
     expect(alive(replacement)).toBe(true);

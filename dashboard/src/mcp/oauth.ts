@@ -79,7 +79,14 @@ export class OAuth {
   async authorize(request: Request): Promise<Response> {
     const url = new URL(request.url), origin = url.origin;
     const session = await this.options.session(request);
-    if (!session) return page({ title:'Sign in to connect', status:401, body:'<h1>Sign in to Pitwall</h1><p>Open your Pitwall sign-in link in this browser, then return to the connector and try Connect again.</p>' });
+    if (!session) {
+      const signIn = '/device-sign-in?return=' + encodeURIComponent(url.pathname + url.search);
+      return page({
+        title: 'Sign in to connect',
+        status: 401,
+        body: `<h1>Sign in to Pitwall</h1><p><a class="button primary" href="${esc(signIn)}">Sign in with a device</a></p><p>Or open your Pitwall sign-in link in this browser, then return to the connector and try Connect again.</p>`,
+      });
+    }
     this.sql.exec('DELETE FROM mcp_consents WHERE expires <= ?', Date.now());
     if (request.method === 'GET') {
       const parsed = Authorize.safeParse(Object.fromEntries(url.searchParams));

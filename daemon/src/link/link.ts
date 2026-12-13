@@ -1,6 +1,7 @@
+import { dashboardOrigin } from "./origin.ts";
 import { readFileSync } from "node:fs";
 import { z } from "zod";
-import { parseDashboardMessage, type DashboardMessage } from "@pitwall/protocol";
+import { DISMISS_UNTRACKED_FEATURE, PUBLISH_FEATURE, parseDashboardMessage, type DashboardMessage } from "@pitwall/protocol";
 import type { CommandHandler } from "../stream.ts";
 import type { Store } from "../store/store.ts";
 import { openLinkDb, readCredentials } from "./db.ts";
@@ -52,7 +53,7 @@ function parseFrame(data: unknown): DashboardMessage | undefined {
  * the link replays the outbox from there.
  */
 export function startLink({ store, home, dashboardUrl, followStore = false, onError = console.error, onCommand }: LinkOptions): Link {
-  const origin = new URL(dashboardUrl).origin;
+  const origin = dashboardOrigin(dashboardUrl);
   const db = openLinkDb(home);
   const credentials = readCredentials(db);
   if (credentials?.dashboardUrl !== origin) {
@@ -135,7 +136,7 @@ export function startLink({ store, home, dashboardUrl, followStore = false, onEr
     ws.onerror = drop;
   }
 
-  outbox.enqueue({ type: "hello", daemonId: credentials.daemonId, version, workers: store.listWorkers() });
+  outbox.enqueue({ type: "hello", daemonId: credentials.daemonId, version, workers: store.listWorkers(), capabilities: ["claude-browser-login"], features: [PUBLISH_FEATURE, DISMISS_UNTRACKED_FEATURE] });
   // Outbox writes and the source checkpoint commit together. A crash can replay, but cannot skip a write.
   const source = store.sourceId;
   function syncStore() {

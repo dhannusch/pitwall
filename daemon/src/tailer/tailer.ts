@@ -55,16 +55,17 @@ type FileRow = { tracked: true } | { tracked: false; offset: number };
 const Row = z.object({ offset: z.number().nullable() });
 const Value = z.object({ value: z.string() });
 
-// The moves that take an untracked job to the state its log shows. Pitwall cannot stop an untracked
-// run, so a job only ever sits in submitted, working or completed. Any other state is left alone.
+// The moves that take an untracked job to the turn state reported by its log.
 const movesTo: Partial<Record<JobState, Record<Turn, readonly JobMove[]>>> = {
   submitted: { working: ["start"], completed: ["start", "complete"] },
+  idle: { working: ["start"], completed: ["start", "complete"] },
   working: { working: [], completed: ["complete"] },
   completed: { working: ["resume"], completed: [] },
 };
 
 const chunkBytes = 1 << 20;
 const newline = 0x0a;
+const staleMs = 15 * 60 * 1000;
 const day = 24 * 60 * 60 * 1000;
 
 type Line = { offset: number; facts: LineFacts };
@@ -201,12 +202,14 @@ export function openTailer(options: TailerOptions): Tailer {
     const key = fileKey(path);
     let state = store.getJob(job)?.state;
     for await (const { lines, end } of readLines(path, from, format)) {
+      if (store.getJob(job)?.dismissed) return;
       for (const { offset, facts } of lines) {
         const at = facts.at ?? fallbackAt;
         facts.activity.forEach(({ kind, line }, i) =>
           store.appendEvent({ id: EventId.parse(`tail-${key}-${offset}-${i}`), job, at, kind, line }),
         );
-        for (const move of facts.turn === undefined || state === undefined ? [] : (movesTo[state]?.[facts.turn] ?? [])) {
+        const turn = facts.turn ?? (state === "idle" && facts.activity.length > 0 ? "working" : undefined);
+        for (const move of turn === undefined || state === undefined ? [] : (movesTo[state]?.[turn] ?? [])) {
           state = store.updateJob(job, { move }).state;
         }
         if (facts.limits) applyLimits(tool, facts.limits, at);
@@ -239,11 +242,14 @@ export function openTailer(options: TailerOptions): Tailer {
     return row;
   }
 
-  async function visit(path: string, tool: Tool, now: number) {
+  async function visit(path: string, tool: Tool, now: number, recent: Set<JobId>) {
     const session = formats[tool].sessionOf(path);
     if (session === undefined) return;
     const info = await stat(path).catch(() => undefined);
-    if (info === undefined || sizes.get(path) === info.size) return;
+    if (info === undefined) return;
+    const job = jobIdOf(tool, session);
+    if (now - info.mtimeMs < staleMs) recent.add(job);
+    if (sizes.get(path) === info.size || store.getJob(job)?.dismissed) return;
     let row = getFile(path);
     if (row === undefined) {
       if (info.mtimeMs < since) {
@@ -261,12 +267,16 @@ export function openTailer(options: TailerOptions): Tailer {
 
   async function scan() {
     const now = Date.now();
+    const recent = new Set<JobId>();
     for (const tool of Object.keys(formats) as Tool[]) {
       const root = roots[tool];
       if (root === undefined) continue;
       for (const path of await listLogs(root, formats[tool].depth)) {
-        await visit(path, tool, now).catch(onError);
+        await visit(path, tool, now, recent).catch(onError);
       }
+    }
+    for (const job of store.activeUntrackedJobs()) {
+      if (!recent.has(job)) store.updateJob(job, { move: "idle" });
     }
   }
 

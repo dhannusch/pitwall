@@ -1,6 +1,6 @@
 # Running Pitwall from source
 
-The CLI and dashboard are distributed through npm and GitHub Releases. These are developer instructions for running from a checkout. For normal installation, use [the setup flow](INSTALLATION.md). The final test on the real agent computer is P16.
+The CLI and dashboard are distributed through npm and GitHub Releases. These are developer instructions for running from a checkout. For normal installation, use [the setup flow](INSTALLATION.md).
 
 ## Requirements
 
@@ -13,6 +13,8 @@ Read the [security model](../SECURITY.md#security-model) before starting workers
 ## Check the checkout
 
 ```sh
+git clone https://github.com/dhannusch/pitwall.git
+cd pitwall
 npm ci
 npm run typecheck
 npm test
@@ -55,6 +57,49 @@ Replace `~/code/my-app` with an existing Git repository. Pitwall creates a separ
 
 See the [CLI reference](../daemon/CLI.md) for replies, stopping, inbox messages, webhooks, allowed roots and daemon lifecycle. In that reference, substitute `node daemon/src/cli/main.ts` for the future installed `pitwall` command when running from this checkout.
 
+## Wake the hiring bot by webhook (recommended default)
+
+Register a webhook for the hiring bot's agent ID on the worker computer. Use
+the ID passed to `--agent` for CLI jobs or read `requested_by` in the first job's status for a
+connector job. For Grok Bot, create a routine with a webhook trigger. Register
+its URL and signing secret with `pitwall hooks set` and `--secret-file`. Keep the
+secret out of chat and logs.
+
+End the bot's turn after it starts a job. The webhook wakes it when the worker
+finishes, asks a question, or leaves a note. Read the thread or inbox on wake-up.
+Poll the inbox only when the bot cannot receive webhooks. See the
+[webhook commands](../daemon/CLI.md#webhooks).
+
+## Working with GitHub and several projects
+
+Connect GitHub first if workers should push or open pull requests. See [Connect GitHub](INSTALLATION.md#connect-github). The commands below use the installed `pitwall` command. From this checkout, use `node daemon/src/cli/main.ts` instead.
+
+Grant each project folder once, with the owner's approval:
+
+```sh
+pitwall allow ~/code/my-app
+pitwall allow ~/code/my-api
+```
+
+Hiring agents should use the Pitwall MCP connector's `pitwall_run` tool when available. See [Connect the hiring agent](INSTALLATION.md#connect-the-hiring-agent-recommended-default).
+
+For source development or when using the CLI, pick the project with `--dir`:
+
+```sh
+pitwall run "Fix the flaky date test" --worker codex --dir ~/code/my-app
+pitwall run "Add a health check route" --worker claude --dir ~/code/my-api
+```
+
+Each job gets its own branch, `pitwall/<job id>`, in its own worktree. Jobs on the same project do not touch each other's files or your checkout.
+
+To publish a finished job, use one of these:
+
+- Run `pitwall pr <job id>`. The daemon pushes the job's branch to `origin` and opens a pull request with `gh`. Add `--draft`, `--title`, `--body` or `--base` as needed. Running it again is safe.
+- Press **Open PR** on the job page in the dashboard to publish with the default options. Once the pull request is open, the job page links to it.
+- Ask the worker in the task to push and open the pull request itself. Workers in a project job are told how: `git push -u origin HEAD`, then `gh pr create`.
+
+Pitwall never merges. Review each pull request and merge it yourself. See [GitHub access](../SECURITY.md#github-access) and the [`pr` reference](../daemon/CLI.md#pitwall-pr-job).
+
 ## Host your own dashboard
 
 This step creates resources in your Cloudflare account. Review the [Worker configuration](../dashboard/wrangler.jsonc) and choose a unique Worker name before deploying. Follow Cloudflare's current account and billing requirements for Workers and SQLite Durable Objects.
@@ -79,7 +124,26 @@ node daemon/src/cli/main.ts pair https://your-worker.example.workers.dev
 
 Replace the example URL with your actual deployment. The command prints a pairing code and owner page. Sign in, approve that computer, and keep the daemon running. It connects outbound; no inbound daemon port is needed.
 
-Use Loadout to review instructions and permissions. Use Connectors to approve an agent's access to a specific computer and its required scopes. For phone notifications, install the dashboard to the Home Screen on a supported device and allow notifications. Do not share the owner link as a public demo.
+Claude Code defaults to **Read only** and denies tools that need approval. Review [Claude Code permissions](INSTALLATION.md#claude-code-permissions) in each computer's Loadout before upgrading. Saved bypass settings persist. Use Connectors to approve an agent's access to a specific computer and its required scopes. Do not share the owner link as a public demo.
+
+## Put Pitwall on your phone
+
+Open Pitwall as a full-screen app on your phone and get push alerts when jobs finish or fail or a worker's sign-in expires.
+
+1. Open your dashboard's HTTPS address and install the app for your device.
+   - **iPhone or iPad.** In Safari, tap **Share** (under the page menu on some layouts), then **Add to Home Screen**. Turn on **Open as Web App** if shown, then tap **Add**. Web push requires iOS or iPadOS 16.4 or later.
+   - **Android.** In Chrome, open the three-dot menu and choose **Install app** or **Add to Home screen**, then confirm installation. Some versions show **Install and create shortcut** followed by **Install**.
+   - **Desktop.** In Chrome or Edge, click the install icon in the address bar. In Safari on macOS 14 or later, choose **File → Add to Dock**, then click **Add**.
+2. Open the installed app. On iPhone and iPad, the app signs in separately from Safari. If the app asks you to sign in, choose **Sign in with a device**, then **Get sign-in code**.
+3. If you requested a code, use a signed-in device to open **Settings → Devices and sign-in → Approve a device**. Enter the code, choose **Review device**, and check that the code matches before choosing **Approve**. You can also approve from signed-in Safari on the same iPhone or iPad.
+4. In the installed app, open **Settings → Notifications** if the page did not open after sign-in. Choose **Enable notifications** and allow notifications when prompted. Use **Send test notification** to check delivery.
+
+## Start after a restart
+
+Use `node daemon/src/cli/main.ts start` to start the daemon now. For automatic
+startup on the worker computer, follow the [autostart setup](INSTALLATION.md#keep-the-daemon-running-after-a-restart).
+If you run from source, use `node daemon/src/cli/main.ts` in place of `pitwall`
+for service setup. Shell hooks need `pitwall` on the shell's `PATH`.
 
 ## Where data lives
 
@@ -89,12 +153,11 @@ Back up state privately and protect the computer's user account. Do not commit r
 
 ## Current limitations
 
-- Installation passed live checks with a fresh container and an owner-approved isolated Worker. The final real-agent-computer check remains P16.
-- The final smoke test on the real Grok Bot computer is pending P16.
+- Installation passed live checks with a fresh container and an owner-approved isolated Worker. The real Grok Bot computer completed its first Codex job. The Claude job, ask and reply, and phone stop checks remain open in P16.
 - A dashboard data reset restarts Loadout revisions; recovery when the daemon holds a higher revision is not implemented.
 - A job pinning a skill package at the exact moment an apply removes it is not verified.
 - Loadout and the current material have not completed Safari and iPhone review.
 - Worker protocol compatibility can change with CLI updates. No native Windows support has been verified.
-- The owner reports that Grok Bot now supports MCP App cards. Pitwall already offers a card; its rendering in Grok Bot is queued for P16 verification. The text and link fallback passed.
+- Grok Bot rendered the Pitwall job card from a live connector call on December 11, 2026. The card tries to follow the job through the host. If live updates are unavailable, the card keeps its last snapshot and job link. The text and job link fallback passed.
 
 See [HANDOFF.md](HANDOFF.md) for detailed development evidence. Historical review deployments and temporary paths there are development context, not services or credentials for new installations.

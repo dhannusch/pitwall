@@ -4,7 +4,7 @@ import { EventEmitter } from "node:events";
 import { existsSync } from "node:fs";
 import { copyFile, mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join, relative, resolve } from "node:path";
+import { basename, dirname, join, relative, resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { promisify } from "node:util";
 import { z } from "zod";
@@ -16,6 +16,7 @@ import {
   WorkerId,
   type Event,
   type Job,
+  type JobPr,
   type JobResult,
   type JobState,
   type Message,
@@ -23,9 +24,11 @@ import {
   type WorkerLimit,
 } from "@pitwall/protocol";
 import { allowedDir, type Config } from "./config.ts";
+import { joinInstructions, publishGuidance } from "./guidance.ts";
 import { PitwallError, type RequestOf } from "./cli/wire.ts";
 import type { McpServer, Driver, DriverEvent, JobSetup, TurnOutcome } from "./drivers/driver.ts";
-import type { JobChange, Store } from "./store/store.ts";
+import { pruneFolder, requireRunFolder } from "./prune.ts";
+import type { ConnectorCaller, JobChange, Store } from "./store/store.ts";
 import { applyMove, IllegalMove, type JobMove } from "./store/transitions.ts";
 
 export type Tool = Worker["tool"];
@@ -80,7 +83,7 @@ export function pickWorker(workers: readonly Worker[], now: Date): WorkerId {
 // ---- Job folders
 
 /** Where a job's worker runs, and what its changes are measured against. */
-type Folder = { workdir: string; base: string; branch?: string };
+export type Folder = { workdir: string; base: string; branch?: string };
 const FolderFile = z.object({ workdir: z.string(), base: z.string(), branch: z.string().optional() });
 
 /** A job's result without the worker's summary. */
@@ -171,9 +174,11 @@ async function collectChanges({ workdir, base, branch }: Folder): Promise<Change
 }
 
 /**
- * The paths a commit on the job's branch writes in the main repo's git dir. Codex's workspace-write
+ * The paths a commit and a push of the job's branch write in the main repo's git dir. Codex's workspace-write
  * sandbox keeps every .git directory read-only, even one listed as a writable root, and a worktree's git
- * dir lives in the main repo, so without these a Codex worker cannot commit. Hooks and config stay read-only.
+ * dir lives in the main repo, so without these a Codex worker cannot commit. A push updates the remote-tracking
+ * ref and its reflog, so those folders are made for each remote when missing. Hooks and config stay read-only,
+ * so `git push -u` pushes but cannot record the upstream.
  */
 async function gitWritableRoots({ workdir, branch }: Folder): Promise<string[]> {
   if (branch === undefined) return [];
@@ -181,9 +186,41 @@ async function gitWritableRoots({ workdir, branch }: Folder): Promise<string[]> 
   const [gitDir, common] = out.trim().split("\n");
   if (gitDir === undefined || common === undefined) return [];
   const refDir = join(...branch.split("/").slice(0, -1));
-  return [gitDir, join(common, "objects"), join(common, "refs", "heads", refDir), join(common, "logs", "refs", "heads", refDir)].filter(
-    (path) => existsSync(path),
-  );
+  const remotes = (await git(workdir, ["remote"])).split("\n").filter((name) => name !== "");
+  const tracking = remotes.flatMap((remote) => [join(common, "refs", "remotes", remote, refDir), join(common, "logs", "refs", "remotes", remote, refDir)]);
+  await Promise.all(tracking.map((path) => mkdir(path, { recursive: true })));
+  return [
+    gitDir,
+    join(common, "objects"),
+    join(common, "refs", "heads", refDir),
+    join(common, "logs", "refs", "heads", refDir),
+    ...tracking,
+  ].filter((path) => existsSync(path));
+}
+
+/** The daemon's publishing guidance for a job on a branch, naming the main repo the worktree belongs to. */
+async function folderGuidance({ workdir, branch }: Folder): Promise<string | undefined> {
+  if (branch === undefined) return undefined;
+  const common = (await git(workdir, ["rev-parse", "--path-format=absolute", "--git-common-dir"])).trim();
+  return publishGuidance(branch, basename(common) === ".git" ? dirname(common) : common);
+}
+
+/**
+ * The setup for one run: the pinned setup, with its instructions replaced by `<jobs>/<id>/instructions.md`.
+ * That file holds the loadout's instructions and then the daemon's guidance. It sits outside the worktree
+ * and is rewritten on every start and resume, so the pin stays as it was. With neither text, it is removed.
+ */
+async function runSetup(jobDir: string, setup: JobSetup, folder: Folder | undefined): Promise<JobSetup> {
+  const { instructions: pinned, ...rest } = setup;
+  const text = joinInstructions(pinned?.text, folder ? await folderGuidance(folder) : undefined);
+  const file = join(jobDir, "instructions.md");
+  if (text === undefined) {
+    await rm(file, { force: true });
+    return rest;
+  }
+  await writeFile(`${file}.tmp`, text);
+  await rename(`${file}.tmp`, file);
+  return { ...rest, instructions: { file, text } };
 }
 
 // ---- The reducer: what each step of a run writes
@@ -206,7 +243,6 @@ export type TurnLogin = "rejected" | "valid";
 
 export type Effect =
   | { kind: "event"; event: Event }
-  | { kind: "message"; message: Message }
   | { kind: "limits"; worker: WorkerId; limits: readonly WorkerLimit[] }
   | { kind: "job"; change: JobChange }
   | { kind: "run"; next: RunNext }
@@ -260,11 +296,9 @@ const rules: { [T in JobInput["type"]]: Rule<Extract<JobInput, { type: T }>> } =
     const move = legal(job, outcomeMoves[outcome]);
     // A refused login fails the job with a reason the hiring agent can act on. The tool's own words stay in the events.
     const summary = loginRefused ? signInAgain(ctx.tool) : text;
-    const result: Message = { id: MessageId.parse(ctx.newId()), job: job.id, from: { worker: job.id }, kind: "result", body: summary, at: ctx.now };
     const login: TurnLogin | undefined = loginRefused ? "rejected" : outcome === "completed" ? "valid" : undefined;
     return [
       { kind: "job", change: { move, result: { summary, ...changes } } },
-      ...(summary ? [{ kind: "message", message: result } as const] : []),
       ...(login ? [{ kind: "login", reading: login } as const] : []),
       { kind: "run", next: job.state === "input-required" && outcome === "completed" ? "idle" : runAfter(move ? applyMove(job, move) : job.state) },
     ];
@@ -339,6 +373,9 @@ export class Jobs {
   readonly #idleCloseMs: number;
   readonly #log: (line: string) => void;
   readonly #runs = new Map<JobId, Run>();
+  readonly #closing = new Map<JobId, number>();
+  readonly #maintenance = new Map<Tool, Promise<void>>();
+  readonly #pruning = new Set<JobId>();
   readonly #folders = new Map<JobId, Folder | undefined>();
   readonly #changed = new EventEmitter().setMaxListeners(0);
 
@@ -361,6 +398,17 @@ export class Jobs {
     await Promise.all([...this.#runs].map(([id, run]) => this.#retire(id, run)));
   }
 
+  /** Reserve a tool only after every managed process using it has closed. */
+  reserveTool(tool: Tool, work: () => Promise<void>): Promise<void> | undefined {
+    if (this.#maintenance.has(tool)) return undefined;
+    for (const id of [...this.#runs.keys(), ...this.#closing.keys()]) {
+      if (this.#toolOf(this.get(id)) === tool) return undefined;
+    }
+    const reserved = Promise.resolve().then(work).finally(() => this.#maintenance.delete(tool));
+    this.#maintenance.set(tool, reserved);
+    return reserved;
+  }
+
   requireInput(id: string): void { this.#update(this.get(id).id, { move: "ask" }); }
 
   acceptAnswer(id: string): void {
@@ -371,6 +419,7 @@ export class Jobs {
 
   async answerInput(id: string, text?: string): Promise<Job> {
     const job = this.get(id);
+    this.requireRunFolder(job.id);
     this.acceptAnswer(id);
     if (text !== undefined) await this.#deliver(job.id, text);
     return this.get(id);
@@ -400,20 +449,21 @@ export class Jobs {
     }
   }
 
-  async run({ task, worker, dir, agent, parent }: RequestOf<"run">): Promise<Job> {
+  async run({ task, title, worker, dir, agent, parent }: RequestOf<"run">, connector?: string): Promise<Job> {
     if (parent !== undefined) this.get(parent);
     const allowed = dir === undefined ? undefined : allowedDir(dir, this.#config().roots, this.#dataHome);
     const workerId = worker === "auto" ? pickWorker(this.#store.listWorkers(), this.#now()) : WorkerId.parse(worker);
     const id = JobId.parse(`job-${randomBytes(4).toString("hex")}`);
     const folder = await prepareFolder(this.#jobsDir, id, allowed);
     this.#folders.set(id, folder);
-    const job = this.#store.createJob({ id, requestedBy: AgentId.parse(agent), worker: workerId, parent: parent === undefined ? undefined : JobId.parse(parent), task, dir: folder.workdir });
+    const job = this.#store.createJob({ id, requestedBy: AgentId.parse(agent), worker: workerId, parent: parent === undefined ? undefined : JobId.parse(parent), ...(title === undefined ? {} : { title: title.replace(/\s+/g, " ").trim() }), task, dir: folder.workdir }, connector);
     this.#launch(job, task, undefined);
     return job;
   }
 
   async reply({ job: id, text, agent, messageId }: RequestOf<"reply">): Promise<Job> {
     const job = this.get(id);
+    this.requireRunFolder(job.id);
     if (messageId !== undefined) {
       const old = this.#store.getMessage(messageId);
       if (old) {
@@ -430,10 +480,10 @@ export class Jobs {
     return this.get(id);
   }
 
-  /** Interrupts the turn, then cancels the job. A job that is not running is returned as it is. */
+  /** Dismisses external sessions. For a running Pitwall job, interrupts and cancels the turn. */
   async stop(id: string): Promise<Job> {
     const job = this.get(id);
-    if (job.untracked) throw closed(job);
+    if (job.untracked) return job.dismissed ? job : this.#store.updateJob(job.id, { dismissed: true });
     const run = this.#runs.get(job.id);
     const driver = run && runningStates.includes(job.state)
       ? run.instance ?? await Promise.race([run.driver.catch(() => undefined), sleep(STOP_GRACE_MS).then(() => undefined)])
@@ -468,23 +518,81 @@ export class Jobs {
     });
   }
 
-  get(id: string): Job {
-    const job = this.#store.getJob(JobId.parse(id));
+  get(id: string, caller?: ConnectorCaller): Job {
+    const job = this.#store.getJob(JobId.parse(id), caller);
     if (!job) throw new PitwallError("job_not_found", `no job ${id}`);
     return job;
   }
 
   /** Every job, newest first. */
-  list(): Job[] {
-    return this.#store.listJobs().reverse();
+  list(caller?: ConnectorCaller): Job[] {
+    return this.#store.listJobs(caller).reverse();
   }
 
   lastActivity(id: JobId): Event | undefined {
     return this.#store.listEvents(id).at(-1);
   }
 
+  requireRunFolder(id: JobId): void {
+    if (this.#pruning.has(id)) throw new PitwallError("folder_pruned", "this job's working folder is being pruned; start a new job");
+    if (/^job-[a-f0-9]{8}$/.test(id)) requireRunFolder(join(this.#jobsDir, id));
+  }
+
+  async prune(options: RequestOf<"prune">) {
+    const targets = options.jobs.length ? [...new Set(options.jobs)] : this.list().map((job) => job.id);
+    const removed: { jobId: JobId; branch: string | null; deletedBranch: boolean }[] = [];
+    const skipped: { jobId: string; reason: string }[] = [];
+    const now = this.#now();
+    for (const id of targets) {
+      const job = this.#store.getJob(JobId.parse(id));
+      if (!job) {
+        skipped.push({ jobId: id, reason: "not_found" });
+        continue;
+      }
+      if (runningStates.includes(job.state) || this.#runs.has(job.id) || this.#closing.has(job.id)) {
+        skipped.push({ jobId: id, reason: "job has a live run" });
+        continue;
+      }
+      if (job.untracked || !/^job-[a-f0-9]{8}$/.test(job.id)) {
+        skipped.push({ jobId: id, reason: "no managed job folder" });
+        continue;
+      }
+      if (this.#pruning.has(job.id)) {
+        skipped.push({ jobId: id, reason: "prune already in progress" });
+        continue;
+      }
+      if (options.yes) this.#pruning.add(job.id);
+      try {
+        const outcome = await pruneFolder({
+          id: job.id,
+          root: join(this.#jobsDir, job.id),
+          folder: () => this.#folder(job.id),
+          newestEvent: () => this.#store.newestEventTime(job.id),
+          now,
+          options,
+        });
+        if ("reason" in outcome) skipped.push({ jobId: id, reason: outcome.reason });
+        else removed.push({ jobId: job.id, ...outcome });
+      } finally {
+        if (options.yes) this.#pruning.delete(job.id);
+      }
+    }
+    return { dryRun: !options.yes, removed, skipped };
+  }
+
   async branch(id: JobId): Promise<string | undefined> {
     return (await this.#folder(id))?.branch;
+  }
+
+  /** The job's folder, or undefined for an untracked job or one whose folder record is gone. */
+  folder(id: JobId): Promise<Folder | undefined> {
+    return this.#folder(id);
+  }
+
+  /** Saves the pull request opened for the job's branch. Saving the same one again writes nothing new. */
+  recordPr(id: JobId, pr: JobPr): Job {
+    this.#update(id, { pr });
+    return this.get(id);
   }
 
   workers(): Worker[] {
@@ -530,9 +638,12 @@ export class Jobs {
   }
 
   async #start(run: Run, job: Job, task: string, sessionId: string | undefined): Promise<Driver> {
+    this.requireRunFolder(job.id);
     const tool = this.#toolOf(job);
+    await this.#maintenance.get(tool)?.catch(() => {});
     const folder = await this.#folder(job.id);
-    const setup = await this.#setup(job, tool, join(this.#jobsDir, job.id));
+    const jobDir = join(this.#jobsDir, job.id);
+    const setup = await runSetup(jobDir, await this.#setup(job, tool, jobDir), folder);
     const driver = this.#drivers(tool, { writableRoots: folder ? await gitWritableRoots(folder) : [] });
     if (this.#runs.get(job.id) !== run) throw new Error("job retired before driver start");
     run.instance = driver;
@@ -575,9 +686,6 @@ export class Jobs {
         case "event":
           this.#store.appendEvent(effect.event);
           break;
-        case "message":
-          this.#store.appendMessage(effect.message);
-          break;
         case "limits":
           this.#mergeLimits(effect.worker, effect.limits);
           break;
@@ -603,13 +711,27 @@ export class Jobs {
   #retire(id: JobId, run: Run): Promise<void> {
     clearTimeout(run.idle);
     if (this.#runs.get(id) === run) this.#runs.delete(id);
+    this.#closing.set(id, (this.#closing.get(id) ?? 0) + 1);
     this.#changed.emit(id);
     const closing = run.instance ? run.instance.close() : run.driver.then((driver) => driver.close(), () => undefined);
-    return closing.catch((error) => this.#log(`job ${id}: close failed: ${message(error)}`));
+    return closing.catch((error) => this.#log(`job ${id}: close failed: ${message(error)}`)).finally(() => {
+      const count = this.#closing.get(id) ?? 1;
+      if (count === 1) this.#closing.delete(id);
+      else this.#closing.set(id, count - 1);
+    });
   }
 
   #update(id: JobId, change: JobChange): void {
-    this.#store.updateJob(id, change);
+    this.#store.transaction(() => {
+      const previous = this.get(id);
+      const job = this.#store.updateJob(id, change);
+      if (job.state === previous.state || !(job.state === "completed" || job.state === "failed" || job.state === "canceled")) return;
+      const summary = change.result?.summary;
+      this.#store.appendMessage({
+        id: MessageId.parse(randomUUID()), job: id, from: { worker: id }, kind: "result",
+        body: summary?.trim() ? summary : `Job ${job.state}.`, at: this.#now(),
+      });
+    });
     this.#changed.emit(id);
   }
 

@@ -1,10 +1,10 @@
 import { settingsPage } from './ui/material/settings.ts';
-import { AccessStart, AccessClaim, AccessReview, AccessApprove, AccessRecover, AccessLink, AccessRevoke } from '@pitwall/protocol';
+import { ClaudeCompletion, AccessStart, AccessClaim, AccessReview, AccessApprove, AccessRecover, AccessLink, AccessRevoke } from '@pitwall/protocol';
 import * as accessUi from './ui/access/index.ts';
 import { IDLE } from './access/store.ts';
 import { loginPage, loginFragment, LoginCommand } from "./ui/logins/index.ts";
 import { z } from "zod";
-import { PushLookup, PushRegistration, Resolution } from "@pitwall/protocol";
+import { DaemonId, PushLookup, PushRegistration, Resolution, ToolUpdateAction } from "@pitwall/protocol";
 import { notificationPage, pwaAsset } from "./ui/pwa/index.ts";
 import { fontAsset } from "./ui/material/shell.ts";
 import { Owner, type Approval, type Env } from "./owner.ts";
@@ -101,7 +101,7 @@ async function route(request: Request, env: Env, adminKey: string): Promise<Resp
     return new Response(null, { status: 303, headers: { location: signed.recovered ? "/devices?recovered=1" : "/", "set-cookie": sessionCookie(url, signed.session), "cache-control": "no-store" } });
   }
   if (method === 'GET' && path === '/recover') return accessUi.recoveryPage();
-  if (method === 'GET' && path === '/device-sign-in') return accessUi.deviceSignIn();
+  if (method === 'GET' && path === '/device-sign-in') return accessUi.deviceSignIn(false, url);
   if (method === 'GET' && path === '/sign-in-expired') return accessUi.expired();
   if (path.startsWith('/api/access/')) return accessApi(request,url,owner,adminKey);
   if (path === "/auth/sign-out" && method === "POST") {
@@ -131,7 +131,7 @@ async function route(request: Request, env: Env, adminKey: string): Promise<Resp
     if (!signedIn) return path === "/" ? accessUi.signedOut() : json({ error: "Sign in first." }, 401);
     return floorResponse(await owner.floorState(), path === "/api/floor");
   }
-  if (["/job", "/api/job/view", "/api/job/stop", "/api/job/transcript"].includes(path)) {
+  if (["/job", "/api/job/view", "/api/job/stop", "/api/job/publish", "/api/job/transcript"].includes(path)) {
     if (!signedIn || session === null) return path === "/job" ? accessUi.signedOut() : json({ error: "Sign in first." }, 401);
     const daemon = url.searchParams.get("daemon");
     const job = url.searchParams.get("job");
@@ -140,6 +140,11 @@ async function route(request: Request, env: Env, adminKey: string): Promise<Resp
       if (!sameOrigin(request)) return json({ error: "Bad origin" }, 403);
       const result = await owner.stopJob(daemon, job);
       return json(result.error ? { error: result.error } : { ok: true }, result.status);
+    }
+    if (path === "/api/job/publish" && method === "POST") {
+      if (!sameOrigin(request)) return json({ error: "Bad origin" }, 403);
+      const result = await owner.publishJob(daemon, job);
+      return json(result.error ? { error: result.error } : { ok: true, ...(result.pr ? { pr: result.pr } : {}) }, result.status);
     }
     if (path === "/api/job/transcript" && method === "GET") {
       if (!sameOrigin(request)) return json({ error: "Bad origin" }, 403);
@@ -169,6 +174,18 @@ async function route(request: Request, env: Env, adminKey: string): Promise<Resp
     const { daemon, tool, action, flow } = parsed.data;
     const result = await owner.loginCommand(daemon, tool, action, flow);
     return json(result.error ? { error: result.error } : { ok: true }, result.status);
+  }
+  if (path === "/api/logins/claude/complete") {
+    if (!signedIn || !session) return json({error:"Sign in first."},401);
+    if (method !== "POST") return json({error:"Method not allowed"},405);
+    if (!sameOrigin(request)) return json({error:"Bad origin"},403);
+    const body = await readJson(request,8192);
+    if ("refused" in body) return body.refused;
+    const parsed = ClaudeCompletion.safeParse(body.raw);
+    if (!parsed.success) return json({error:"Send only an encrypted sign-in code."},400);
+    const {daemon,flow,envelope} = parsed.data;
+    const result = await owner.completeClaude(daemon,flow,envelope,session);
+    return json(result.error ? {error:result.error} : {ok:true},result.status);
   }
   if (path === "/notifications" && method === "GET") return signedIn ? notificationPage() : accessUi.signedOut();
   if (path === "/loadout" && method === "GET") {
@@ -236,6 +253,12 @@ async function loadoutApi(request: Request, url: URL, owner: DurableObjectStub<O
   if (!sameOrigin(request)) return json({ error: "Bad origin" }, 403);
   const body = await readJson(request, LOADOUT_BODY_LIMIT);
   if ("refused" in body) return body.refused;
+  if (path === "/api/loadout/tool-update") {
+    const parsed = z.strictObject({ daemon: DaemonId, command: ToolUpdateAction }).safeParse(body.raw);
+    if (!parsed.success) return json({ error: "Invalid tool update request." }, 400);
+    const result = await owner.toolUpdate(parsed.data.daemon, parsed.data.command);
+    return json(result.error ? { error: result.error } : { ok: true }, result.status);
+  }
   if (path === "/api/loadout/view") {
     const parsed = ViewRequest.safeParse(body.raw);
     if (!parsed.success) return json({ error: firstIssue(parsed.error) }, 400);

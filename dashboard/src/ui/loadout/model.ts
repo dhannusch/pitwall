@@ -55,6 +55,8 @@ export const LoadoutState = z.object({
   saved: z.object({ loadout: Loadout, restore: z.array(ItemKey), savedAt: z.number() }).nullable(),
   status: LoadoutStatus.nullable(),
   running: z.int().nonnegative(),
+  /** Running Pitwall jobs per tool. A tool update waits for these. */
+  busy: z.partialRecord(Tool, z.int().nonnegative()).default({}),
 });
 export type LoadoutState = z.infer<typeof LoadoutState>;
 
@@ -179,7 +181,8 @@ export type LoadoutView = {
   groups: Group[];
   instructions: string;
   changed: boolean;
-  bar: { scope: string; label: string; disabled: boolean; busy: boolean };
+  /** `shown` is false when there is nothing to save or apply, so the bar never covers the page for nothing. */
+  bar: { scope: string; label: string; disabled: boolean; busy: boolean; shown: boolean };
   draft: Draft;
 };
 
@@ -193,7 +196,7 @@ const serverFlags: Record<Tool, string> = { claude: "--mcp-config, per job", cod
 export const permissions = {
   claude: {
     bypass: { label: "Bypass permissions", detail: "Any tool runs without asking. No sandbox." },
-    "read-only": { label: "Read only", detail: "Reads and searches. Claude Code refuses edits and commands." },
+    "read-only": { label: "Read only", detail: "Permission checks on. Claude Code denies tools that need approval." },
   },
   codex: {
     "workspace-write": { label: "Workspace write", detail: "Edits and commands in the job folder and its git folders." },
@@ -432,13 +435,14 @@ export function viewLoadout(input: LoadoutInput): LoadoutView {
   }
   const changed = groups.some((g) => g.rows.some((r) => r.change !== null)) || draft.restore.length > 0;
   const progress = status?.progress;
+  const pending = changed || counts.install > 0;
   const bar = !computer.connected
-    ? { scope: `${computer.name} is offline. You can save when it reconnects.`, label: "Save and apply", disabled: true, busy: false }
+    ? { scope: `${computer.name} is offline. You can save when it reconnects.`, label: "Save and apply", disabled: true, busy: false, shown: changed }
     : applying
-      ? { scope: scopeLine(input.running), label: progress ? `Applying ${progress.done} of ${progress.total}` : "Applying", disabled: true, busy: true }
-      : changed || counts.install > 0
-        ? { scope: scopeLine(input.running), label: "Save and apply", disabled: false, busy: false }
-        : { scope: scopeLine(input.running), label: "Up to date", disabled: true, busy: false };
+      ? { scope: scopeLine(input.running), label: progress ? `Applying ${progress.done} of ${progress.total}` : "Applying", disabled: true, busy: true, shown: true }
+      : pending
+        ? { scope: scopeLine(input.running), label: "Save and apply", disabled: false, busy: false, shown: true }
+        : { scope: scopeLine(input.running), label: "Up to date", disabled: true, busy: false, shown: false };
 
   const notices: LoadoutView["notices"] = [];
   if (!computer.connected) notices.push({ tone: "warn", text: `${computer.name} is offline. Showing what it last reported.` });

@@ -1,12 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { LoginFlow, UserCode, VerificationUrl, parseDaemonMessage, parseDashboardMessage } from "./index.ts";
+import { ClaudeApprovalUrl, ClaudeCompletion, LoginFlow, UserCode, VerificationUrl, parseDaemonMessage, parseDashboardMessage } from "./index.ts";
 
 const id = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee";
 const at = "2026-12-04T15:30:00.000Z";
 const waiting = { state: "waiting", id, at, url: "https://auth.openai.com/codex/device", code: "J1Q7-EWUDN", expiresAt: "2026-12-04T15:45:00.000Z" };
 
 describe("UserCode", () => {
-  it.each(["J1Q7-EWUDN", "J1NQ-5D79I", "ABCD-EFGH", "ABCDEF-123456"])("accepts the device code %s", (code) => {
+  it.each(["J1Q7-EWUDN", "J1NQ-5D79I", "ABCD-EFGH", "ABCDEF-123456", "ABCD-1234", "3F2A-9C1B"])("accepts the device code %s", (code) => {
     expect(UserCode.safeParse(code).success).toBe(true);
   });
 
@@ -26,7 +26,14 @@ describe("UserCode", () => {
 describe("VerificationUrl", () => {
   it("accepts only the listed pages, exactly", () => {
     expect(VerificationUrl.safeParse("https://auth.openai.com/codex/device").success).toBe(true);
+    expect(VerificationUrl.safeParse("https://github.com/login/device").success).toBe(true);
     for (const url of [
+      "http://github.com/login/device",
+      "https://github.com/login/device/",
+      "https://github.com/login/device?user_code=ABCD-1234",
+      "https://github.com.evil.example/login/device",
+      "https://gist.github.com/login/device",
+      "https://github.com/login/oauth/authorize",
       "http://auth.openai.com/codex/device",
       "https://auth.openai.com/codex/device?code=J1Q7-EWUDN",
       "https://auth.openai.com/codex/device/",
@@ -37,6 +44,12 @@ describe("VerificationUrl", () => {
 });
 
 describe("LoginFlow", () => {
+  it("restricts browser approval pages and never accepts a plaintext completion request",()=>{
+    for(const url of ['https://claude.ai/oauth/authorize?code=true','https://claude.com/cai/oauth/authorize?code=true'])expect(ClaudeApprovalUrl.safeParse(url).success).toBe(true);
+    for(const url of ['http://claude.ai/oauth/authorize','https://claude.ai.evil.test/oauth/authorize','https://owner@claude.ai/oauth/authorize','https://claude.ai/oauth/authorize#code','https://claude.ai/oauth/authorize\n'])expect(ClaudeApprovalUrl.safeParse(url).success).toBe(false);
+    expect(ClaudeCompletion.safeParse({daemon:'computer',flow:id,code:'a-private-code'}).success).toBe(false);
+    expect(parseDaemonMessage({type:'login.flow',seq:1,tool:'codex',flow:{state:'browser',id,at,url:'https://claude.ai/oauth/authorize',publicKey:'A'.repeat(87),expiresAt:at}}).ok).toBe(false);
+  });
   it("carries a URL and code only while waiting", () => {
     expect(LoginFlow.parse(waiting)).toMatchObject({ state: "waiting", code: "J1Q7-EWUDN" });
     // Extra fields on a finished flow are dropped, so a stray code never survives a parse.

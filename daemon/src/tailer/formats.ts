@@ -6,7 +6,7 @@ import { toLimits } from "../drivers/codex.ts";
 
 export type Tool = "claude" | "codex";
 
-/** The two states a log can put an untracked job in. A turn is running, or the session is idle. */
+/** The turn states explicitly reported by the session log. */
 export type Turn = "working" | "completed";
 
 export type Activity = Pick<Event, "kind" | "line">;
@@ -79,7 +79,7 @@ function readClaudeUser(line: ClaudeLine): Partial<LineFacts> {
   const text = userText(line)?.trim();
   if (!text || text.startsWith(commandOutput)) return {};
   if (text.startsWith(interrupted)) return { turn: "completed", activity: [{ kind: "message", line: "interrupted" }] };
-  return { prompt: text, activity: [{ kind: "message", line: `user: ${clip(text)}` }] };
+  return { prompt: text, turn: "working", activity: [{ kind: "message", line: `user: ${clip(text)}` }] };
 }
 
 function readClaudeAssistant(line: ClaudeLine, raw: unknown, at: Date): Partial<LineFacts> {

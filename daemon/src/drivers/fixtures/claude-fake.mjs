@@ -9,6 +9,10 @@ const write = (stream, text) => new Promise((resolve) => stream.write(text, reso
 for await (const line of createInterface({ input: process.stdin })) {
   const { type, message } = JSON.parse(line);
   if (type !== "user") continue;
+  if (message.content === "credential-source") {
+    await write(process.stdout, JSON.stringify({type:"result",subtype:"success",is_error:false,result:process.env.CLAUDE_CODE_OAUTH_TOKEN ? "environment" : "saved",num_turns:1})+"\n");
+    continue;
+  }
   if (message.content === "crash") {
     const init = { type: "system", subtype: "init", session_id: "crash-session", model: "fake", mcp_servers: [] };
     await write(process.stdout, `${JSON.stringify(init)}\n`);

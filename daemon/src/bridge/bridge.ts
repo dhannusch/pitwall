@@ -104,6 +104,7 @@ export class Bridge {
 
   async reply(request: RequestOf<"reply">): Promise<Job> {
     const job = this.jobs.get(request.job);
+    this.jobs.requireRunFolder(job.id);
     if (job.untracked || ["canceled", "failed"].includes(job.state)) throw new PitwallError("job_closed", "the job is closed");
     if (request.messageId) {
       const old = this.store.getMessage(request.messageId);
@@ -153,8 +154,8 @@ export class Bridge {
     }
   }
 
-  inbox(agent: string, after: number) {
-    const rows = this.store.database.prepare("SELECT messages.rowid AS cursor, messages.data FROM messages JOIN jobs ON jobs.id = messages.job WHERE jobs.data ->> '$.requestedBy' = ? AND messages.rowid > ? ORDER BY messages.rowid LIMIT 100").all(agent, after);
+  inbox(agent: string, after: number, connector?: string) {
+    const rows = this.store.database.prepare("SELECT messages.rowid AS cursor, messages.data FROM messages JOIN job_access ON job_access.id = messages.job WHERE agent = ? AND (? IS NULL OR connector IS NULL OR connector = ?) AND messages.rowid > ? ORDER BY messages.rowid LIMIT 100").all(agent, connector ?? null, connector ?? null, after);
     const parsed = rows.map((raw) => z.object({ cursor: z.number(), data: z.string() }).parse(raw));
     return { messages: parsed.map((row) => messageView(this.decodeMessage(row.data))), cursor: parsed.at(-1)?.cursor ?? after };
   }

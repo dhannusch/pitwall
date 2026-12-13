@@ -17,7 +17,7 @@ export const unknownProbe: ToolProbe = { version: null, model: null, effort: nul
 const capital = (value: string) => value.charAt(0).toUpperCase() + value.slice(1);
 const firstPart = (text: string) => text.split(" · ")[0]!.trim();
 
-async function version(bin: string, signal: AbortSignal): Promise<string | null> {
+export async function version(bin: string, signal: AbortSignal): Promise<string | null> {
   try {
     const { stdout } = await exec(bin, ["--version"], { timeout: TIMEOUT_MS, signal, env: workerEnv(process.env, []) });
     return /\d+\.\d+\.\d+\S*/.exec(stdout)?.[0] ?? null;

@@ -1,10 +1,14 @@
+import { dashboardHint, dashboardOrigin } from "../link/origin.ts";
+import { AgentId, JobTitle, TITLE_LIMIT } from "@pitwall/protocol";
 import { resolve } from "node:path";
 import { parseArgs, type ParseArgsOptionsConfig } from "node:util";
 import { expandHome } from "../config.ts";
+import type { AutostartCommand } from "./autostart.ts";
+import type { HooksCommand } from "./hooks.ts";
 import { helpFor } from "./help.ts";
-import { PitwallError, WorkerChoice, type Request } from "./wire.ts";
+import { BaseBranch, PitwallError, PruneAge, WorkerChoice, type Request } from "./wire.ts";
 
-export type Command = { kind: "init"; dashboardUrl: string; worker: "auto" | "claude" | "codex" } | { kind: "help"; text: string } | { kind: "daemon" } | { kind: "pair"; dashboardUrl: string } | { kind: "call"; request: Request };
+export type Command = { kind: "init"; dashboardUrl: string; worker: "auto" | "claude" | "codex" } | { kind: "help"; text: string } | { kind: "daemon" } | { kind: "start" } | AutostartCommand | HooksCommand | { kind: "pair"; dashboardUrl: string } | { kind: "call"; request: Request };
 
 export type ArgsContext = {
   cwd: string;
@@ -53,11 +57,8 @@ const specs: Record<string, Spec> = {
       const worker = WorkerChoice.safeParse(values.worker);
       if (!worker.success || positionals.length !== 1) throw bad("init needs one dashboard URL and --worker auto, claude or codex");
       try {
-        const url = new URL(positionals[0]!);
-        if (url.username || url.password || url.search || url.hash || url.pathname !== "/" ||
-          !(url.protocol === "https:" || (url.protocol === "http:" && ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname)))) throw new Error();
-        return { kind: "init", dashboardUrl: url.origin, worker: worker.data };
-      } catch { throw bad("init needs an HTTPS dashboard origin, or HTTP on localhost, without credentials or extra paths"); }
+        return { kind: "init", dashboardUrl: dashboardOrigin(positionals[0]!, false), worker: worker.data };
+      } catch { throw bad(`${dashboardHint} For init, omit paths, queries and fragments.`); }
     },
   },
   run: {
@@ -69,15 +70,19 @@ const specs: Record<string, Spec> = {
       wait: { type: "boolean" },
       timeout: { type: "string" },
       agent: { type: "string" },
+      title: { type: "string" },
     },
     build: (values, positionals, ctx) => {
       if (values.detach && values.wait) throw bad("--detach and --wait cannot be used together");
       const worker = WorkerChoice.safeParse(values.worker);
       if (!worker.success) throw bad(`--worker must be auto, claude or codex, not ${String(values.worker)}`);
       const dir = string(values, "dir");
+      const title = string(values, "title");
+      if (title !== undefined && !JobTitle.safeParse(title).success) throw bad(`--title needs 1 to ${TITLE_LIMIT} characters`);
       return call({
         op: "run",
         task: text(positionals, "task", ctx),
+        ...(title === undefined ? {} : { title }),
         worker: worker.data,
         dir: dir === undefined ? undefined : resolve(ctx.cwd, expandHome(dir)),
         agent: agent(values, ctx),
@@ -102,6 +107,34 @@ const specs: Record<string, Spec> = {
     },
   },
   stop: { options: {}, build: (_, positionals) => call({ op: "stop", job: jobArg(positionals, "stop") }) },
+  pr: {
+    options: { title: { type: "string" }, body: { type: "string" }, base: { type: "string" }, draft: { type: "boolean" } },
+    build: (values, positionals, ctx) => {
+      const job = jobArg(positionals, "pr");
+      const title = string(values, "title");
+      const body = string(values, "body");
+      const base = string(values, "base");
+      if (title !== undefined && (!title.trim() || title.length > 256)) throw bad("--title needs 1 to 256 characters");
+      if (base !== undefined && !BaseBranch.safeParse(base).success) throw bad("--base needs a branch name without spaces that does not start with -");
+      const bodyText = body === "-" ? ctx.stdin() : body;
+      if (bodyText !== undefined && bodyText.length > 65536) throw bad("--body is longer than 65536 characters");
+      return call({
+        op: "pr", job, draft: values.draft === true,
+        ...(title === undefined ? {} : { title }),
+        ...(bodyText === undefined ? {} : { body: bodyText }),
+        ...(base === undefined ? {} : { base }),
+      });
+    },
+  },
+  prune: {
+    options: { "older-than": { type: "string" }, yes: { type: "boolean" }, force: { type: "boolean" }, agent: { type: "string" } },
+    build: (values, jobs, ctx) => {
+      const raw = string(values, "older-than") ?? "1";
+      const age = PruneAge.safeParse(Number(raw));
+      if (!raw.trim() || !age.success) throw bad("--older-than needs a nonnegative number of days");
+      return call({ op: "prune", jobs, olderThan: age.data, yes: values.yes === true, force: values.force === true, agent: agent(values, ctx) });
+    },
+  },
   usage: {
     options: {},
     build: (_, positionals) => {
@@ -138,10 +171,48 @@ const specs: Record<string, Spec> = {
     build: (_, positionals) => {
       if (positionals.length !== 1) throw bad("pair takes exactly one dashboard URL");
       try {
-        const url = new URL(positionals[0]!);
-        if (!["http:", "https:"].includes(url.protocol) || url.username || url.password) throw bad("pair needs an HTTP or HTTPS dashboard URL");
-        return { kind: "pair", dashboardUrl: url.origin };
-      } catch { throw bad("pair needs an HTTP or HTTPS dashboard URL"); }
+        return { kind: "pair", dashboardUrl: dashboardOrigin(positionals[0]!) };
+      } catch { throw bad(dashboardHint); }
+    },
+  },
+  start: {
+    options: {},
+    build: (_, positionals) => {
+      if (positionals.length) throw bad("start takes no arguments");
+      return { kind: "start" };
+    },
+  },
+  autostart: {
+    options: { "shell-hook": { type: "boolean" } },
+    build: (values, positionals) => {
+      const [action = "status"] = positionals;
+      if (positionals.length > 1 || (action !== "status" && action !== "install" && action !== "remove")) {
+        throw bad("autostart takes status, install or remove");
+      }
+      return { kind: "autostart", action, shellHook: values["shell-hook"] === true };
+    },
+  },
+  hooks: {
+    options: { url: { type: "string" }, "secret-file": { type: "string" }, "secret-stdin": { type: "boolean" } },
+    build: (values, [action, agent, ...extra], ctx) => {
+      const hasOptions = Object.keys(values).length > 0;
+      if (action === "list" && agent === undefined && !hasOptions) return { kind: "hooks", action };
+      const id = AgentId.safeParse(agent);
+      if (extra.length || !id.success || !id.data.trim()) throw bad("use hooks set <agent>, hooks remove <agent>, or hooks list");
+      if (action === "remove" && !hasOptions) return { kind: "hooks", action, agent: id.data };
+      const file = string(values, "secret-file");
+      const stdin = values["secret-stdin"] === true;
+      if (action !== "set" || file === "" || (file !== undefined) === stdin) {
+        throw bad("hooks set needs --url and exactly one of --secret-file or --secret-stdin");
+      }
+      const raw = string(values, "url");
+      const url = raw === undefined ? null : URL.parse(raw);
+      if (!url || url.username || url.password || url.hash ||
+        !(url.protocol === "https:" || (url.protocol === "http:" && ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname)))) {
+        throw bad("hooks set needs an HTTPS URL or an HTTP loopback URL, without credentials or a fragment");
+      }
+      const source = file === undefined ? { stdin: ctx.stdin } : { file: resolve(ctx.cwd, expandHome(file)) };
+      return { kind: "hooks", action, agent: id.data, url: url.href, source };
     },
   },
   daemon: {
@@ -159,12 +230,13 @@ export function parseCommand(argv: readonly string[], ctx: ArgsContext): Command
   if (name === undefined || name === "--help" || name === "-h") return { kind: "help", text: helpFor() };
   if (name === "help") return { kind: "help", text: helpFor(rest[0]) };
   const spec = specs[name];
-  if (!spec) throw bad(`unknown command ${name}. Commands: init, run, status, reply, stop, usage, allow, disallow, roots, pair, inbox, thread. Run pitwall --help.`);
+  if (!spec || !Object.hasOwn(specs, name)) throw bad(`unknown command ${name}. Commands: init, start, autostart, run, status, reply, stop, pr, prune, usage, allow, disallow, roots, pair, inbox, thread, hooks. Run pitwall --help.`);
   if (rest.includes("--help") || rest.includes("-h")) return { kind: "help", text: helpFor(name) };
   let parsed: { values: Values; positionals: string[] };
   try {
     parsed = parseArgs({ args: [...rest], options: spec.options, allowPositionals: true, strict: true });
   } catch (error) {
+    if (name === "hooks") throw bad("invalid hooks arguments. Run pitwall hooks --help.");
     throw bad(`${(error as Error).message}. Run pitwall ${name} --help.`);
   }
   return spec.build(parsed.values, parsed.positionals, ctx);

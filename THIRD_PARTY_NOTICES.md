@@ -14,9 +14,9 @@ The root MIT license covers Pitwall's original code. It does not replace the lic
 
 ## Product artwork and trademarks
 
-The Claude Code and Codex PNGs identify the tools and come unchanged from their vendors' official Visual Studio Code extensions. Their sources are recorded in the [asset notes](dashboard/src/ui/floor/assets/README.md). Anthropic and OpenAI retain their respective artwork and trademark rights. These assets are not relicensed under MIT.
+The Claude Code and Codex PNGs identify the tools and come unchanged from their vendors' official Visual Studio Code extensions. Their sources are recorded in the [asset notes](dashboard/src/ui/floor/assets/README.md). Anthropic and OpenAI retain their respective artwork and trademark rights. These assets are not relicensed under MIT. The GitHub mark identifies the GitHub CLI sign-in. Its path comes from GitHub's MIT-licensed Primer Octicons, and GitHub retains its trademark rights.
 
-Follow the applicable vendor guidelines when reusing product artwork: [Claude Code legal and compliance](https://code.claude.com/docs/en/legal-and-compliance) and [OpenAI brand guidelines](https://openai.com/brand/). Pitwall does not imply affiliation or endorsement.
+Follow the applicable vendor guidelines when reusing product artwork: [Claude Code legal and compliance](https://code.claude.com/docs/en/legal-and-compliance) and [OpenAI brand guidelines](https://openai.com/brand/) and [GitHub logos](https://github.com/logos). Pitwall does not imply affiliation or endorsement.
 
 The Pitwall symbol is original project artwork. The README logo files and screenshots are described in [docs/images/README.md](docs/images/README.md).
 

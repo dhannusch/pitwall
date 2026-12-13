@@ -52,6 +52,15 @@ function applier(w: World, step?: (name: string) => void): Applier {
   });
 }
 
+it("replaces the old revision-zero default but keeps saved bypass across restarts", () => {
+  const w = world();
+  const defaults = { ...emptyLoadout.defaults, claude: { permissions: "bypass" as const } };
+  applier(w).accept({ ...emptyLoadout, defaults }, []);
+  expect(applier(w).desired().loadout.defaults.claude.permissions).toBe("read-only");
+  applier(w).accept({ ...emptyLoadout, revision: 1, defaults }, []);
+  expect(applier(w).desired().loadout.defaults.claude.permissions).toBe("bypass");
+});
+
 async function save(w: World, loadout: Loadout, restore: ItemKey[] = [], step?: (name: string) => void) {
   const a = applier(w, step);
   a.accept(loadout, restore);

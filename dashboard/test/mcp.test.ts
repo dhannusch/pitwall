@@ -1,6 +1,10 @@
 import { createHash } from 'node:crypto';
-import { afterAll,beforeAll,describe,expect,it } from 'vitest';
+import { afterAll,afterEach,beforeAll,beforeEach,describe,expect,it,vi } from 'vitest';
 import { openLink,ownerStorage,pairDaemon,signIn,startDashboard,type Dashboard } from './harness.ts';
+import { z } from 'zod';
+import { runCard } from './mcp-card.ts';
+import { app } from '../src/mcp/card.ts';
+
 let dashboard:Dashboard,origin:string,cookie:string;
 beforeAll(async()=>{dashboard=await startDashboard();origin=dashboard.origin;cookie=await signIn(origin)});
 afterAll(()=>dashboard?.server.close());
@@ -72,19 +76,152 @@ describe('OAuth connector boundary',()=>{
 });
 
 describe('MCP command routing',()=>{
-  it('routes one mutation to its approved computer, retries safely, and supplies card and text fallback',async()=>{
+  it('returns usage with and without GitHub login status', async () => {
+    const {daemonId, key} = await pairDaemon(origin, cookie);
+    const link = await openLink(origin, key);
+    await link.next();
+    try {
+      const auth = await connect(daemonId, 'pitwall:read');
+      const usage = {workers: [], auto: null};
+      const replies = [usage, {...usage, integrations: {github: {login: 'missing'}}}];
+      for (const [index, value] of replies.entries()) {
+        const request_id = crypto.randomUUID();
+        const pending = rpc(auth.access_token, 'tools/call', {name: 'pitwall_usage', arguments: {request_id}});
+        const sent = await link.next() as {request:string};
+        expect(sent).toMatchObject({type: 'remote.request', command: {op: 'usage'}});
+        const result = {ok: true, result: value};
+        link.send({type: 'remote.result', seq: index + 1, request: sent.request, result});
+        await link.next();
+        expect(await (await pending).json()).toHaveProperty('result.structuredContent.result', result);
+      }
+    } finally {
+      await link.close();
+    }
+  });
+  it.each([undefined, 'hiring-bot'])('routes a mutation with agent %s and safely retries it',async(agent)=>{
     const {daemonId,key}=await pairDaemon(origin,cookie);const link=await openLink(origin,key);await link.next();const auth=await connect(daemonId);
-    const request_id=crypto.randomUUID(),args={name:'pitwall_run',arguments:{task:'tiny task',worker:'codex',request_id}};
+    const request_id=crypto.randomUUID(),args={name:'pitwall_run',arguments:{task:'tiny task',worker:'codex',request_id,agent}};
     const pending=rpc(auth.access_token,'tools/call',args);
-    const message=await link.next() as {request:string;agent:string};expect(message).toMatchObject({type:'remote.request',request:request_id,command:{op:'run',task:'tiny task',worker:'codex'}});expect(message.agent).toMatch(/^connector:/);
-    link.send({type:'remote.result',seq:1,request:request_id,result:{ok:true,result:{job_id:'job-live',state:'submitted'}}});await link.next();
+    const message=await link.next() as {request:string;agent:string};expect(message).toMatchObject({type:'remote.request',command:{op:'run',task:'tiny task',worker:'codex'}});const grants=await (await ownerStorage(dashboard)).exec<{id:string}>('SELECT id FROM mcp_grants WHERE client = ?',auth.client);
+    expect(message.agent).toBe('connector:'+grants[0]!.id);
+    if(agent===undefined) expect(message).not.toHaveProperty('command.agent');
+    else expect(message).toHaveProperty('command.agent',agent);
+    link.send({type:'remote.result',seq:1,request:message.request,result:{ok:true,result:{job_id:'job-live',state:'submitted'}}});await link.next();
     const response=await (await pending).json() as {result:{structuredContent:{url:string};content:{text:string}[]}};
     expect(response.result.structuredContent.url).toContain('daemon='+daemonId);expect(response.result.content[0]!.text).toContain('Open job:');
+    const poll = (agent?:string) => rpc(auth.access_token,'tools/call',{name:'pitwall_request_status',arguments:{request_id,agent}});
+    expect(await (await poll(agent)).json()).toEqual(response);
+    expect(await (await poll('other-bot')).json()).toHaveProperty('result.isError',true);
     const retry=await (await rpc(auth.access_token,'tools/call',args)).json();expect(retry).toEqual(response);
     const conflict=await (await rpc(auth.access_token,'tools/call',{...args,arguments:{...args.arguments,task:'different'}})).json();expect(conflict).toHaveProperty('error');
     const noId=await (await rpc(auth.access_token,'tools/call',{name:'pitwall_run',arguments:{task:'new'}})).json();expect(noId).toHaveProperty('error');
-    const resource=await (await rpc(auth.access_token,'resources/read',{uri:'ui://pitwall/job.html'})).json();expect(resource).toMatchObject({result:{contents:[{mimeType:'text/html;profile=mcp-app'}]}});
     await link.close();
+  });
+  it('expires requests, ignores late results and accepts a fresh submission with the same ID', async () => {
+    const {daemonId, key} = await pairDaemon(origin, cookie);
+    const link = await openLink(origin, key);
+    await link.next();
+    try {
+      const auth = await connect(daemonId);
+      const storage = await ownerStorage(dashboard);
+      const request_id = crypto.randomUUID();
+      const run = () => rpc(auth.access_token, 'tools/call', {name:'pitwall_run', arguments:{request_id, task:'tiny'}});
+      const first = run();
+      const old = await link.next() as {request:string};
+      const finish = async (seq:number, request:string, job_id:string) => {
+        link.send({type:'remote.result',seq,request,result:{ok:true,result:{job_id}}});
+        await link.next();
+      };
+      await finish(1, old.request, 'old');
+      const saved = await (await first).json();
+      await storage.exec('UPDATE mcp_requests SET created = ? WHERE id = ?', Date.now() - 6 * 86400000, request_id);
+      expect(await (await run()).json()).toEqual(saved);
+      await storage.exec('UPDATE mcp_requests SET created = 0 WHERE id = ?', request_id);
+      const status = await rpc(auth.access_token, 'tools/call', {name:'pitwall_request_status', arguments:{request_id}});
+      expect(await status.json()).toMatchObject({result:{isError:true,content:[{text:'Request not found.'}]}});
+      expect(await storage.exec('SELECT * FROM mcp_requests WHERE id = ?',request_id)).toEqual([]);
+      const fresh = run();
+      const next = await link.next() as {request:string};
+      expect(next.request).not.toBe(old.request);
+      await finish(2, old.request, 'old');
+      await finish(3, next.request, 'new');
+      expect(await (await fresh).json()).toHaveProperty('result.structuredContent.result.result.job_id','new');
+    } finally { await link.close(); }
+  });
+  it('advertises an optional job title and passes it to the computer', async () => {
+    const {daemonId, key} = await pairDaemon(origin, cookie);
+    const link = await openLink(origin, key);
+    await link.next();
+    try {
+      const auth = await connect(daemonId);
+      const tools = await (await rpc(auth.access_token, 'tools/list')).json() as {result: {tools: {name: string; description: string; inputSchema: {required?: string[]}}[]}};
+      const run = tools.result.tools.find(({name}) => name === 'pitwall_run')!;
+      expect(run.description).toContain('short title');
+      expect(run).toHaveProperty('inputSchema.properties.title.maxLength', 120);
+      expect(run).toHaveProperty('inputSchema.properties.title.description', expect.stringContaining('under 80 characters'));
+      expect(run.inputSchema.required ?? []).not.toContain('title');
+      for (const title of ['   ', 'x'.repeat(121), 42]) {
+        const bad = await rpc(auth.access_token, 'tools/call', {name: 'pitwall_run', arguments: {task: 'tiny', title, request_id: crypto.randomUUID()}});
+        expect(await bad.json()).toHaveProperty('error.code', -32602);
+      }
+      const request_id = crypto.randomUUID();
+      const pending = rpc(auth.access_token, 'tools/call', {name: 'pitwall_run', arguments: {task: 'A long task.', title: '  Fix login flake ', request_id}});
+      const sent = await link.next() as {request:string};
+      expect(sent).toMatchObject({type: 'remote.request', command: {op: 'run', task: 'A long task.', title: 'Fix login flake'}});
+      link.send({type: 'remote.result', seq: 1, request: sent.request, result: {ok: true, result: {job_id: 'job-t', state: 'submitted', title: 'Fix login flake'}}});
+      await link.next();
+      expect(await (await pending).json()).toHaveProperty('result.structuredContent.result.result.title', 'Fix login flake');
+    } finally {
+      await link.close();
+    }
+  });
+  it('advertises optional agent IDs and rejects invalid IDs before dispatch', async () => {
+    const {daemonId} = await pairDaemon(origin, cookie);
+    const auth = await connect(daemonId);
+    const tools = await (await rpc(auth.access_token, 'tools/list')).json() as {
+      result: {tools: {name: string; inputSchema: {required?: string[]}}[]};
+    };
+    const calls = [
+      {name: 'pitwall_run', arguments: {task: 'tiny'}},
+      {name: 'pitwall_inbox', arguments: {}},
+      {name: 'pitwall_status', arguments: {}},
+      {name: 'pitwall_request_status', arguments: {}},
+      {name: 'pitwall_thread', arguments: {job: 'job-a'}},
+      {name: 'pitwall_stop', arguments: {job: 'job-a'}},
+      {name: 'pitwall_reply', arguments: {job: 'job-a', text: 'continue'}},
+    ];
+    for (const call of calls) {
+      const tool = tools.result.tools.find(({name}) => name === call.name);
+      expect(tool).toHaveProperty('inputSchema.properties.agent', {
+        type: 'string', minLength: 1, maxLength: 100,
+        description: "The calling bot's own stable agent ID, the same ID it registers with pitwall hooks set.",
+      });
+      expect(tool?.inputSchema.required ?? []).not.toContain('agent');
+      for (const agent of ['', '   ', 'a'.repeat(101), 42]) {
+        const response = await rpc(auth.access_token, 'tools/call', {
+          ...call, arguments: {...call.arguments, request_id: crypto.randomUUID(), agent},
+        });
+        expect(await response.json()).toHaveProperty('error.code', -32602);
+      }
+    }
+  });
+  it('drops expired pending commands before reconnect', async () => {
+    const {daemonId,key} = await pairDaemon(origin,cookie);
+    const link = await openLink(origin,key);
+    await link.next();
+    const auth = await connect(daemonId);
+    const request_id = crypto.randomUUID();
+    const pending = rpc(auth.access_token,'tools/call',{name:'pitwall_stop',arguments:{job:'job-a',request_id}});
+    await link.next();
+    await link.close();
+    await (await ownerStorage(dashboard)).exec('UPDATE mcp_requests SET created = 0 WHERE id = ?',request_id);
+    const again = await openLink(origin,key);
+    try {
+      expect(await again.next()).toMatchObject({type:'ack'});
+      again.send({type:'hello',seq:1,daemonId,version:'0.0.0',workers:[]});
+      expect(await again.next()).toEqual({type:'ack',upTo:1});
+      expect(await (await pending).json()).toHaveProperty('result.isError',true);
+    } finally { await again.close(); }
   });
   it('does not redeliver unresolved commands after the owner revokes their grant',async()=>{
     const {daemonId,key}=await pairDaemon(origin,cookie);const link=await openLink(origin,key);await link.next();const auth=await connect(daemonId);
@@ -97,10 +234,540 @@ describe('MCP command routing',()=>{
   });
   it('redelivers an unresolved command on reconnect with the same id and never accepts another computer result',async()=>{
     const a=await pairDaemon(origin,cookie),b=await pairDaemon(origin,cookie);const link=await openLink(origin,a.key);await link.next();const other=await openLink(origin,b.key);await other.next();const auth=await connect(a.daemonId);
-    const id=crypto.randomUUID();const pending=rpc(auth.access_token,'tools/call',{name:'pitwall_stop',arguments:{job:'job-a',request_id:id}});await link.next();
-    other.send({type:'remote.result',seq:1,request:id,result:{ok:true,result:'wrong computer'}});await other.next();await link.close();
-    const again=await openLink(origin,a.key);await again.next();expect(await again.next()).toMatchObject({type:'remote.request',request:id});
-    again.send({type:'remote.result',seq:1,request:id,result:{ok:true,result:'stopped'}});await again.next();const response=await (await pending).json();expect(JSON.stringify(response)).toContain('stopped');expect(JSON.stringify(response)).not.toContain('wrong computer');
+    const id=crypto.randomUUID();const pending=rpc(auth.access_token,'tools/call',{name:'pitwall_stop',arguments:{job:'job-a',request_id:id}});const {request}=await link.next() as {request:string};
+    other.send({type:'remote.result',seq:1,request,result:{ok:true,result:'wrong computer'}});await other.next();await link.close();
+    const again=await openLink(origin,a.key);await again.next();expect(await again.next()).toMatchObject({type:'remote.request',request});
+    again.send({type:'remote.result',seq:1,request,result:{ok:true,result:'stopped'}});await again.next();const response=await (await pending).json();expect(JSON.stringify(response)).toContain('stopped');expect(JSON.stringify(response)).not.toContain('wrong computer');
     await again.close();await other.close();
+  });
+});
+
+describe('MCP job card', () => {
+  const uri = 'ui://pitwall/job.html';
+  let jobUrl: string;
+  const requestId = '5192a6f1-090f-4715-8be6-f91a52ccc24f';
+  const submitted: {job_id: string; state: string; task: string; title?: string} = {job_id: 'job-live', state: 'submitted', task: 'Tiny task'};
+  const working = {...submitted, state: 'working', activity: {line: 'Reading README.md'}};
+  const result = (job = submitted, url = jobUrl) => ({
+    structuredContent: {status: 'done', request_id: requestId, result: {ok: true, result: job}, url},
+  });
+  const pending = {structuredContent: {status: 'pending', request_id: requestId}};
+  let resource: {mimeType: string; text: string; _meta: unknown};
+  let tools: {name: string}[];
+  let script: string;
+
+  beforeAll(async () => {
+    jobUrl = origin + '/job?job=job-live';
+    const {daemonId} = await pairDaemon(origin, cookie);
+    const auth = await connect(daemonId);
+    const response = await (await rpc(auth.access_token, 'resources/read', {uri})).json();
+    const content = z.object({mimeType: z.string(), text: z.string(), _meta: z.unknown()});
+    [resource] = z.object({result: z.object({contents: z.tuple([content])})}).parse(response).result.contents;
+    script = /<script>([\s\S]+)<\/script>/.exec(resource.text)?.[1] ?? '';
+    expect(script).not.toBe('');
+    const listed = await (await rpc(auth.access_token, 'tools/list')).json();
+    const tool = z.looseObject({name: z.string()});
+    tools = z.object({result: z.object({tools: z.array(tool)})}).parse(listed).result.tools;
+  });
+
+  beforeEach(() => vi.useFakeTimers());
+  afterEach(() => vi.useRealTimers());
+
+  it('serves a closed CSP and exposes the two read tools to the app and model', () => {
+    expect(resource).toMatchObject({
+      mimeType: 'text/html;profile=mcp-app',
+      _meta: {ui: {csp: {connectDomains: [], resourceDomains: []}}},
+    });
+    expect(script).not.toMatch(/fetch\s*\(|XMLHttpRequest|innerHTML|outerHTML|insertAdjacentHTML|\beval\b|new\s+Function/);
+    const ui = {resourceUri: uri, visibility: ['model', 'app']};
+    expect(tools.find(tool => tool.name === 'pitwall_status')).toMatchObject({
+      _meta: {ui},
+      inputSchema: {properties: {job: {type: 'string'}}},
+    });
+    expect(tools.find(tool => tool.name === 'pitwall_request_status')).toMatchObject({
+      _meta: {ui},
+      inputSchema: {required: ['request_id']},
+    });
+  });
+
+  function showSummary(summary: string) {
+    const card = runCard(script);
+    card.initialize();
+    const job = {...submitted, state: 'completed', result: {summary}};
+    card.notify(result(job));
+    return card;
+  }
+
+  it('renders a single title with inline markdown and a two-line clamp', () => {
+    const card = runCard(script);
+    card.initialize();
+    const longLine = 'Long title '.repeat(25).trim();
+    card.notify(result({...submitted, task: 'Run `git log --oneline -3`\n```text\n- **Review**\n```\n'
+      + '[Docs](https://example.com/) [Insecure](http://example.com/)\n' + longLine}));
+    const title = card.element('title');
+    expect(title.children.map(child => child.tree())).toEqual([
+      ['code', 'git log --oneline -3'], ['strong', 'Review'], ['a', 'Docs'],
+    ]);
+    expect(title.children[2]?.href).toBe('https://example.com/');
+    expect(title.textContent).toBe('Run git log --oneline -3 - Review Docs Insecure ' + longLine);
+    expect(title.attributes.get('title')).toBe(title.textContent);
+    const titleCss = /#title\s*\{([^}]+)\}/.exec(resource.text)?.[1];
+    for (const rule of ['display:-webkit-box', '-webkit-box-orient:vertical', '-webkit-line-clamp:2', 'overflow:hidden']) {
+      expect(titleCss).toContain(rule);
+    }
+
+    card.notify(result({...submitted, task: ''}));
+    expect(title.tree()).toEqual(['h2', 'Pitwall']);
+  });
+
+  it('prefers the job title over the task and keeps it as text', () => {
+    const card = runCard(script);
+    card.initialize();
+    card.notify(result({...submitted, title: 'Fix `parseDate` <img src=x onerror=alert(1)>', task: 'A long prompt.\n\n- with\n- a list'}));
+    const title = card.element('title');
+    expect(title.textContent).toBe('Fix parseDate <img src=x onerror=alert(1)>');
+    expect(title.children.map(child => child.tree())).toEqual([['code', 'parseDate']]);
+    card.notify(result({...submitted, title: '   ', task: 'Older daemon task'}));
+    expect(title.textContent).toBe('Older daemon task');
+  });
+
+  it.each([
+    ['Reply with ```text three lines ``` and **bold**', 'Reply with three lines and bold', [['strong', 'bold']]],
+    ['Run ```text\nfoo\n``` now', 'Run foo now', []],
+    ['Try ~~~~js this ~~~ and `git log --oneline -3`', 'Try this and git log --oneline -3', [['code', 'git log --oneline -3']]],
+  ])('removes stray fences anywhere in the title %j', (task, expected, children) => {
+    const card = runCard(script);
+    card.initialize();
+    card.notify(result({...submitted, task}));
+    const title = card.element('title');
+    expect(title.textContent).toBe(expected);
+    expect(title.children.map(child => child.tree())).toEqual(children);
+  });
+
+  it.each([
+    ['submitted', 'Waiting for a worker…'],
+    ['working', 'Working…'],
+    ['input-required', 'Waiting for an answer…'],
+    ['completed', 'No summary.'],
+    ['failed', 'Job failed.'],
+    ['canceled', 'Job canceled.'],
+  ])('shows the right fallback for a %s job', (state, description) => {
+    const card = runCard(script);
+    card.initialize();
+    card.notify(result({...submitted, state}));
+    expect(card.element('summary').textContent).toBe(description);
+  });
+
+  it.each(['completed', 'failed', 'canceled'])('prefers the final summary for a %s job', state => {
+    const card = runCard(script);
+    card.initialize();
+    const job = {...working, state};
+    const finished = {...job, result: {summary: 'Final summary'}};
+    card.notify(result(finished));
+    expect(card.element('summary').textContent).toBe('Final summary');
+    card.notify(result(job));
+    expect(card.element('summary').textContent).toBe(working.activity.line);
+  });
+
+  it('describes pending requests, job lists, and errors', () => {
+    const card = runCard(script);
+    card.initialize();
+    card.notify(pending);
+    expect(card.element('summary').textContent).toBe('Waiting for the computer to respond…');
+    card.notify({structuredContent: {status: 'done', result: {ok: true, result: {jobs: [submitted]}}}});
+    expect(card.element('state').textContent).toBe('Jobs');
+    expect(card.element('summary').textContent).toBe('1 job on this computer.');
+    card.notify({isError: true, content: [{type: 'text', text: 'Computer offline.'}]});
+    expect(card.element('state').textContent).toBe('Request failed');
+    expect(card.element('summary').textContent).toBe('Computer offline.');
+  });
+
+  it('keeps each commit on its own line in a fenced code block', () => {
+    const commits = [
+      'a5ac31c feat(daemon): add user daemon autostart (#40)',
+      '4adf78e feat(mcp): keep the job card live (#39)',
+      '5433bef fix(oauth): resume connect after device sign-in (#38)',
+    ].join('\n');
+    const card = showSummary('```text\n' + commits + '\n```');
+    expect(card.element('summary').tree()).toEqual(['div', ['pre', ['code', commits]]]);
+  });
+
+  it('preserves line breaks and formats paragraphs, lists, inline code, and bold', () => {
+    const card = showSummary('First\r\nSecond\n\nRun `git log` for **details** and leave `open\n'
+      + '- One\n  * Two\n+ Three\n1. First\n2. Second\n\n~~~text\n**literal**');
+    expect(card.element('summary').tree()).toEqual(['div',
+      ['p', 'First', '\n', 'Second'],
+      ['p', 'Run ', ['code', 'git log'], ' for ', ['strong', 'details'], ' and leave `open'],
+      ['ul', ['li', 'One'], ['li', 'Two'], ['li', 'Three']],
+      ['ol', ['li', 'First'], ['li', 'Second']],
+      ['pre', ['code', '**literal**']],
+    ]);
+  });
+
+  it('opens HTTPS markdown and bare links in a separate tab', () => {
+    const card = showSummary('[Docs](https://example.com/docs) https://example.com/');
+    expect(card.element('summary').children[0]?.children).toMatchObject([
+      {localName: 'a', textContent: 'Docs', href: 'https://example.com/docs', target: '_blank', rel: 'noopener noreferrer'},
+      {localName: 'a', textContent: 'https://example.com/', href: 'https://example.com/', target: '_blank', rel: 'noopener noreferrer'},
+    ]);
+  });
+
+  it.each(['javascript:alert(1)', 'data:text/html,x', 'http://evil.example', '//evil.example', 'https://'])('renders %s links as text', url => {
+    const card = showSummary('[x](' + url + ') ' + url);
+    expect(card.element('summary').children[0]?.children).toEqual([]);
+    expect(card.element('summary').textContent).toBe('x ' + url);
+  });
+
+  it('keeps HTML, entities, and event attributes inert in text and code', () => {
+    const markup = '<script>alert(1)</script> <img src=x onerror=alert(1)> '
+      + '<a href="javascript:alert(1)">x</a> <iframe src="https://evil.example"></iframe> &lt;img&gt;';
+    const card = showSummary(markup + '\n\n```html\n' + markup + '\n```');
+    const [paragraph, block] = card.element('summary').children;
+    expect(paragraph?.textContent).toBe(markup);
+    expect(paragraph?.children).toEqual([]);
+    expect(block?.tree()).toEqual(['pre', ['code', markup]]);
+  });
+
+  it.each(['x'.repeat(601), 'line\n'.repeat(12) + 'end'])('clips long text and keeps the toggle across polls', activity => {
+    const card = runCard(script);
+    card.initialize();
+    const job = {...working, activity: {line: activity}};
+    card.notify(result(job));
+    const summary = card.element('summary');
+    const toggle = card.element('summary-toggle');
+    expect(summary.className).toBe('collapsed');
+    expect(toggle).toMatchObject({hidden: false, textContent: 'Show more'});
+    toggle.click();
+    vi.advanceTimersByTime(3000);
+    card.deliver({id: card.calls()[0]?.id, result: result(job)});
+    expect(summary.className).toBe('');
+    expect(toggle.textContent).toBe('Show less');
+    expect(toggle.attributes.get('aria-expanded')).toBe('true');
+    toggle.click();
+    expect(summary.className).toBe('collapsed');
+    expect(toggle.textContent).toBe('Show more');
+    toggle.click();
+    card.notify(result({...job, job_id: 'job-other'}));
+    expect(summary.className).toBe('collapsed');
+  });
+
+  it('hides the toggle for a short summary', () => {
+    const card = showSummary('Short summary');
+    expect(card.element('summary').className).toBe('');
+    expect(card.element('summary-toggle').hidden).toBe(true);
+  });
+
+  it('polls as the hiring agent', () => {
+    const card = runCard(script);
+    card.initialize();
+    const job = {...submitted, requested_by: 'bot-a'};
+    card.notify(result(job));
+    vi.advanceTimersByTime(3000);
+    expect(card.calls()[0]?.params).toEqual({name:'pitwall_status',arguments:{job:job.job_id,agent:'bot-a'}});
+  });
+
+  it('renders submitted, polls with backoff, and settles on the final summary and files', () => {
+    const card = runCard(script);
+    expect(card.sent[0]).toMatchObject({
+      jsonrpc: '2.0', id: 1, method: 'ui/initialize', params: {protocolVersion: '2026-01-26'},
+    });
+    card.initialize();
+    expect(card.sent[1]).toEqual({jsonrpc: '2.0', method: 'ui/notifications/initialized'});
+    card.notify(result());
+    expect(card.element('state').textContent).toContain('Submitted');
+    expect(card.element('title').textContent).toBe('Tiny task');
+    expect(card.element('link')).toMatchObject({href: jobUrl, hidden: false});
+
+    vi.advanceTimersByTime(2999);
+    expect(card.calls()).toHaveLength(0);
+    vi.advanceTimersByTime(1);
+    const [first] = card.calls();
+    expect(first).toMatchObject({method: 'tools/call', params: {name: 'pitwall_status'}});
+    expect(first?.params).toEqual({name: 'pitwall_status', arguments: {job: 'job-live'}});
+    card.deliver({id: 999, result: result({...submitted, state: 'completed'})});
+    vi.advanceTimersByTime(5000);
+    expect(card.calls()).toHaveLength(1);
+    expect(card.element('state').textContent).toContain('Submitted');
+
+    card.deliver({id: first?.id, result: result(working)});
+    expect(card.element('state').textContent).toBe('Working · 0m 8s elapsed');
+    expect(card.element('summary').textContent).toBe('Reading README.md');
+    vi.advanceTimersByTime(4199);
+    expect(card.calls()).toHaveLength(1);
+    vi.advanceTimersByTime(1);
+    const second = card.calls()[1];
+    expect(second?.id).not.toBe(first?.id);
+    const final = {...working, state: 'completed', result: {summary: 'Done <safely>', files: ['README.md']}};
+    card.deliver({id: second?.id, result: result(final)});
+    expect(card.element('state').textContent).toBe('Completed');
+    expect(card.element('summary').textContent).toBe('Done <safely>');
+    expect(card.element('files').children.map(file => file.textContent)).toEqual(['README.md']);
+    vi.advanceTimersByTime(3600000);
+    expect(card.calls()).toHaveLength(2);
+    expect(card.element('notice').textContent).toBe('');
+  });
+
+  it('caps the polling interval at 15 seconds', () => {
+    const card = runCard(script);
+    card.initialize();
+    card.notify(result());
+    for (const [index, delay] of [3000, 4200, 5880, 8232, 11525, 15000, 15000].entries()) {
+      vi.advanceTimersByTime(delay - 1);
+      expect(card.calls()).toHaveLength(index);
+      vi.advanceTimersByTime(1);
+      expect(card.calls()).toHaveLength(index + 1);
+      card.deliver({id: card.calls()[index]?.id, result: result(working)});
+    }
+  });
+
+  it.each(['failed', 'canceled'])('stops polling when the job is %s', state => {
+    const card = runCard(script);
+    card.initialize();
+    card.notify(result());
+    vi.advanceTimersByTime(3000);
+    card.deliver({id: card.calls()[0]?.id, result: result({...submitted, state})});
+    vi.advanceTimersByTime(60000);
+    expect(card.element('state').textContent.toLowerCase()).toBe(state);
+    expect(card.calls()).toHaveLength(1);
+    expect(card.element('notice').textContent).toBe('');
+  });
+
+  it('resolves a pending request before polling the job and follows pending status reads', () => {
+    const card = runCard(script);
+    card.initialize();
+    card.notify(pending);
+    vi.advanceTimersByTime(3000);
+    expect(card.calls()[0]?.params).toEqual({name: 'pitwall_request_status', arguments: {request_id: requestId}});
+    card.deliver({id: card.calls()[0]?.id, result: result()});
+    expect(card.element('state').textContent).toContain('Submitted');
+    vi.advanceTimersByTime(4200);
+    expect(card.calls()[1]?.params).toEqual({name: 'pitwall_status', arguments: {job: 'job-live'}});
+    const statusId = '5cc2cebf-427a-485b-befe-9c87a072e8f6';
+    card.deliver({id: card.calls()[1]?.id, result: {structuredContent: {status: 'pending', request_id: statusId}}});
+    expect(card.element('link')).toMatchObject({href: jobUrl, hidden: false});
+    vi.advanceTimersByTime(5880);
+    expect(card.calls()[2]?.params).toEqual({name: 'pitwall_request_status', arguments: {request_id: statusId}});
+  });
+
+  it.each(['refusal', 'tool error', 'timeout'])('keeps the snapshot and link after a %s', failure => {
+    const card = runCard(script);
+    card.initialize({});
+    card.notify(result(working));
+    vi.advanceTimersByTime(3000);
+    expect(card.calls()).toHaveLength(1);
+    const id = card.calls()[0]?.id;
+    if (failure === 'refusal') card.deliver({id, error: {code: -32000, message: 'Denied'}});
+    if (failure === 'tool error') card.deliver({id, result: {isError: true}});
+    if (failure === 'timeout') vi.advanceTimersByTime(20000);
+    expect(card.element('state').textContent).toContain('Working');
+    expect(card.element('summary').textContent).toBe('Reading README.md');
+    expect(card.element('link')).toMatchObject({href: jobUrl, hidden: false});
+    expect(card.element('notice').textContent).toContain('Live updates are not available here.');
+    card.deliver({id, result: result({...submitted, state: 'completed'})});
+    vi.advanceTimersByTime(60000);
+    expect(card.element('state').textContent).toContain('Working');
+    expect(card.calls()).toHaveLength(1);
+  });
+
+  it('retries an internal bridge error once', () => {
+    const card = runCard(script);
+    card.initialize();
+    card.notify(result());
+    const error = {code: -32603, message: 'Internal error'};
+    vi.advanceTimersByTime(3000);
+    card.deliver({id: card.calls()[0]?.id, error});
+    vi.advanceTimersByTime(3000);
+    expect(card.calls()).toHaveLength(2);
+    card.deliver({id: card.calls()[1]?.id, error});
+    vi.advanceTimersByTime(60000);
+    expect(card.calls()).toHaveLength(2);
+    expect(card.element('notice').textContent).toContain('Live updates are not available here.');
+  });
+
+  it('polls a host that omits serverTools and renders the reply', () => {
+    const card = runCard(script);
+    card.initialize({serverResources: {}});
+    card.notify(result());
+    vi.advanceTimersByTime(3000);
+    expect(card.calls()).toHaveLength(1);
+    expect(card.calls()[0]?.params).toEqual({name: 'pitwall_status', arguments: {job: 'job-live'}});
+    card.deliver({id: card.calls()[0]?.id, result: result(working)});
+    expect(card.element('summary').textContent).toBe('Reading README.md');
+    expect(card.element('notice').textContent).toBe('');
+  });
+
+  it.each([false, null])('keeps the snapshot and skips polling when serverTools is %s', serverTools => {
+    const card = runCard(script);
+    card.initialize({serverTools});
+    card.notify(result());
+    expect(card.element('link')).toMatchObject({href: jobUrl, hidden: false});
+    expect(card.element('state').textContent).toContain('Submitted');
+    expect(card.element('notice').textContent).toContain('Live updates are not available here.');
+    vi.advanceTimersByTime(60000);
+    expect(card.calls()).toHaveLength(0);
+  });
+
+  it.each([
+    'http://pitwall.example/job',
+    'https://pitwall.example/job?job=job-live',
+    'javascript:alert(1)',
+  ])('hides an unsafe job link %s', url => {
+    const card = runCard(script);
+    card.initialize();
+    card.notify(result());
+    expect(card.element('link').hidden).toBe(false);
+    card.notify(result(submitted, url));
+    expect(card.element('link')).toMatchObject({href: '', hidden: true});
+  });
+
+  it('hides a dashboard link that is not a job page', () => {
+    const card = runCard(script);
+    card.initialize();
+    card.notify(result(submitted, origin + '/settings'));
+    expect(card.element('link')).toMatchObject({href: '', hidden: true});
+  });
+
+  it('pins the job link to the dashboard that served the card', () => {
+    const page = app('https://pitwall.example');
+    const served = /<script>([\s\S]+)<\/script>/.exec(page)?.[1] ?? '';
+    const card = runCard(served);
+    card.initialize({openLinks: {}});
+    card.notify(result(submitted, 'https://pitwall.example/job?job=job-live'));
+    expect(card.element('link')).toMatchObject({href: 'https://pitwall.example/job?job=job-live', hidden: false});
+    card.notify(result(submitted, 'https://evil.example/job?job=job-live'));
+    expect(card.element('link').hidden).toBe(true);
+  });
+
+  it('asks the host to open the job link', () => {
+    const card = runCard(script);
+    card.initialize({serverTools: {}, openLinks: {}});
+    card.notify(result());
+    expect(card.element('link').click()).toBe(false);
+    const [request] = card.linkRequests();
+    expect(request).toMatchObject({jsonrpc: '2.0', method: 'ui/open-link', params: {url: jobUrl}});
+    expect(request?.id).not.toBe(1);
+    card.deliver({id: request?.id, result: {}});
+    expect(card.opened).toEqual([]);
+    expect(card.navigations).toEqual([]);
+  });
+
+  it('asks the host to open summary links', () => {
+    const card = showSummary('[Docs](https://example.com/docs)');
+    const [link] = card.element('summary').children[0]?.children ?? [];
+    expect(link?.click()).toBe(false);
+    expect(card.linkRequests()).toMatchObject([{params: {url: 'https://example.com/docs'}}]);
+  });
+
+  it.each([
+    ['refuses', {error: {code: -32000, message: 'Policy violation'}}],
+    ['does not know the method', {error: {code: -32601, message: 'Method not found'}}],
+    ['flags an error', {result: {isError: true}}],
+  ])('opens a new window when the host %s', (_, reply) => {
+    const card = runCard(script);
+    card.initialize();
+    card.notify(result());
+    card.element('link').click();
+    card.deliver({id: card.linkRequests()[0]?.id, ...reply});
+    expect(card.opened).toMatchObject([{url: jobUrl, target: '_blank', popup: {opener: null}}]);
+    expect(card.navigations).toEqual([]);
+  });
+
+  it('opens a new window when the host does not answer in time', () => {
+    const card = runCard(script);
+    card.initialize();
+    card.notify(result());
+    card.element('link').click();
+    vi.advanceTimersByTime(1499);
+    expect(card.opened).toEqual([]);
+    vi.advanceTimersByTime(1);
+    expect(card.opened).toMatchObject([{url: jobUrl, target: '_blank', popup: {opener: null}}]);
+    card.deliver({id: card.linkRequests()[0]?.id, result: {}});
+    expect(card.opened).toHaveLength(1);
+  });
+
+  it('does not open a window after the host answers in time', () => {
+    const card = runCard(script);
+    card.initialize();
+    card.notify(result());
+    card.element('link').click();
+    card.deliver({id: card.linkRequests()[0]?.id, result: {}});
+    vi.advanceTimersByTime(5000);
+    expect(card.opened).toEqual([]);
+    expect(card.navigations).toEqual([]);
+  });
+
+  it('follows the plain link when the host and the popup both fail', () => {
+    const card = runCard(script, {popups: false});
+    card.initialize();
+    card.notify(result());
+    card.element('link').click();
+    card.deliver({id: card.linkRequests()[0]?.id, error: {code: -32601, message: 'Method not found'}});
+    expect(card.navigations).toEqual([jobUrl]);
+    expect(card.linkRequests()).toHaveLength(1);
+  });
+
+  it('ignores a reply to a link request that was already handled', () => {
+    const card = runCard(script);
+    card.initialize();
+    card.notify(result());
+    card.element('link').click();
+    const id = card.linkRequests()[0]?.id;
+    card.deliver({id, result: {}});
+    card.deliver({id, error: {code: -32000, message: 'Late'}});
+    expect(card.opened).toEqual([]);
+  });
+
+  it.each([
+    ['has not answered ui/initialize', undefined],
+    ['turns off openLinks', {serverTools: {}, openLinks: false}],
+  ])('uses the plain link when the host %s', (_, capabilities) => {
+    const card = runCard(script);
+    if (capabilities) card.initialize(capabilities);
+    card.notify(result());
+    expect(card.element('link').click()).toBe(true);
+    expect(card.linkRequests()).toEqual([]);
+    expect(card.navigations).toEqual([jobUrl]);
+  });
+
+  it('uses the plain link when ui/initialize times out', () => {
+    const card = runCard(script);
+    vi.advanceTimersByTime(20000);
+    card.notify(result());
+    expect(card.element('link').click()).toBe(true);
+    expect(card.linkRequests()).toEqual([]);
+  });
+
+  it('ignores messages from another window', () => {
+    const card = runCard(script);
+    const foreign = {postMessage() {}};
+    card.deliver({id: 1, result: {hostCapabilities: {serverTools: {}}}}, foreign);
+    card.deliver({method: 'ui/notifications/tool-result', params: result()}, foreign);
+    vi.advanceTimersByTime(3000);
+    expect(card.sent).toHaveLength(1);
+    expect(card.element('title').textContent).toBe('');
+    card.initialize();
+    card.notify(result());
+    vi.advanceTimersByTime(3000);
+    card.deliver({id: card.calls()[0]?.id, result: result({...submitted, state: 'canceled'})}, foreign);
+    expect(card.element('state').textContent).toContain('Submitted');
+  });
+
+  it('pauses while hidden and stops at the one-hour deadline', () => {
+    const card = runCard(script);
+    card.initialize();
+    card.notify(result());
+    card.setHidden(true);
+    vi.advanceTimersByTime(60000);
+    expect(card.calls()).toHaveLength(0);
+    card.setHidden(false);
+    vi.advanceTimersByTime(3000);
+    expect(card.calls()).toHaveLength(1);
+    card.deliver({id: card.calls()[0]?.id, result: result(working)});
+    card.setHidden(true);
+    vi.advanceTimersByTime(3537000);
+    expect(card.element('notice').textContent).toBe('Still running. Open the job for live updates.');
+    card.setHidden(false);
+    vi.advanceTimersByTime(60000);
+    expect(card.calls()).toHaveLength(1);
   });
 });
