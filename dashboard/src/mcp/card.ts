@@ -59,6 +59,7 @@ let expanded = false;
 let linkOpening;
 let followNatively;
 const linkRequests = new Map();
+const linkTimeout = 1500;
 
 const summaryBox = element('summary');
 const summaryToggle = element('summary-toggle');
@@ -105,7 +106,10 @@ function follow(event, anchor, allowed) {
   if (!linkOpening) return;
   event.preventDefault();
   const id = nextId++;
-  linkRequests.set(id, anchor);
+  const timer = setTimeout(() => {
+    if (linkRequests.delete(id)) openFallback(anchor);
+  }, linkTimeout);
+  linkRequests.set(id, {anchor, timer});
   send({id, method: 'ui/open-link', params: {url}});
 }
 
@@ -351,10 +355,11 @@ addEventListener('message', event => {
     return;
   }
 
-  const anchor = linkRequests.get(message.id);
-  if (anchor) {
+  const request = linkRequests.get(message.id);
+  if (request) {
     linkRequests.delete(message.id);
-    if (message.error || !message.result || message.result.isError) openFallback(anchor);
+    clearTimeout(request.timer);
+    if (message.error || !message.result || message.result.isError) openFallback(request.anchor);
     return;
   }
 

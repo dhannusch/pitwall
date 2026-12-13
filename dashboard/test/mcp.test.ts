@@ -568,6 +568,30 @@ describe('MCP job card', () => {
     expect(card.navigations).toEqual([]);
   });
 
+  it('opens a new window when the host does not answer in time', () => {
+    const card = runCard(script);
+    card.initialize();
+    card.notify(result());
+    card.element('link').click();
+    vi.advanceTimersByTime(1499);
+    expect(card.opened).toEqual([]);
+    vi.advanceTimersByTime(1);
+    expect(card.opened).toMatchObject([{url: jobUrl, target: '_blank', popup: {opener: null}}]);
+    card.deliver({id: card.linkRequests()[0]?.id, result: {}});
+    expect(card.opened).toHaveLength(1);
+  });
+
+  it('does not open a window after the host answers in time', () => {
+    const card = runCard(script);
+    card.initialize();
+    card.notify(result());
+    card.element('link').click();
+    card.deliver({id: card.linkRequests()[0]?.id, result: {}});
+    vi.advanceTimersByTime(5000);
+    expect(card.opened).toEqual([]);
+    expect(card.navigations).toEqual([]);
+  });
+
   it('follows the plain link when the host and the popup both fail', () => {
     const card = runCard(script, {popups: false});
     card.initialize();
