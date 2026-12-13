@@ -66,7 +66,9 @@ pitwall allow ~/code/my-app
 pitwall allow ~/code/my-api
 ```
 
-Then pick the project for each job with `--dir`:
+Hiring agents should use the Pitwall MCP connector's `pitwall_run` tool when available. See [Connect the hiring agent](INSTALLATION.md#connect-the-hiring-agent-recommended-default).
+
+For source development or when using the CLI, pick the project with `--dir`:
 
 ```sh
 pitwall run "Fix the flaky date test" --worker codex --dir ~/code/my-app

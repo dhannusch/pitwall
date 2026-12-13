@@ -27,7 +27,7 @@ Pitwall is open source and self-hosted. The workers run on your computer. The da
 - **Manage the setup.** Loadout shares instructions, skills, MCP servers and defaults across both tools. It shows local edits and what needs applying.
 - **Publish to GitHub.** Sign the computer's GitHub CLI in from the dashboard. Each project job works on its own branch. Open a pull request with `pitwall pr`, the job page's Open PR button or the worker itself. Pitwall never merges. See [Connect GitHub](docs/INSTALLATION.md#connect-github).
 - **Use your phone.** The responsive dashboard supports Home Screen installation and push alerts. Pair more than one computer and switch between them.
-- **Connect an agent.** Use the local JSON CLI or the OAuth remote MCP connector. Computer access and connector permissions require the owner's approval.
+- **Connect an agent.** Set up the dashboard's OAuth MCP connector and start jobs with `pitwall_run` by default. Clients that support MCP Apps show the owner a live job card in chat. Computer access and connector permissions require the owner's approval.
 
 <details>
 <summary>See Loadout in the Night theme</summary>
@@ -54,7 +54,7 @@ pitwall init https://your-pitwall.example.workers.dev
 
 Run `pitwall start` to start the daemon on demand. Use `pitwall autostart install` to set up [automatic startup](docs/INSTALLATION.md#keep-the-daemon-running-after-a-restart).
 
-For multiple bots, add the [portable Pitwall skill](skills/pitwall/SKILL.md) to your agent platform's account-level shared library. This lives outside the worker computer. Keep machine details in a separate installation note and [verify discovery with a new bot](docs/INSTALLATION.md#make-pitwall-discoverable-to-other-bots). `init` writes a local skill; it does not register shared skills for you.
+For multiple bots, add the [portable Pitwall skill](skills/pitwall/SKILL.md) to your agent platform's account-level shared library. This lives outside the worker computer. In a separate installation note, record the machine details and the approved connector to use by default. Its `pitwall_run` tool gives the owner a live job card in supported chats. Then [verify discovery with a new bot](docs/INSTALLATION.md#make-pitwall-discoverable-to-other-bots). `init` writes a local skill; it does not register shared skills for you.
 
 Use **Node.js 22.18 or later**, npm and Git on macOS or Linux. Native Windows is not verified. Real jobs use your installed Claude Code or Codex and your own login.
 
