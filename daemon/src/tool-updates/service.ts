@@ -17,6 +17,7 @@ type Entry = {
 type Options = {
   store: Store;
   changed: () => void;
+  log: (line: string) => void;
   reserve: (tool: Tool, work: () => Promise<void>) => Promise<void> | undefined;
   refresh: (tool: Tool) => Promise<string | null>;
   installed?: typeof version;
@@ -167,7 +168,7 @@ export class ToolUpdateService {
       } else if (!install.invocation) {
         fail("Run the update command on the computer.", false);
       } else {
-        const error = await this.#o.execute({ ...install, invocation: install.invocation }, available.latest, signal);
+        const error = await this.#o.execute({ ...install, invocation: install.invocation }, available.latest, signal, { tool, log: this.#o.log });
         if (signal.aborted) return;
         const installed = ReleaseVersion.safeParse(await this.#o.refresh(tool)).data;
         if (installed && newer(installed, current)) {
