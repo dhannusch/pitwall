@@ -87,9 +87,10 @@ describe('MCP command routing',()=>{
       for (const [index, value] of replies.entries()) {
         const request_id = crypto.randomUUID();
         const pending = rpc(auth.access_token, 'tools/call', {name: 'pitwall_usage', arguments: {request_id}});
-        expect(await link.next()).toMatchObject({type: 'remote.request', request: request_id, command: {op: 'usage'}});
+        const sent = await link.next() as {request:string};
+        expect(sent).toMatchObject({type: 'remote.request', command: {op: 'usage'}});
         const result = {ok: true, result: value};
-        link.send({type: 'remote.result', seq: index + 1, request: request_id, result});
+        link.send({type: 'remote.result', seq: index + 1, request: sent.request, result});
         await link.next();
         expect(await (await pending).json()).toHaveProperty('result.structuredContent.result', result);
       }
@@ -101,17 +102,51 @@ describe('MCP command routing',()=>{
     const {daemonId,key}=await pairDaemon(origin,cookie);const link=await openLink(origin,key);await link.next();const auth=await connect(daemonId);
     const request_id=crypto.randomUUID(),args={name:'pitwall_run',arguments:{task:'tiny task',worker:'codex',request_id,agent}};
     const pending=rpc(auth.access_token,'tools/call',args);
-    const message=await link.next() as {request:string;agent:string};expect(message).toMatchObject({type:'remote.request',request:request_id,command:{op:'run',task:'tiny task',worker:'codex'}});const grants=await (await ownerStorage(dashboard)).exec<{id:string}>('SELECT id FROM mcp_grants WHERE client = ?',auth.client);
+    const message=await link.next() as {request:string;agent:string};expect(message).toMatchObject({type:'remote.request',command:{op:'run',task:'tiny task',worker:'codex'}});const grants=await (await ownerStorage(dashboard)).exec<{id:string}>('SELECT id FROM mcp_grants WHERE client = ?',auth.client);
     expect(message.agent).toBe('connector:'+grants[0]!.id);
     if(agent===undefined) expect(message).not.toHaveProperty('command.agent');
     else expect(message).toHaveProperty('command.agent',agent);
-    link.send({type:'remote.result',seq:1,request:request_id,result:{ok:true,result:{job_id:'job-live',state:'submitted'}}});await link.next();
+    link.send({type:'remote.result',seq:1,request:message.request,result:{ok:true,result:{job_id:'job-live',state:'submitted'}}});await link.next();
     const response=await (await pending).json() as {result:{structuredContent:{url:string};content:{text:string}[]}};
     expect(response.result.structuredContent.url).toContain('daemon='+daemonId);expect(response.result.content[0]!.text).toContain('Open job:');
+    const poll = (agent?:string) => rpc(auth.access_token,'tools/call',{name:'pitwall_request_status',arguments:{request_id,agent}});
+    expect(await (await poll(agent)).json()).toEqual(response);
+    expect(await (await poll('other-bot')).json()).toHaveProperty('result.isError',true);
     const retry=await (await rpc(auth.access_token,'tools/call',args)).json();expect(retry).toEqual(response);
     const conflict=await (await rpc(auth.access_token,'tools/call',{...args,arguments:{...args.arguments,task:'different'}})).json();expect(conflict).toHaveProperty('error');
     const noId=await (await rpc(auth.access_token,'tools/call',{name:'pitwall_run',arguments:{task:'new'}})).json();expect(noId).toHaveProperty('error');
     await link.close();
+  });
+  it('expires requests, ignores late results and accepts a fresh submission with the same ID', async () => {
+    const {daemonId, key} = await pairDaemon(origin, cookie);
+    const link = await openLink(origin, key);
+    await link.next();
+    try {
+      const auth = await connect(daemonId);
+      const storage = await ownerStorage(dashboard);
+      const request_id = crypto.randomUUID();
+      const run = () => rpc(auth.access_token, 'tools/call', {name:'pitwall_run', arguments:{request_id, task:'tiny'}});
+      const first = run();
+      const old = await link.next() as {request:string};
+      const finish = async (seq:number, request:string, job_id:string) => {
+        link.send({type:'remote.result',seq,request,result:{ok:true,result:{job_id}}});
+        await link.next();
+      };
+      await finish(1, old.request, 'old');
+      const saved = await (await first).json();
+      await storage.exec('UPDATE mcp_requests SET created = ? WHERE id = ?', Date.now() - 6 * 86400000, request_id);
+      expect(await (await run()).json()).toEqual(saved);
+      await storage.exec('UPDATE mcp_requests SET created = 0 WHERE id = ?', request_id);
+      const status = await rpc(auth.access_token, 'tools/call', {name:'pitwall_request_status', arguments:{request_id}});
+      expect(await status.json()).toMatchObject({result:{isError:true,content:[{text:'Request not found.'}]}});
+      expect(await storage.exec('SELECT * FROM mcp_requests WHERE id = ?',request_id)).toEqual([]);
+      const fresh = run();
+      const next = await link.next() as {request:string};
+      expect(next.request).not.toBe(old.request);
+      await finish(2, old.request, 'old');
+      await finish(3, next.request, 'new');
+      expect(await (await fresh).json()).toHaveProperty('result.structuredContent.result.result.job_id','new');
+    } finally { await link.close(); }
   });
   it('advertises an optional job title and passes it to the computer', async () => {
     const {daemonId, key} = await pairDaemon(origin, cookie);
@@ -131,8 +166,9 @@ describe('MCP command routing',()=>{
       }
       const request_id = crypto.randomUUID();
       const pending = rpc(auth.access_token, 'tools/call', {name: 'pitwall_run', arguments: {task: 'A long task.', title: '  Fix login flake ', request_id}});
-      expect(await link.next()).toMatchObject({type: 'remote.request', request: request_id, command: {op: 'run', task: 'A long task.', title: 'Fix login flake'}});
-      link.send({type: 'remote.result', seq: 1, request: request_id, result: {ok: true, result: {job_id: 'job-t', state: 'submitted', title: 'Fix login flake'}}});
+      const sent = await link.next() as {request:string};
+      expect(sent).toMatchObject({type: 'remote.request', command: {op: 'run', task: 'A long task.', title: 'Fix login flake'}});
+      link.send({type: 'remote.result', seq: 1, request: sent.request, result: {ok: true, result: {job_id: 'job-t', state: 'submitted', title: 'Fix login flake'}}});
       await link.next();
       expect(await (await pending).json()).toHaveProperty('result.structuredContent.result.result.title', 'Fix login flake');
     } finally {
@@ -148,6 +184,10 @@ describe('MCP command routing',()=>{
     const calls = [
       {name: 'pitwall_run', arguments: {task: 'tiny'}},
       {name: 'pitwall_inbox', arguments: {}},
+      {name: 'pitwall_status', arguments: {}},
+      {name: 'pitwall_request_status', arguments: {}},
+      {name: 'pitwall_thread', arguments: {job: 'job-a'}},
+      {name: 'pitwall_stop', arguments: {job: 'job-a'}},
       {name: 'pitwall_reply', arguments: {job: 'job-a', text: 'continue'}},
     ];
     for (const call of calls) {
@@ -165,6 +205,24 @@ describe('MCP command routing',()=>{
       }
     }
   });
+  it('drops expired pending commands before reconnect', async () => {
+    const {daemonId,key} = await pairDaemon(origin,cookie);
+    const link = await openLink(origin,key);
+    await link.next();
+    const auth = await connect(daemonId);
+    const request_id = crypto.randomUUID();
+    const pending = rpc(auth.access_token,'tools/call',{name:'pitwall_stop',arguments:{job:'job-a',request_id}});
+    await link.next();
+    await link.close();
+    await (await ownerStorage(dashboard)).exec('UPDATE mcp_requests SET created = 0 WHERE id = ?',request_id);
+    const again = await openLink(origin,key);
+    try {
+      expect(await again.next()).toMatchObject({type:'ack'});
+      again.send({type:'hello',seq:1,daemonId,version:'0.0.0',workers:[]});
+      expect(await again.next()).toEqual({type:'ack',upTo:1});
+      expect(await (await pending).json()).toHaveProperty('result.isError',true);
+    } finally { await again.close(); }
+  });
   it('does not redeliver unresolved commands after the owner revokes their grant',async()=>{
     const {daemonId,key}=await pairDaemon(origin,cookie);const link=await openLink(origin,key);await link.next();const auth=await connect(daemonId);
     const id=crypto.randomUUID();const pending=rpc(auth.access_token,'tools/call',{name:'pitwall_stop',arguments:{job:'job-a',request_id:id}});await link.next();await link.close();
@@ -176,10 +234,10 @@ describe('MCP command routing',()=>{
   });
   it('redelivers an unresolved command on reconnect with the same id and never accepts another computer result',async()=>{
     const a=await pairDaemon(origin,cookie),b=await pairDaemon(origin,cookie);const link=await openLink(origin,a.key);await link.next();const other=await openLink(origin,b.key);await other.next();const auth=await connect(a.daemonId);
-    const id=crypto.randomUUID();const pending=rpc(auth.access_token,'tools/call',{name:'pitwall_stop',arguments:{job:'job-a',request_id:id}});await link.next();
-    other.send({type:'remote.result',seq:1,request:id,result:{ok:true,result:'wrong computer'}});await other.next();await link.close();
-    const again=await openLink(origin,a.key);await again.next();expect(await again.next()).toMatchObject({type:'remote.request',request:id});
-    again.send({type:'remote.result',seq:1,request:id,result:{ok:true,result:'stopped'}});await again.next();const response=await (await pending).json();expect(JSON.stringify(response)).toContain('stopped');expect(JSON.stringify(response)).not.toContain('wrong computer');
+    const id=crypto.randomUUID();const pending=rpc(auth.access_token,'tools/call',{name:'pitwall_stop',arguments:{job:'job-a',request_id:id}});const {request}=await link.next() as {request:string};
+    other.send({type:'remote.result',seq:1,request,result:{ok:true,result:'wrong computer'}});await other.next();await link.close();
+    const again=await openLink(origin,a.key);await again.next();expect(await again.next()).toMatchObject({type:'remote.request',request});
+    again.send({type:'remote.result',seq:1,request,result:{ok:true,result:'stopped'}});await again.next();const response=await (await pending).json();expect(JSON.stringify(response)).toContain('stopped');expect(JSON.stringify(response)).not.toContain('wrong computer');
     await again.close();await other.close();
   });
 });
@@ -397,6 +455,15 @@ describe('MCP job card', () => {
     const card = showSummary('Short summary');
     expect(card.element('summary').className).toBe('');
     expect(card.element('summary-toggle').hidden).toBe(true);
+  });
+
+  it('polls as the hiring agent', () => {
+    const card = runCard(script);
+    card.initialize();
+    const job = {...submitted, requested_by: 'bot-a'};
+    card.notify(result(job));
+    vi.advanceTimersByTime(3000);
+    expect(card.calls()[0]?.params).toEqual({name:'pitwall_status',arguments:{job:job.job_id,agent:'bot-a'}});
   });
 
   it('renders submitted, polls with backoff, and settles on the final summary and files', () => {

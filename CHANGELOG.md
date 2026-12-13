@@ -4,6 +4,7 @@
 
 ### Changed
 
+- Scope connector jobs to the hiring agent and connection. Expire stored requests and cached results after seven days.
 - Behavior change. Claude Code now checks permissions by default (**Read only**). Choose **Bypass permissions** in Loadout to skip checks for new jobs on that computer. Saved choices and pinned jobs keep their modes.
 
 ### Fixed

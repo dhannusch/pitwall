@@ -9,8 +9,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { AgentId, BridgeCall, DashboardMessage, JobId, MessageId, WebhookNotice } from "@pitwall/protocol";
 import { loadConfig, pitwallPaths } from "../config.ts";
 import type { Driver, DriverEvent, DriverStart } from "../drivers/driver.ts";
-import { answer } from "../daemon.ts";
-import { RemoteCommands } from "../remote.ts";
+import { connectorCommands } from "../daemon.ts";
 import { Roots } from "../roots.ts";
 import { Jobs } from "../jobs.ts";
 import { Store } from "../store/store.ts";
@@ -182,12 +181,7 @@ describe("worker bridge", () => {
       const backlog = store.database.prepare("INSERT INTO bridge_deliveries (id, agent, payload) VALUES (?, 'unregistered', '{}')");
       for (let i = 0; i < 20; i++) backlog.run(`old-${i}`);
       const roots = new Roots(paths, store);
-      const commands = new RemoteCommands({
-        store,
-        execute: (command, requestedBy, request) => answer(jobs, JSON.stringify({
-          ...command, agent: requestedBy, wait: false, ...(command.op === "reply" ? { messageId: request } : {}),
-        }), new AbortController().signal, () => {}, roots, bridge),
-      });
+      const commands = connectorCommands(jobs, roots, bridge, () => {});
       const remote = (command: unknown) => DashboardMessage.parse({
         type: "remote.request", seq: 1, request: crypto.randomUUID(), agent: connector, command,
       });
@@ -206,11 +200,40 @@ describe("worker bridge", () => {
       expect(notices).toMatchObject([{ id: messages[0]?.id, job: job.id, agent, kind: "result" }]);
       expect(store.database.prepare("SELECT agent FROM bridge_deliveries WHERE id = ?").get(notices[0]!.id)).toEqual({ agent });
 
-      const execute = async (command: unknown) => {
-        commands.handle(remote(command));
+      const execute = async (command: unknown, source = connector) => {
+        commands.handle(DashboardMessage.parse({ ...remote(command), agent: source }));
         await commands.close();
         return store.changesAfter(0).at(-1)?.message;
       };
+      expect(await execute({ op: "status", job: job.id, agent: bot })).toMatchObject({
+        result: { ok: true, result: { job_id: job.id, requested_by: agent } },
+      });
+      const missing = { result: { ok: false, error: { code: "job_not_found", message: `no job ${job.id}` } } };
+      for (const command of [
+        { op: "status", job: job.id },
+        { op: "thread", job: job.id },
+        { op: "reply", job: job.id, text: "Follow up" },
+        { op: "stop", job: job.id },
+        { op: "run", parent: job.id, task: "Child job" },
+      ]) {
+        expect(await execute({ ...command, agent: "other-bot" })).toMatchObject(missing);
+        expect(await execute({ ...command, agent }, "connector:other")).toMatchObject(missing);
+      }
+      expect(jobs.get(job.id).state).toBe("completed");
+      expect(store.listMessages(job.id)).toEqual(messages);
+      expect(await execute({ op: "status", agent: bot })).toMatchObject({
+        result: { ok: true, result: { jobs: [{ job_id: job.id }] } },
+      });
+      expect(await execute({ op: "status", agent: "other-bot" })).toMatchObject({
+        result: { ok: true, result: { jobs: [] } },
+      });
+      expect(await execute({ op: "thread", agent: bot, job: job.id })).toMatchObject({
+        result: { ok: true, result: { messages: [{ kind: "result" }] } },
+      });
+      expect(await execute({ op: "roots" })).toMatchObject({ result: { ok: true, result: { roots: [] } } });
+      expect(await execute({ op: "inbox", agent }, "connector:other")).toMatchObject({
+        result: { ok: true, result: { messages: [] } },
+      });
       expect(await execute({ op: "inbox", agent: bot })).toMatchObject({
         result: { ok: true, result: { messages: [{ job_id: job.id, kind: "result" }] } },
       });
@@ -225,6 +248,11 @@ describe("worker bridge", () => {
       expect(store.listMessages(job.id)).toContainEqual(expect.objectContaining({
         from: { agent }, body: "Follow up",
       }));
+
+      // A job that records no connection, such as one started before scoping, stays with its hiring agent.
+      const legacy = store.createJob({ id: JobId.parse("job-1e9ac700"), requestedBy: AgentId.parse(agent), worker: job.worker, task: "Older job", dir: job.dir });
+      expect(await execute({ op: "status", job: legacy.id, agent }, "connector:other")).toMatchObject({ result: { ok: true, result: { job_id: legacy.id } } });
+      expect(await execute({ op: "thread", job: legacy.id, agent: "other-bot" })).toMatchObject({ result: { ok: false, error: { code: "job_not_found" } } });
     } finally {
       await new Promise<void>((resolve) => server.close(() => resolve()));
     }
