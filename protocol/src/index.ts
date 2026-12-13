@@ -9,3 +9,4 @@ export * from "./onboarding.ts";
 export * from './access.ts';
 export * from './publish.ts';
 export * from "./tool-updates.ts";
+export * from "./title.ts";

@@ -3,6 +3,7 @@ import { page } from "../material/shell.ts";
 import { FloorState } from "./model.ts";
 import { renderFloor } from "./render.ts";
 import { style } from "./style.ts";
+import { promptClient, promptStyle } from "../prompt/index.ts";
 
 // The server escapes all model text. Client state is only the owner's current view.
 const client = `
@@ -100,6 +101,6 @@ export function floorResponse(raw: unknown, fragment = false): Response {
   const state = FloorState.parse(raw);
   const content = renderFloor(state);
   if (fragment) return new Response(content, { headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "x-content-type-options": "nosniff" } });
-  return page({ title: "Job monitor", current: "floor", live: true, head: pwaHead, style, script: client,
+  return page({ title: "Job monitor", current: "floor", live: true, head: pwaHead, style: style + promptStyle, script: client + promptClient,
     body: `<p id="connection" role="status" aria-live="polite"></p><div id="floor">${content}</div>` });
 }

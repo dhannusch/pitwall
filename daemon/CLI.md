@@ -33,6 +33,7 @@ Starts a job: one task for one worker.
 
 | Flag | Default | Meaning |
 | --- | --- | --- |
+| `--title <t>` | generated | A short title for the owner's job list, 3 to 8 words, at most 120 characters. See [Job titles](#job-titles). |
 | `--worker auto\|claude\|codex` | `auto` | The worker to hire. `auto` follows [How auto picks a worker](#how-auto-picks-a-worker). |
 | `--parent <job>` | none | Records a handoff from an existing job. Only the hiring agent starts jobs. |
 | `--dir <path>` | none | A folder inside a git repo. See [Job folders](#job-folders). Without it, the job runs in an empty scratch folder. |
@@ -52,6 +53,7 @@ pitwall run "Add a test for parseDate" --worker codex --dir ~/code/app
   "job_id": "job-3f9a01bc",
   "state": "submitted",
   "worker": "codex",
+  "title": "Add a test for parseDate",
   "task": "Add a test for parseDate",
   "dir": "/Users/me/.pitwall/jobs/job-3f9a01bc/work",
   "branch": "pitwall/job-3f9a01bc",
@@ -70,7 +72,7 @@ Without one, prints every job, newest first, without `activity` or `diff`:
 ```json
 {
   "jobs": [
-    { "job_id": "job-3f9a01bc", "state": "working", "worker": "codex", "task": "Add a test for parseDate", "dir": "...", "branch": "pitwall/job-3f9a01bc", "session_id": "...", "requested_by": "grok" }
+    { "job_id": "job-3f9a01bc", "state": "working", "worker": "codex", "title": "Add a test for parseDate", "task": "Add a test for parseDate", "dir": "...", "branch": "pitwall/job-3f9a01bc", "session_id": "...", "requested_by": "grok" }
   ]
 }
 ```
@@ -318,6 +320,7 @@ Return a 2xx response after accepting a notice. Other responses and connection f
   "job_id": "job-3f9a01bc",
   "state": "completed",
   "worker": "codex",
+  "title": "Add a test for parseDate",
   "task": "Add a test for parseDate",
   "dir": "/Users/me/.pitwall/jobs/job-3f9a01bc/work",
   "branch": "pitwall/job-3f9a01bc",
@@ -340,6 +343,7 @@ A key without a value is left out.
 | `job_id` | The job's id, `job-` and 8 hex digits. |
 | `state` | See [Job states](#job-states). |
 | `worker` | `claude` or `codex`. |
+| `title` | A short title. The `--title` given, else a generated one, else the task's first sentence. See [Job titles](#job-titles). |
 | `task` | The task as given. |
 | `dir` | The folder the worker runs in. |
 | `branch` | The job's branch, for a job in a git repo. |
@@ -351,6 +355,18 @@ A key without a value is left out.
 | `dismissed` | `true` when an external session has been hidden from the dashboard and status lists. |
 | `activity` | The worker's latest step: `at`, `kind` (`message`, `tool`, `file` or `usage`) and a one-line `line`. Only in `status <job>` and single-job answers. |
 | `result` | The last finished turn. `summary` is the worker's final message, or the error when the turn failed. `files` lists every path that differs from where the job started, committed or not, relative to the repo root. `diff` is the matching `git diff`, cut at 64,000 characters. `diff` is left out of `status` lists. |
+
+## Job titles
+
+Each job has a short title for the dashboard's job list, the job page and the chat card. Pitwall picks it in this order:
+
+1. The title the hiring agent passed: `--title`, or `title` on the connector's `pitwall_run`.
+2. A generated title, like a chat session title.
+3. The task's first sentence or line, without Markdown markers, cut at a word to about 80 characters. Jobs show this until a generated title arrives, and older jobs keep it.
+
+Neither tool writes a title into the session logs of a non-interactive run, so the daemon generates one. In the background, after a job starts, it asks the job's own tool once for a title of 3 to 8 words. Claude uses `claude -p --model haiku` and Codex uses `codex exec --ephemeral`. Neither call has tools, MCP servers or user settings, and neither saves a session. Each call gets the first 2,000 characters of the task on stdin. It runs in `$PITWALL_HOME/titles`, with the scrubbed environment workers get, and uses the CLI's own saved login. A job never waits for its title. Each job gets one attempt, one at a time, with a 45-second limit. After three failures in a row, that tool rests for 30 minutes. A failure leaves the derived title in place. Tasks of eight words or fewer already serve as titles, so they are not sent. External sessions get titles the same way.
+
+To turn generation off, set `"generateTitles": false` in `$PITWALL_HOME/config.json`. The change applies within seconds, without a restart.
 
 ## Job states
 
@@ -427,8 +443,9 @@ Codex runs in its `workspace-write` sandbox, which keeps every `.git` folder rea
 
 | Path | Contents |
 | --- | --- |
-| `config.json` | The `roots` allowlist. Managed by `allow` and `disallow`. |
-| `store.db` | Jobs, workers, messages, events, pending questions and webhook delivery state, in SQLite. |
+| `config.json` | The `roots` allowlist, managed by `allow` and `disallow`. Optional `askTimeoutSeconds` and `generateTitles`. |
+| `titles/` | The empty folder title generation runs in. |
+| `store.db` | Jobs, workers, messages, events, pending questions, webhook delivery state and title attempts, in SQLite. |
 | `agents.json` | Optional webhook endpoints and signing secrets per hiring agent. |
 | `pitwall.sock` | The daemon's socket. |
 | `daemon.pid` | The running daemon's process id. |

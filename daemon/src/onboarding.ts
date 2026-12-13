@@ -32,6 +32,8 @@ description: Hire the owner's Claude Code and Codex workers and follow their job
 When a Pitwall MCP connector for this installation is available, start jobs with
 pitwall_run by default so the owner sees a live job card in chat. Pass a fresh UUID
 as request_id for each new job. Reuse it only to retry the same submission.
+Pass a short title of 3 to 8 words, such as "Fix flaky login test", so the owner
+can scan their job list.
 Use the CLI to start jobs only when no connector is available, the connector fails,
 or the owner asks. Keep using the CLI for pr, prune, start and autostart.
 
@@ -42,7 +44,7 @@ With the owner's approval, use pitwall autostart install for startup after a res
 A shell hook runs only when a login or interactive shell starts. The dashboard shows the
 computer offline while the daemon is down.
 
-- Hire via CLI when needed: pitwall run "<task>" --worker auto --dir <approved-repo> --agent <your-id>
+- Hire via CLI when needed: pitwall run "<task>" --title "<3 to 8 words>" --worker auto --dir <approved-repo> --agent <your-id>
 - Check: pitwall status <job-id>
 - Read questions and notes: pitwall inbox --agent <your-id> --after <cursor>
 - Read the conversation: pitwall thread <job-id>

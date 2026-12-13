@@ -39,7 +39,9 @@ When a Pitwall MCP connector for the installation is available, start every job
 with its run tool (`pitwall_run`), even when the bot's shell is on the worker
 computer. The host then shows the owner a live job card in chat that updates
 until the job finishes. Pass a new request ID (a fresh UUID) on each run call;
-reuse one only to retry the same submission.
+reuse one only to retry the same submission. Pass a short `title` of 3 to 8
+words, such as "Fix flaky login test", so the owner can scan their job list.
+Without one, Pitwall generates a title.
 
 Use the CLI to start a job only when no connector is available, the connector
 fails, or the owner asks for it. Keep using the CLI for actions the connector

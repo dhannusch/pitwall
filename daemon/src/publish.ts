@@ -205,7 +205,7 @@ class Publication {
   }
 
   async #create(repo: string, ghRepo: string, branch: string, base: string, job: Job, options: PublishOptions): Promise<JobPr> {
-    const title = options.title === undefined ? defaultTitle(job.task) : options.title.replace(/\s+/g, " ").trim();
+    const title = options.title === undefined ? defaultTitle(job.title ?? job.task) : options.title.replace(/\s+/g, " ").trim();
     const body = options.body ?? defaultBody(job);
     const args = ["pr", "create", "--repo", ghRepo, `--head=${branch}`, `--base=${base}`, `--title=${title}`, `--body=${body}`, ...(options.draft ? ["--draft"] : [])];
     const created = await this.#ghRun(repo, args);

@@ -1,4 +1,4 @@
-import { AgentId } from "@pitwall/protocol";
+import { AgentId, JobTitle, TITLE_LIMIT } from "@pitwall/protocol";
 import { resolve } from "node:path";
 import { parseArgs, type ParseArgsOptionsConfig } from "node:util";
 import { expandHome } from "../config.ts";
@@ -72,15 +72,19 @@ const specs: Record<string, Spec> = {
       wait: { type: "boolean" },
       timeout: { type: "string" },
       agent: { type: "string" },
+      title: { type: "string" },
     },
     build: (values, positionals, ctx) => {
       if (values.detach && values.wait) throw bad("--detach and --wait cannot be used together");
       const worker = WorkerChoice.safeParse(values.worker);
       if (!worker.success) throw bad(`--worker must be auto, claude or codex, not ${String(values.worker)}`);
       const dir = string(values, "dir");
+      const title = string(values, "title");
+      if (title !== undefined && !JobTitle.safeParse(title).success) throw bad(`--title needs 1 to ${TITLE_LIMIT} characters`);
       return call({
         op: "run",
         task: text(positionals, "task", ctx),
+        ...(title === undefined ? {} : { title }),
         worker: worker.data,
         dir: dir === undefined ? undefined : resolve(ctx.cwd, expandHome(dir)),
         agent: agent(values, ctx),

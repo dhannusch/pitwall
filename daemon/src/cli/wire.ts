@@ -1,4 +1,4 @@
-import { BridgeCall } from "@pitwall/protocol";
+import { BridgeCall, JobTitle } from "@pitwall/protocol";
 import { z } from "zod";
 
 export const errorCodes = [
@@ -58,6 +58,7 @@ export const Request = z.discriminatedUnion("op", [
   z.object({
     op: z.literal("run"),
     task: text,
+    title: JobTitle.optional(),
     worker: WorkerChoice,
     dir: z.string().optional(),
     parent: text.optional(),

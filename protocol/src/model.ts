@@ -68,6 +68,10 @@ export const Job = z.object({
   parent: JobId.optional(),
   requestedBy: AgentId,
   worker: WorkerId,
+  /** A short human title from the hiring agent. Older jobs have none; show `jobTitle(job)` instead. */
+  title: z.string().max(200).optional(),
+  /** A title the daemon generated with the job's own tool, filled in after the job starts. Older readers ignore it. */
+  generatedTitle: z.string().max(200).optional(),
   task: z.string(),
   dir: z.string(),
   sessionId: z.string().optional(),

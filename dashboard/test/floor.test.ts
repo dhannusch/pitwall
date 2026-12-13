@@ -95,6 +95,7 @@ describe("inline job code", () => {
     expect(html).toContain('Run <code>printf hello</code>');
     expect(html).toContain('Checked <code>config.ts</code>');
     expect(html).toContain('Updated <code>README.md</code>');
-    expect(html).not.toContain('`printf hello`');
+    // The copy button's hidden source keeps the exact prompt. Nothing rendered shows raw backticks.
+    expect(html.replace(/<textarea[^>]*>[^<]*<\/textarea>/g, "")).not.toContain('`printf hello`');
   });
 });

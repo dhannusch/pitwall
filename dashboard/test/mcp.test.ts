@@ -113,6 +113,32 @@ describe('MCP command routing',()=>{
     const noId=await (await rpc(auth.access_token,'tools/call',{name:'pitwall_run',arguments:{task:'new'}})).json();expect(noId).toHaveProperty('error');
     await link.close();
   });
+  it('advertises an optional job title and passes it to the computer', async () => {
+    const {daemonId, key} = await pairDaemon(origin, cookie);
+    const link = await openLink(origin, key);
+    await link.next();
+    try {
+      const auth = await connect(daemonId);
+      const tools = await (await rpc(auth.access_token, 'tools/list')).json() as {result: {tools: {name: string; description: string; inputSchema: {required?: string[]}}[]}};
+      const run = tools.result.tools.find(({name}) => name === 'pitwall_run')!;
+      expect(run.description).toContain('short title');
+      expect(run).toHaveProperty('inputSchema.properties.title.maxLength', 120);
+      expect(run).toHaveProperty('inputSchema.properties.title.description', expect.stringContaining('under 80 characters'));
+      expect(run.inputSchema.required ?? []).not.toContain('title');
+      for (const title of ['   ', 'x'.repeat(121), 42]) {
+        const bad = await rpc(auth.access_token, 'tools/call', {name: 'pitwall_run', arguments: {task: 'tiny', title, request_id: crypto.randomUUID()}});
+        expect(await bad.json()).toHaveProperty('error.code', -32602);
+      }
+      const request_id = crypto.randomUUID();
+      const pending = rpc(auth.access_token, 'tools/call', {name: 'pitwall_run', arguments: {task: 'A long task.', title: '  Fix login flake ', request_id}});
+      expect(await link.next()).toMatchObject({type: 'remote.request', request: request_id, command: {op: 'run', task: 'A long task.', title: 'Fix login flake'}});
+      link.send({type: 'remote.result', seq: 1, request: request_id, result: {ok: true, result: {job_id: 'job-t', state: 'submitted', title: 'Fix login flake'}}});
+      await link.next();
+      expect(await (await pending).json()).toHaveProperty('result.structuredContent.result.result.title', 'Fix login flake');
+    } finally {
+      await link.close();
+    }
+  });
   it('advertises optional agent IDs and rejects invalid IDs before dispatch', async () => {
     const {daemonId} = await pairDaemon(origin, cookie);
     const auth = await connect(daemonId);
@@ -162,7 +188,7 @@ describe('MCP job card', () => {
   const uri = 'ui://pitwall/job.html';
   let jobUrl: string;
   const requestId = '5192a6f1-090f-4715-8be6-f91a52ccc24f';
-  const submitted = {job_id: 'job-live', state: 'submitted', task: 'Tiny task'};
+  const submitted: {job_id: string; state: string; task: string; title?: string} = {job_id: 'job-live', state: 'submitted', task: 'Tiny task'};
   const working = {...submitted, state: 'working', activity: {line: 'Reading README.md'}};
   const result = (job = submitted, url = jobUrl) => ({
     structuredContent: {status: 'done', request_id: requestId, result: {ok: true, result: job}, url},
@@ -214,7 +240,7 @@ describe('MCP job card', () => {
     return card;
   }
 
-  it('renders a single title with inline markdown and a four-line clamp', () => {
+  it('renders a single title with inline markdown and a two-line clamp', () => {
     const card = runCard(script);
     card.initialize();
     const longLine = 'Long title '.repeat(25).trim();
@@ -228,12 +254,23 @@ describe('MCP job card', () => {
     expect(title.textContent).toBe('Run git log --oneline -3 - Review Docs Insecure ' + longLine);
     expect(title.attributes.get('title')).toBe(title.textContent);
     const titleCss = /#title\s*\{([^}]+)\}/.exec(resource.text)?.[1];
-    for (const rule of ['display:-webkit-box', '-webkit-box-orient:vertical', '-webkit-line-clamp:4', 'overflow:hidden']) {
+    for (const rule of ['display:-webkit-box', '-webkit-box-orient:vertical', '-webkit-line-clamp:2', 'overflow:hidden']) {
       expect(titleCss).toContain(rule);
     }
 
     card.notify(result({...submitted, task: ''}));
     expect(title.tree()).toEqual(['h2', 'Pitwall']);
+  });
+
+  it('prefers the job title over the task and keeps it as text', () => {
+    const card = runCard(script);
+    card.initialize();
+    card.notify(result({...submitted, title: 'Fix `parseDate` <img src=x onerror=alert(1)>', task: 'A long prompt.\n\n- with\n- a list'}));
+    const title = card.element('title');
+    expect(title.textContent).toBe('Fix parseDate <img src=x onerror=alert(1)>');
+    expect(title.children.map(child => child.tree())).toEqual([['code', 'parseDate']]);
+    card.notify(result({...submitted, title: '   ', task: 'Older daemon task'}));
+    expect(title.textContent).toBe('Older daemon task');
   });
 
   it.each([

@@ -1,12 +1,13 @@
 import { z } from "zod";
 import { AgentId } from "./model.ts";
+import { JobTitle } from "./title.ts";
 
 const text = z.string().trim().min(1).max(64_000);
 const id = z.string().min(1).max(100);
 const agent = z.string().trim().pipe(AgentId.max(100)).optional().describe("The calling bot's own stable agent ID, the same ID it registers with pitwall hooks set.");
 /** Public connector operations. Internal bridge calls and login/configuration commands are excluded. */
 export const RemoteRequest = z.discriminatedUnion("op", [
-  z.object({ op: z.literal("run"), task: text, worker: z.enum(["claude", "codex", "auto"]).default("auto"), dir: z.string().min(1).max(4096).optional(), parent: id.optional(), agent }),
+  z.object({ op: z.literal("run"), task: text, title: JobTitle.optional().describe("A short human title for the owner's dashboard, under 80 characters, such as \"Fix flaky login test\". Pitwall derives one from the task's first sentence when omitted."), worker: z.enum(["claude", "codex", "auto"]).default("auto"), dir: z.string().min(1).max(4096).optional(), parent: id.optional(), agent }),
   z.object({ op: z.literal("status"), job: id.optional() }),
   z.object({ op: z.literal("reply"), job: id, text, agent }),
   z.object({ op: z.literal("stop"), job: id }),

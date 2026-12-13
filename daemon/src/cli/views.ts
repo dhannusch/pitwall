@@ -1,5 +1,5 @@
 import type { Jobs } from "../jobs.ts";
-import type { Event, GithubLogin, Job, Worker, WorkerId } from "@pitwall/protocol";
+import { jobTitle, type Event, type GithubLogin, type Job, type Worker, type WorkerId } from "@pitwall/protocol";
 
 // The JSON the CLI prints. Agents learn these shapes, so they stay snake_case and stable while
 // the store's types change underneath. Keys whose value is undefined are left out.
@@ -11,6 +11,8 @@ export function jobView(job: Job, { branch, activity, diff }: { branch?: string;
     job_id: job.id,
     state: job.state,
     worker: job.worker,
+    // Always present: the hiring agent's title, or one derived from the task for jobs without one.
+    title: jobTitle(job),
     task: job.task,
     dir: job.dir,
     branch,

@@ -6,7 +6,7 @@ import { OAuth, type Grant } from "./oauth.ts";
 
 const protocols = ['2025-11-25','2025-06-18','2025-03-26'];
 const descriptions: Record<RemoteRequest['op'],string> = {
-  run:'Start a worker job on the approved computer. Return immediately, then poll status. Use a new request_id UUID for each new job and reuse it for retries.',
+  run:'Start a worker job on the approved computer. Return immediately, then poll status. Use a new request_id UUID for each new job and reuse it for retries. Pass a short title of 3 to 8 words, such as "Fix flaky login test", so the owner can scan their job list. Without one, Pitwall generates a title or uses the task\'s first sentence.',
   status:'Read one job or list jobs and coding tool updates on the approved computer.', reply:'Answer or steer a job. Use a stable request_id UUID to retry safely.',
   stop:'Stop a Pitwall job or dismiss an external session on the approved computer. Use a stable request_id UUID for retries.', usage:'Read worker login state, plan capacity, and automatic worker selection. Includes GitHub CLI login status when known.',
   inbox:'Read messages for the supplied agent after an optional cursor. Defaults to the shared connector ID.', thread:'Read a job thread on the approved computer.',
