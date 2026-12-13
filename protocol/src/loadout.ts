@@ -1,7 +1,8 @@
 import { z } from "zod";
+import { ToolUpdates } from "./tool-updates.ts";
+import { Tool } from "./tool.ts";
 
-export const Tool = z.enum(["claude", "codex"]);
-export type Tool = z.infer<typeof Tool>;
+export { Tool };
 
 const isoDate = z.iso.datetime().transform((s) => new Date(s));
 const sha256 = z.string().regex(/^[0-9a-f]{64}$/);
@@ -128,6 +129,7 @@ export const LoadoutStatus = z.object({
   error: z.string().max(500).optional(),
   checkedAt: isoDate,
   tools: z.object({ claude: ToolProbe, codex: ToolProbe }),
+  toolUpdates: ToolUpdates.optional(),
   items: z.array(ItemStatus).max(128),
 });
 export type LoadoutStatus = z.infer<typeof LoadoutStatus>;

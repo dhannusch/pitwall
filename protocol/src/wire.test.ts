@@ -106,6 +106,7 @@ const daemonSamples: ByType<DaemonMessage> = {
 };
 
 const dashboardSamples: ByType<DashboardMessage> = {
+  "tool.update": { type: "tool.update", seq: 42, command: { action: "update", tool: "codex", current: "0.172.0", latest: "0.177.4" } },
   "login.complete": { type: "login.complete", seq: 1, tool: "claude", flow: request, envelope: { request, publicKey: "A".repeat(87), iv: "A".repeat(16), ciphertext: "A".repeat(24) } },
   "loadout.snapshot": { type: "loadout.snapshot", seq: 1, request, loadout },
   "remote.request": { type: "remote.request", seq: 10, request, agent: "connector:test", command: { op: "status" } },

@@ -92,11 +92,13 @@ function daemonPid(paths: Paths): number | null {
 function startDaemon(paths: Paths): { pid: number | undefined; exitCode: () => number | null } {
   mkdirSync(paths.home, { recursive: true, mode: 0o700 });
   const log = openSync(paths.log, "a");
+  const env: NodeJS.ProcessEnv = { ...process.env, PITWALL_HOME: paths.home };
+  delete env.CLAUDE_CODE_OAUTH_TOKEN;
   const child = spawn(process.execPath, [...process.execArgv, main, "daemon"], {
     detached: true,
     stdio: ["ignore", log, log],
     cwd: paths.home,
-    env: { ...process.env, PITWALL_HOME: paths.home },
+    env,
   });
   closeSync(log);
   let exitCode: number | null = null;

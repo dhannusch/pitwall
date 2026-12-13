@@ -33,7 +33,7 @@ Workers start from the daemon's environment. Before a worker starts, Pitwall rem
 
 Pitwall checks values up to 64 KiB for shell assignments to secret names, PEM private key headers, and known token formats.
 
-Pitwall also removes `__CURSOR_SANDBOX*`, `CLAUDECODE`, `CLAUDE_*`, `MCP_*` and `ANTHROPIC_*`. The Claude driver keeps `CLAUDE_CODE_OAUTH_TOKEN` when the owner has no saved Claude login.
+Pitwall also removes `__CURSOR_SANDBOX*`, `CLAUDECODE`, `CLAUDE_*`, `MCP_*` and `ANTHROPIC_*`. The daemon drops `CLAUDE_CODE_OAUTH_TOKEN`. Sign in through Claude Code so the daemon can use the CLI’s own login.
 
 To give workers a variable that matches the scrub, list its name in the daemon's `PITWALL_WORKER_ENV_ALLOW`, separated by commas or spaces. For example, `PITWALL_WORKER_ENV_ALLOW="NPM_TOKEN"`. The allowlist bypasses the secret name and value checks. Pitwall still removes inherited agent variables and the scrub's control variables. If you sign in to Codex with an API key in the environment, add `OPENAI_API_KEY` here or use the Codex login flow instead.
 

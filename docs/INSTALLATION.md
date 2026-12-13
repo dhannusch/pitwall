@@ -208,3 +208,12 @@ Use the app at least every 30 days. Opening it from a notification counts. Pitwa
 If every device is signed out, open /recover. It generates a new random key in your browser. Copy it. In the Cloudflare dashboard, choose Workers & Pages → your Worker → Settings → Runtime variables and secrets. Edit PITWALL_ADMIN_KEY, choose Rotate, paste the new key and choose Deploy. Saving a version without deploying is insufficient. These labels were checked against the live dashboard on 2026-12-05. Return to /recover and choose I deployed this key. Recovery signs out every owner device and creates one five-minute link. The key is consumed. If the link expires, generate and deploy another new key. Keep the recovery page open while working in Cloudflare. Do not paste the key into an agent chat.
 
 When upgrading an older dashboard, existing push subscriptions cannot be safely attributed to sessions. Re-enable notifications on each device after the upgrade. Devices shows this prompt. Existing paired computers, connector grants and running jobs are preserved.
+
+
+## Update Claude Code and Codex
+
+Open **Loadout** on the dashboard and select the worker computer. When an update is available, select **Update** or follow the instructions shown for that installation. The daemon waits for its jobs on that tool to finish, then refreshes the model list after the update.
+
+To let Pitwall update writable npm installs between jobs, open **Settings**, choose **Tool updates**, and turn on **Keep coding tools up to date automatically**. The switch starts off for each computer. Claude Code’s native updater keeps its own release channel and schedule.
+
+Use the tools’ built-in sign-in flows on the worker computer. The daemon does not inherit `CLAUDE_CODE_OAUTH_TOKEN`.

@@ -374,6 +374,7 @@ export class Jobs {
   readonly #log: (line: string) => void;
   readonly #runs = new Map<JobId, Run>();
   readonly #closing = new Map<JobId, number>();
+  readonly #maintenance = new Map<Tool, Promise<void>>();
   readonly #pruning = new Set<JobId>();
   readonly #folders = new Map<JobId, Folder | undefined>();
   readonly #changed = new EventEmitter().setMaxListeners(0);
@@ -395,6 +396,17 @@ export class Jobs {
   /** Closes child processes before the daemon closes its store. Unfinished jobs reconcile on restart. */
   async close(): Promise<void> {
     await Promise.all([...this.#runs].map(([id, run]) => this.#retire(id, run)));
+  }
+
+  /** Reserve a tool only after every managed process using it has closed. */
+  reserveTool(tool: Tool, work: () => Promise<void>): Promise<void> | undefined {
+    if (this.#maintenance.has(tool)) return undefined;
+    for (const id of [...this.#runs.keys(), ...this.#closing.keys()]) {
+      if (this.#toolOf(this.get(id)) === tool) return undefined;
+    }
+    const reserved = Promise.resolve().then(work).finally(() => this.#maintenance.delete(tool));
+    this.#maintenance.set(tool, reserved);
+    return reserved;
   }
 
   requireInput(id: string): void { this.#update(this.get(id).id, { move: "ask" }); }
@@ -628,6 +640,7 @@ export class Jobs {
   async #start(run: Run, job: Job, task: string, sessionId: string | undefined): Promise<Driver> {
     this.requireRunFolder(job.id);
     const tool = this.#toolOf(job);
+    await this.#maintenance.get(tool)?.catch(() => {});
     const folder = await this.#folder(job.id);
     const jobDir = join(this.#jobsDir, job.id);
     const setup = await runSetup(jobDir, await this.#setup(job, tool, jobDir), folder);

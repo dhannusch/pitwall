@@ -21,6 +21,7 @@ import { Logins } from "./logins.ts";
 import { publishJob } from "./publish.ts";
 import { PublishCommands } from "./publish-commands.ts";
 import { Roots } from "./roots.ts";
+import { ToolUpdateService } from "./tool-updates/service.ts";
 import { Store } from "./store/store.ts";
 
 const driverFor: Record<Tool, (sandbox: { writableRoots: readonly string[] }) => Driver> = {
@@ -51,10 +52,10 @@ const ops: { [K in Request["op"]]: Op<K> } = {
     if (request.wait) await waitForJob(jobs, job.id, request.timeout, signal);
     return full(jobs, job.id);
   },
-  async status(jobs, { job }) {
+  async status(jobs, { job }, _signal, _roots, _bridge, loadout) {
     if (job !== undefined) return full(jobs, job);
     const list = jobs.list().map(async (j) => jobView(j, { branch: await jobs.branch(j.id), diff: false }));
-    return { jobs: await Promise.all(list) };
+    return { jobs: await Promise.all(list), toolUpdates: loadout?.updates?.status() };
   },
   async reply(jobs, request, signal, _roots, bridge) {
     const job = await (bridge ? bridge.reply(request) : jobs.reply(request));
@@ -189,6 +190,7 @@ export function startServices(paths: Paths, store: Store, log: (line: string) =>
  * so starting twice converges to one daemon.
  */
 export async function runDaemon(paths: Paths, log = (line: string) => console.log(`${new Date().toISOString()} ${line}`)): Promise<void> {
+  delete process.env.CLAUDE_CODE_OAUTH_TOKEN;
   mkdirSync(paths.home, { recursive: true, mode: 0o700 });
   mkdirSync(paths.jobs, { recursive: true });
   const lock = holdLock(paths.lock);
@@ -207,6 +209,12 @@ export async function runDaemon(paths: Paths, log = (line: string) => console.lo
     jobsDir: paths.jobs, dataHome: paths.home, config: () => loadConfig(paths.config), drivers: (tool, sandbox) => tool === "claude" ? new ClaudeDriver({ savedLogin: () => store.savedClaudeLogin }) : drivers(tool, sandbox), log,
     onLogin: (tool, reading) => logins.report(tool, reading),
   });
+  const updates = new ToolUpdateService({
+    store, changed: () => loadout.publishUpdates(),
+    reserve: (tool, work) => jobs.reserveTool(tool, work),
+    refresh: (tool) => loadout.refreshTools(tool),
+  });
+  loadout.updates = updates;
   bridge = new Bridge(store, paths, jobs, log);
   jobs.reconcile();
   const roots = new Roots(paths, store);
@@ -223,6 +231,7 @@ export async function runDaemon(paths: Paths, log = (line: string) => console.lo
   renameSync(`${paths.pid}.tmp`, paths.pid);
   log(`daemon ${process.pid} listening on ${paths.socket}`);
   loadout.start();
+  updates.start();
   logins.start();
   const commands = new RemoteCommands({ store, execute: (command, agent, request) => {
     const payload = { ...command, agent, wait: false, ...(command.op === "reply" ? { messageId: request } : {}) };
@@ -239,6 +248,7 @@ export async function runDaemon(paths: Paths, log = (line: string) => console.lo
     rmSync(paths.pid, { force: true });
     await bridge.close();
     await commands.close();
+    await updates.close();
     await jobs.close();
     await loadout.close();
     await logins.close();

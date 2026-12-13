@@ -193,3 +193,29 @@ it("answers setup snapshot requests, including replayed requests, without granti
     expect(await link.next()).toEqual({ type: "ack", upTo: 1 });
   } finally { await link.close(); }
 });
+
+it("shows updates and sends an allowlisted request only for the same-origin owner", async () => {
+  const { daemonId, key } = await pairDaemon(origin, cookie);
+  const link = await openLink(origin, key);
+  try {
+    await link.next();
+    const path = "/api/loadout/tool-update";
+    const command = { action: "update", tool: "codex", current: "0.172.0", latest: "0.177.4" };
+    const request = { daemon: daemonId, command };
+    expect((await post(path, request)).status).toBe(409);
+    link.send({ type: "loadout.status", seq: 1, status: { ...status, toolUpdates: {
+      automatic: false, tools: { codex: { state: "available", current: command.current, latest: command.latest, method: "npm", canUpdate: true } },
+    } } });
+    await link.next();
+    const page = await fetch(`${origin}/loadout?daemon=${daemonId}`, { headers: { cookie } });
+    expect(await page.text()).toContain("0.172.0 → 0.177.4");
+    expect((await post(path, request, { origin: "https://elsewhere.test" })).status).toBe(403);
+    expect((await post(path, request, { origin, cookie: "" })).status).toBe(401);
+    expect((await post(path, { ...request, command: { ...command, args: ["anything"] } })).status).toBe(400);
+    expect((await post(path, request)).status).toBe(202);
+    expect(await link.next()).toEqual({ type: "tool.update", seq: 1, command });
+    const automatic = { action: "automatic", enabled: true };
+    expect((await post(path, { daemon: daemonId, command: automatic })).status).toBe(202);
+    expect(await link.next()).toEqual({ type: "tool.update", seq: 1, command: automatic });
+  } finally { await link.close(); }
+});

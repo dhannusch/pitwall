@@ -3,7 +3,7 @@ import { Mcp } from "./mcp/index.ts";
 import { PushStore } from "./push/store.ts";
 import { z } from "zod";
 import { DurableObject } from "cloudflare:workers";
-import { JobId, LoginEnvelope, PUBLISH_FEATURE, PublishError, PushRegistration, emptyLoadout, parseDaemonMessage, parseTranscriptFrame, type GithubLogin, type LoginFlow, type LoginTarget, type DashboardMessage, type ItemKey, type JobPr, type Loadout, type Resolution, type Worker } from "@pitwall/protocol";
+import { JobId, LoadoutStatus, LoginEnvelope, PUBLISH_FEATURE, PublishError, PushRegistration, emptyLoadout, parseDaemonMessage, parseTranscriptFrame, type GithubLogin, type LoginFlow, type LoginTarget, type DashboardMessage, type ItemKey, type JobPr, type Loadout, type Resolution, type ToolUpdateAction, type Worker } from "@pitwall/protocol";
 import { safeEqual, bearer, json, normalizeCode, randomCode, randomToken, sha256Hex } from "./util.ts";
 
 export interface Env {
@@ -756,6 +756,27 @@ export class Owner extends DurableObject<Env> {
   }
 
   // ---- reads for the owner --------------------------------------------------------
+
+  toolUpdate(daemon: string, command: ToolUpdateAction): { status: number; error?: string } {
+    const link = this.#link(daemon);
+    if (!link) return { status: 409, error: "Connect this computer to change tool updates." };
+    const row = this.#one<{ data: string }>("SELECT data FROM loadout_status WHERE daemon = ?", daemon);
+    const updates = LoadoutStatus.safeParse(row && JSON.parse(row.data)).data?.toolUpdates;
+    if (!updates) return { status: 409, error: "This computer has not reported tool update support." };
+    if (command.action === "update") {
+      const status = updates.tools[command.tool];
+      if (!status || status.state === "updated" || !status.canUpdate ||
+          status.current !== command.current || status.latest !== command.latest) {
+        return { status: 409, error: "This update changed. Check the current tool version." };
+      }
+    }
+    try {
+      link.send(JSON.stringify({ type: "tool.update", seq: 1, command } satisfies DashboardMessage));
+      return { status: 202 };
+    } catch {
+      return { status: 409, error: "The computer disconnected. Try again when it is online." };
+    }
+  }
 
   /** One computer's loadout as saved and as its daemon last reported it, or null for an unknown id. */
   loadoutState(daemon: string | null) {
