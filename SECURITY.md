@@ -4,11 +4,9 @@
 
 Only the current development branch is supported during the pre-release period. There is no security response SLA yet.
 
-Use the repository's **Security → Report a vulnerability** option when private vulnerability reporting is available. If that option is absent, open an issue asking for a private reporting channel without describing the vulnerability. Wait for a private channel before sharing exploit details. Never post credentials, private prompts, session logs or customer code publicly.
+Use [GitHub private vulnerability reporting](https://github.com/dhannusch/pitwall/security/advisories/new). Do not report vulnerabilities in public issues. Never post credentials, private prompts, session logs or customer code publicly.
 
 Include the affected revision, a minimal reproduction with fictional data, the impact and any suggested fix. Remove tokens, owner sign-in links, pairing codes, webhook secrets, push subscriptions and account details. Keep disclosure private until the maintainer has assessed the report and coordinated a fix.
-
-Private vulnerability reporting must be enabled by the repository owner before public launch. The local source tree cannot enable this hosting setting.
 
 ## Security model
 
