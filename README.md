@@ -57,6 +57,13 @@ Follow the [installation guide](docs/INSTALLATION.md) to deploy the matching das
 
 </details>
 
+## Non-goals
+
+- Pitwall offers no hosted service. You run the dashboard in your Cloudflare account.
+- Pitwall runs your installed copies of Claude Code and Codex without replacing either tool.
+- Pitwall uses the CLIs to run jobs. It never scrapes provider sites or calls undocumented provider endpoints.
+- Pitwall keeps its settings separate and leaves `~/.claude` and `~/.codex` to the tools themselves.
+
 ## Links
 
 [Changelog](CHANGELOG.md) · [Known limitations](docs/GETTING_STARTED.md#current-limitations) · [Security](SECURITY.md) · [Contributing](CONTRIBUTING.md) · [MIT license](LICENSE) · [Third-party notices](THIRD_PARTY_NOTICES.md)
