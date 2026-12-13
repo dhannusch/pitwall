@@ -452,6 +452,21 @@ describe("stop", () => {
     expect(driver.interrupts).toBe(0);
   });
 
+  it("dismisses external jobs idempotently and hides them from status lists", async () => {
+    const id = JobId.parse("untracked-codex-session");
+    store.createJob({ id, requestedBy: AgentId.parse("codex_exec"), worker: WorkerId.parse("codex"),
+      task: "External job", dir: "/workspace", untracked: true });
+    store.updateJob(id, { move: "start" });
+    const request = (body: unknown) => answer(jobs, JSON.stringify(body), new AbortController().signal, () => {},
+      new Roots(pitwallPaths({ PITWALL_HOME: root }), store));
+    expect(await request({ op: "status" })).toMatchObject({ ok: true, result: { jobs: [{ job_id: id }] } });
+    const stop = { op: "stop", job: id };
+    const dismissed = await request(stop);
+    expect(dismissed).toMatchObject({ ok: true, result: { job_id: id, dismissed: true, state: "working" } });
+    expect(await request(stop)).toEqual(dismissed);
+    expect(await request({ op: "status" })).toMatchObject({ ok: true, result: { jobs: [] } });
+  });
+
   it("reports an unknown job as job_not_found", async () => {
     await expect(jobs.stop("job-missing")).rejects.toBeInstanceOf(PitwallError);
     await expect(jobs.stop("job-missing")).rejects.toMatchObject({ code: "job_not_found" });

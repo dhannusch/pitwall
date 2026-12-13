@@ -69,7 +69,7 @@ type Worker = {
 }
 
 type JobState =
-  | "submitted" | "working" | "input-required"
+  | "submitted" | "working" | "input-required" | "idle"
   | "completed" | "canceled" | "failed"
 
 type Job = {
@@ -82,6 +82,7 @@ type Job = {
   sessionId?: string
   state: JobState
   untracked?: boolean
+  dismissed?: true
   result?: { summary: string; files: string[]; diff?: string; branch?: string }
   pr?: { url: string; number?: number }
 }

@@ -17,6 +17,7 @@ export const states = {
   submitted: { label: "Starting", line: "Waiting for the worker to start.", tone: "pend" },
   working: { label: "Working", line: "Waiting for the next activity.", tone: "busy" },
   "input-required": { label: "Needs input", line: "Waiting for the hiring agent to answer.", tone: "warn" },
+  idle: { label: "Idle", line: "No recent session activity.", tone: "idle" },
   completed: { label: "Completed", line: "Job completed.", tone: "ok" },
   canceled: { label: "Canceled", line: "Job stopped.", tone: "idle" },
   failed: { label: "Failed", line: "Job failed.", tone: "miss" },

@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { Job } from "@pitwall/protocol";
+import { JobId, type Job } from "@pitwall/protocol";
 import { Store } from "../store/store.ts";
 import { openTailer, startTailer, type Tailer, type TailerOptions } from "./tailer.ts";
 
@@ -115,6 +115,56 @@ describe("tailer", () => {
       { window: "5h", usedPercent: 14, resetsAt: new Date(1796054400 * 1000) },
       { window: "week", usedPercent: 7, resetsAt: new Date(1796544000 * 1000) },
     ]);
+  });
+
+  it.each(["claude", "codex"] as const)("ages an unchanged %s log to idle and follows resumed work", async (tool) => {
+    const file = tool === "claude" ? claudeFile : codexFile;
+    const id = JobId.parse(tool === "claude" ? claudeJob : codexJob);
+    const log = (tool === "claude" ? claudeLog : codexLog).toString();
+    const end = tool === "claude" ? '"stop_reason":"end_turn"' : '"type":"task_complete"';
+    const rows = log.trimEnd().split("\n");
+    const turnEnd = rows.findIndex((row) => row.includes(end));
+    expect(turnEnd).toBeGreaterThan(0);
+    writeFileSync(file, rows.slice(0, turnEnd).join("\n") + "\n");
+    const clock = vi.spyOn(Date, "now");
+    try {
+      const now = Date.now();
+      const t = tailer();
+      await t.scan();
+      expect(store.getJob(id)?.state).toBe("working");
+      clock.mockReturnValue(now + 16 * 60_000);
+      await t.scan();
+      expect(store.getJob(id)?.state).toBe("idle");
+      await reopen().scan();
+      expect(store.getJob(id)?.state).toBe("idle");
+
+      clock.mockReturnValue(now);
+      const resumed = tool === "claude"
+        ? JSON.stringify({ type: "user", message: { content: "Continue" } })
+        : JSON.stringify({ type: "event_msg", payload: { type: "task_started" } });
+      appendFileSync(file, resumed + "\n");
+      await reopen().scan();
+      expect(store.getJob(id)?.state).toBe("working");
+
+      appendFileSync(file, rows.slice(turnEnd).join("\n") + "\n");
+      clock.mockReturnValue(now + 16 * 60_000);
+      await reopen().scan();
+      expect(store.getJob(id)?.state).toBe("completed");
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
+  it("keeps a dismissed job hidden when its log grows across a restart", async () => {
+    writeFileSync(codexFile, codexLog);
+    await tailer().scan();
+    const id = JobId.parse(codexJob);
+    store.updateJob(id, { dismissed: true });
+    appendFileSync(codexFile, codexLog);
+    await reopen().scan();
+    expect(store.getJob(id)).toMatchObject({ dismissed: true, state: "completed" });
+    expect(lines(codexJob)).toEqual(codexEvents);
+    expect(readFileSync(codexFile)).toEqual(Buffer.concat([codexLog, codexLog]));
   });
 
   it("files limits on the worker already registered for the tool", async () => {

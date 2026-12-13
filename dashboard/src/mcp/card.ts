@@ -32,10 +32,11 @@ ul{padding-left:18px}
 <script>
 const element = id => document.getElementById(id);
 const dashboardOrigin = ${JSON.stringify(new URL(origin).origin)};
-const terminal = new Set(['completed', 'failed', 'canceled']);
+const terminal = new Set(['completed', 'failed', 'canceled', 'idle']);
 const stateDescriptions = new Map([
   ['submitted', 'Waiting for a worker…'],
   ['working', 'Working…'],
+  ['idle', 'No recent session activity.'],
   ['input-required', 'Waiting for an answer…'],
   ['completed', 'No summary.'],
   ['failed', 'Job failed.'],

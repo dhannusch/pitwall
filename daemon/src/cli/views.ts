@@ -18,6 +18,7 @@ export function jobView(job: Job, { branch, activity, diff }: { branch?: string;
     requested_by: job.requestedBy,
     parent: job.parent,
     untracked: job.untracked,
+    dismissed: job.dismissed,
     pr: job.pr && { url: job.pr.url, number: job.pr.number },
     activity: activity && { at: activity.at.toISOString(), kind: activity.kind, line: activity.line },
     result: job.result && {
