@@ -101,12 +101,21 @@ const lineRules: Rules = {
     message.content.flatMap((block) => dispatch(blockRules, block, at)),
   ),
   rate_limit_event: rule(
-    z.object({ rate_limit_info: z.object({ rateLimitType: z.string().optional(), resetsAt: z.number().optional(),
-      status: z.enum(["allowed", "allowed_warning", "rejected"]).optional().catch(undefined) }) }),
-    ({ rate_limit_info: { rateLimitType, resetsAt, status } }) => {
+    z.object({ rate_limit_info: z.object({
+      rateLimitType: z.string().optional(),
+      resetsAt: z.number().optional(),
+      status: z.enum(["allowed", "allowed_warning", "rejected"]).optional().catch(undefined),
+      utilization: z.number().min(0).max(1).optional().catch(undefined),
+    }) }),
+    ({ rate_limit_info: { rateLimitType, resetsAt, status, utilization } }) => {
       const window = windows[rateLimitType ?? ""];
       if (window === undefined || resetsAt === undefined) return [];
-      return [{ type: "limits", limits: [{ window, resetsAt: new Date(resetsAt * 1000), ...(status ? { status } : {}) }] }];
+      return [{ type: "limits", limits: [{
+        window,
+        resetsAt: new Date(resetsAt * 1000),
+        ...(status ? { status } : {}),
+        ...(utilization === undefined ? {} : { usedPercent: utilization * 100 }),
+      }] }];
     },
   ),
   result: rule(Result, (result, at) => [

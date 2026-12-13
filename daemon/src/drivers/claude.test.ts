@@ -91,6 +91,22 @@ describe("refusesLogin", () => {
 });
 
 describe("parseClaudeLine on other lines", () => {
+  it.each([
+    ["five_hour", "5h", 0, 0],
+    ["seven_day", "week", 0.875, 87.5],
+    ["five_hour", "5h", 1, 100],
+    ["seven_day", "week", 1.5, undefined],
+    ["five_hour", "5h", "0.5", undefined],
+  ])("reads utilization for %s (input %s)", (rateLimitType, window, utilization, usedPercent) => {
+    const events = parseClaudeLine({ type: "rate_limit_event", rate_limit_info: {
+      rateLimitType, utilization, status: "allowed", resetsAt: 1796083800,
+    } }, at);
+    expect(events).toEqual([{ type: "limits", limits: [{
+      window, status: "allowed", resetsAt: new Date("2026-12-01T00:10:00.000Z"),
+      ...(usedPercent === undefined ? {} : { usedPercent }),
+    }] }]);
+  });
+
   it("keeps known rate-limit status and drops unknown status without losing the reset", () => {
     for (const status of ["allowed_warning", "rejected", "future_status"]) {
       const events = parseClaudeLine({ type: "rate_limit_event", rate_limit_info: {

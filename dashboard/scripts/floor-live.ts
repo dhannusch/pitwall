@@ -67,7 +67,7 @@ try {
       check("both cards settle as completed", true);
       const workers = store.listWorkers();
       check("Codex reports a percentage", workers.some(w => w.tool === "codex" && w.limits.some(l => l.usedPercent !== undefined)));
-      check("Claude reports status and reset time without a percentage", workers.some(w => w.tool === "claude" && w.limits.some(l => l.status !== undefined && l.resetsAt instanceof Date && l.usedPercent === undefined)));
+      check("Claude reports status and reset time", workers.some(w => w.tool === "claude" && w.limits.some(l => l.status !== undefined && l.resetsAt instanceof Date)));
       writeFileSync(join(home, "result.json"), JSON.stringify({ checks, jobs: runs.map(j => j.id) }));
       console.log(`${checks}/${checks} floor live checks passed. Evidence: ${home}/result.json`);
       if (process.argv.includes("--keep")) await new Promise<void>(resolve => {
