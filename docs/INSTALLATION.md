@@ -143,7 +143,7 @@ The registered service can start the daemon at the next boot or login.
 Run `pitwall autostart remove` to remove autostart for this `PITWALL_HOME`.
 Removing a service also stops its daemon if the service started it.
 For shell hooks alone, add `--shell-hook`.
-While the daemon is down, the dashboard shows the computer offline.
+While the daemon is down, the dashboard shows the computer offline. A restart of a few seconds does not.
 A command that needs the daemon, such as `pitwall status`, starts it on demand.
 
 ### Connect GitHub
@@ -212,8 +212,8 @@ When upgrading an older dashboard, existing push subscriptions cannot be safely 
 
 ## Update Claude Code and Codex
 
-Open **Loadout** on the dashboard and select the worker computer. When an update is available, select **Update** or follow the instructions shown for that installation. The daemon waits for its jobs on that tool to finish, then refreshes the model list after the update.
+Open **Loadout** on the dashboard and select the worker computer. The **Tool updates** card shows each tool with an update. Select **Update** when Pitwall can update that installation. The card shows how many jobs the update waits for, then the result. When Pitwall cannot update an installation itself, such as a Homebrew install, open **Update manually** to copy the command. The daemon refreshes the model list after the update.
 
-To let Pitwall update writable npm installs between jobs, open **Settings**, choose **Tool updates**, and turn on **Keep coding tools up to date automatically**. The switch starts off for each computer. Claude Code’s native updater keeps its own release channel and schedule.
+To let Pitwall update writable npm installs between jobs, open **Settings**, choose **Tool updates**, and turn on **Update automatically**. The switch starts off for each computer. Claude Code’s native updater keeps its own release channel and schedule.
 
 Use the tools’ built-in sign-in flows on the worker computer. The daemon does not inherit `CLAUDE_CODE_OAUTH_TOKEN`.

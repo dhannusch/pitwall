@@ -109,6 +109,9 @@ button:disabled{opacity:.55;cursor:default;filter:none;transform:none}
 .tone-idle{--led:var(--muted);--halo:var(--key)}
 @keyframes led-pulse{0%,100%{opacity:1}50%{opacity:.45}}
 .tone-busy .led,.led.tone-busy{animation:led-pulse 1s ease-in-out infinite}
+/* A Working badge pulses only while the job's last activity is recent. */
+.badge.tone-busy .led{animation:none}
+.recent .badge.tone-busy .led,.badge.tone-busy.recent .led{animation:led-pulse 1s ease-in-out infinite}
 .key{font:500 12px/1.4 var(--mono);color:var(--muted);background:var(--key);border-radius:6px;padding:2px 7px;box-shadow:var(--key-shadow);font-variant-numeric:tabular-nums}
 .badge{display:inline-flex;align-items:center;gap:8px;width:fit-content;padding:4px 10px 4px 9px;border-radius:999px;background:var(--key);box-shadow:var(--key-shadow);font-size:12px;font-weight:500;line-height:1.3;white-space:nowrap;color:var(--text)}
 .badge .led{width:7px;height:7px}

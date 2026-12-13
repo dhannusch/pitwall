@@ -18,6 +18,9 @@ const RESOLUTION_TTL_MS = 3600_000;
 const RUNNING = "('submitted', 'working', 'input-required')";
 // A publication can push for two minutes and call gh several times. After this the page offers a retry.
 const PUBLISH_TTL_MS = 5 * 60_000;
+// A daemon restart or a network change drops the link for a few seconds. Pages call a computer
+// offline only after this long without contact, so a brief drop never flashes "offline".
+export const RECONNECT_GRACE_MS = 15_000;
 // Jobs in these states may still be committing, so the daemon refuses to publish them.
 const BUSY = ["submitted", "working"];
 
@@ -355,6 +358,8 @@ export class Owner extends DurableObject<Env> {
     if (view) this.#closeReader(view);
     else {
       const [daemon] = this.ctx.getTags(ws);
+      // The grace window for showing the computer offline starts when its link drops.
+      if (daemon) this.#sql.exec("UPDATE daemons SET last_seen_at = ? WHERE id = ?", Date.now(), daemon);
       if (daemon) for (const viewer of this.ctx.getWebSockets(`viewer:${daemon}`)) viewer.close(1012, "Computer disconnected");
     }
     try { ws.close(); } catch {}
@@ -629,7 +634,7 @@ export class Owner extends DurableObject<Env> {
   }
 
   loginState(daemon: string | null) {
-    const daemons = this.#all<{ id: string; name: string }>("SELECT id, name FROM daemons ORDER BY paired_at").map(d => ({ ...d, connected: this.#link(d.id) !== undefined }));
+    const daemons = this.#computers();
     const selected = daemon ?? (daemons.find(d => d.connected) ?? daemons[0])?.id ?? null;
     if (selected !== null && !daemons.some(d => d.id === selected)) return null;
     if (selected) this.#expireLoginFlows(selected);
@@ -714,6 +719,19 @@ export class Owner extends DurableObject<Env> {
   }
 
   /**
+   * Whether pages show a computer as online: its link is open, or it dropped less than
+   * RECONNECT_GRACE_MS ago and is probably reconnecting. Commands still need an open link.
+   */
+  #online(daemon: string, lastSeenAt: number | null): boolean {
+    return this.#link(daemon) !== undefined || (lastSeenAt !== null && Date.now() - lastSeenAt < RECONNECT_GRACE_MS);
+  }
+
+  #computers(): { id: string; name: string; connected: boolean }[] {
+    return this.#all<{ id: string; name: string; last_seen_at: number | null }>("SELECT id, name, last_seen_at FROM daemons ORDER BY paired_at")
+      .map((d) => ({ id: d.id, name: d.name, connected: this.#online(d.id, d.last_seen_at) }));
+  }
+
+  /**
    * Saves the next revision only when the page saw the current one and the computer is online,
    * so a stale page never overwrites a newer save and a save is never left undelivered.
    */
@@ -783,8 +801,7 @@ export class Owner extends DurableObject<Env> {
 
   /** One computer's loadout as saved and as its daemon last reported it, or null for an unknown id. */
   loadoutState(daemon: string | null) {
-    const daemons = this.#all<{ id: string; name: string }>("SELECT id, name FROM daemons ORDER BY paired_at")
-      .map((d) => ({ ...d, connected: this.#link(d.id) !== undefined }));
+    const daemons = this.#computers();
     if (daemon !== null && !daemons.some((d) => d.id === daemon)) return null;
     const selected = daemon ?? (daemons.find((d) => d.connected) ?? daemons[0])?.id ?? null;
     if (selected === null) return { daemons, daemon: null, saved: null, status: null, running: 0 };
@@ -795,7 +812,15 @@ export class Owner extends DurableObject<Env> {
         AND coalesce(json_extract(data, '$.untracked'), 0) = 0`,
       selected,
     )?.n ?? 0;
-    return { daemons, daemon: selected, saved: this.#savedLoadout(selected), status: status && (JSON.parse(status.data) as unknown), running };
+    // A tool update waits for every job Pitwall runs with that tool. Untracked runs do not hold it.
+    const busy = Object.fromEntries(this.#all<{ tool: string; n: number }>(
+      `SELECT json_extract(w.data, '$.tool') AS tool, count(*) AS n FROM jobs j
+        JOIN workers w ON w.daemon = j.daemon AND w.id = json_extract(j.data, '$.worker')
+        WHERE j.daemon = ? AND json_extract(j.data, '$.state') IN ${RUNNING} AND coalesce(json_extract(j.data, '$.untracked'), 0) = 0
+        GROUP BY tool`,
+      selected,
+    ).map((r) => [r.tool, r.n]));
+    return { daemons, daemon: selected, saved: this.#savedLoadout(selected), status: status && (JSON.parse(status.data) as unknown), running, busy };
   }
 
   /** One short activity line per job. Full transcripts never enter this projection. */
@@ -830,7 +855,7 @@ export class Owner extends DurableObject<Env> {
       pairedAt: d.paired_at,
       lastSeenAt: d.last_seen_at,
       ackedSeq: d.acked_seq,
-      connected: this.ctx.getWebSockets(d.id).length > 0,
+      connected: this.#online(d.id, d.last_seen_at),
     }));
     const rows = (table: "workers" | "jobs") =>
       this.#all<{ daemon: string; data: string }>(`SELECT daemon, data FROM ${table} ORDER BY rowid`).map((r): Row => ({

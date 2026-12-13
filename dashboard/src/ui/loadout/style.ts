@@ -1,11 +1,39 @@
 // The Loadout grid in the shared material. Tokens and base components: ../material/style.ts.
 export const style = `
-.tool-updates{margin:16px 0;padding:16px;display:grid;gap:12px}
-.tool-updates h2{font-size:15px}
-.tool-update-row{display:flex;align-items:center;flex-wrap:wrap;gap:8px 14px}
-.tool-update-row p{margin:0}.tool-update-row code{overflow-wrap:anywhere}
+.tool-updates{display:grid;gap:8px;padding:8px;border-radius:24px}
+.tool-updates h2{padding:10px 10px 2px;font-size:15px}
+.update-list{display:grid;gap:6px;margin:0;padding:0;list-style:none}
+.update-row,.update-auto{min-width:0;padding:14px 16px;background:var(--raised);border:1px solid var(--edge);border-radius:16px;box-shadow:var(--raised-shadow)}
+.update-line{display:flex;align-items:center;justify-content:space-between;gap:10px 16px;flex-wrap:wrap}
+.update-what{display:flex;align-items:center;gap:12px;min-width:0}
+.update-what h3{font-size:15px;font-weight:500}
+.update-versions{margin-top:2px;font-size:12.5px;color:var(--muted);font-variant-numeric:tabular-nums}
+.update-action{display:flex;align-items:center;justify-content:flex-end;gap:12px;flex-wrap:wrap;margin-left:auto}
+.update-action button{min-width:96px}
+.update-status{display:flex;align-items:center;gap:9px;font-size:13.5px;overflow-wrap:anywhere}
+.update-status.tone-pend{--led:var(--pend);--halo:var(--pend-halo)}
+.update-status .led{animation:none}
+.update-status.moving .led{animation:led-pulse 1s ease-in-out infinite}
+.update-hint{margin-top:8px;font-size:12.5px;color:var(--muted);text-align:right}
+.update-manual{margin-top:10px;border-top:1px solid var(--edge);padding-top:4px}
+.update-manual summary{min-height:36px;font-size:13px}
+.update-manual-body{display:grid;gap:8px;padding:2px 0 4px;font-size:13px;color:var(--muted)}
+.command{display:flex;align-items:center;gap:8px;padding:6px 6px 6px 12px;border-radius:12px;background:var(--well);box-shadow:var(--well-shadow)}
+.command code{flex:1;min-width:0;padding:0;border:0;background:none;box-shadow:none;color:var(--text);font:12.5px/1.5 var(--mono);overflow-wrap:anywhere}
+.command button{display:inline-flex;align-items:center;gap:6px;flex:none;min-height:34px;padding:6px 12px;font-size:12.5px}
+.command svg{width:14px;height:14px;fill:none;stroke:currentColor;stroke-width:1.8}
+.update-none{padding:4px 10px 10px;color:var(--muted);font-size:13.5px}
+.update-auto{display:flex;align-items:center;justify-content:space-between;gap:16px;cursor:pointer}
+.update-auto-text{display:grid;gap:3px;min-width:0}
+.update-auto strong{font-weight:500;font-size:15px}
+.update-auto small{color:var(--muted);font-size:13px;line-height:1.5}
+.update-auto:has(input:disabled){cursor:default}
+.loadout .update-auto input.toggle{width:48px;min-width:48px;height:28px;min-height:0;padding:0;border-radius:999px}
+.update-auto input:disabled{opacity:.55;cursor:default}
 
 .loadout{display:grid;gap:22px}
+.loadout:has(.bar){padding-bottom:8px}
+html:has(.loadout .bar){scroll-padding-bottom:120px}
 .loadout .notice{margin:0}
 .loadout .notice.tone-miss{--led:var(--miss);--halo:var(--miss-halo)}
 #loadout-notice:empty{display:none}
@@ -127,6 +155,11 @@ export const style = `
   .field-grid,.pickers{grid-template-columns:minmax(0,1fr)}
   .editor{padding:2px 14px 14px}
   .group-head{padding:10px 4px 2px 12px}
+  html:has(.loadout .bar){scroll-padding-bottom:calc(180px + env(safe-area-inset-bottom))}
+  .update-row,.update-auto{padding:14px}
+  .update-action button{min-height:44px}
+  .update-line:has(.update-status) .update-action{width:100%;justify-content:flex-start;margin-left:0}
+  .update-hint{text-align:left}
   .bar{bottom:calc(84px + env(safe-area-inset-bottom));justify-self:stretch;flex-wrap:nowrap;justify-content:space-between;gap:12px;border-radius:22px;padding:8px 8px 8px 16px}
   .scope{flex:1 1 auto;min-width:0;font-size:12.5px;line-height:1.35}
   .save{flex:none;padding-left:16px}

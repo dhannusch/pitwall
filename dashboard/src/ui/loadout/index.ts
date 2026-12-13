@@ -6,6 +6,7 @@ import { client } from "./client.ts";
 import { LoadoutState, applyEdit, bodyOf, viewLoadout, type Draft, type Edit } from "./model.ts";
 import { renderLoadout, renderNoComputers } from "./render.ts";
 import { style } from "./style.ts";
+import { viewUpdates } from "./updates.ts";
 
 type Rendered = { ok: true; html: string } | { ok: false; status: 409 | 422; error: string };
 
@@ -27,12 +28,13 @@ function render(raw: unknown, draft?: Draft, edit?: Edit, resolved?: LoadoutSkil
     daemons: state.daemons, daemon: state.daemon, saved, restore: state.saved?.restore ?? [], savedAt: state.saved?.savedAt ?? null,
     status: state.status, draft: current, running: state.running, now: Date.now(),
   });
-  return { ok: true, html: renderLoadout(view, state.status?.toolUpdates) };
+  const updates = state.status?.toolUpdates;
+  return { ok: true, html: renderLoadout(view, updates && viewUpdates(updates, view.computer.connected, state.busy)) };
 }
 
 export function loadoutPage(raw: unknown): Response {
   const rendered = render(raw);
-  return page({ title: "Loadout", current: "loadout", head: pwaHead, style, script: client,
+  return page({ title: "Loadout", current: "loadout", live: true, head: pwaHead, style, script: client,
     body: `<p id="loadout-notice" class="notice" role="status" aria-live="polite"></p><div id="loadout">${rendered.ok ? rendered.html : ""}</div>` });
 }
 

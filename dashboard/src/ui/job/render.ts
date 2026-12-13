@@ -1,6 +1,7 @@
 import { esc, inlineCode } from "../floor/html.ts";
 import { active } from "../floor/model.ts";
-import { badge } from "../floor/render.ts";
+import { activityHtml, badge, clockHtml, recentClass } from "../floor/render.ts";
+import { elapsed } from "../material/live.ts";
 import { workerName } from "../meters/index.ts";
 import { GithubPr } from "@pitwall/protocol";
 import type { JobView } from "./model.ts";
@@ -28,10 +29,22 @@ export function renderPublish({ job, daemon, publish }: Pick<JobView, "job" | "d
   return `<div class="publish"><button type="button" class="primary" data-publish${daemon.connected ? "" : " disabled"}>Open PR</button>${offline}${failure}</div>`;
 }
 
-export function renderJob(view: JobView): string {
+/** How long the job has run and when it last did something, the same way the Jobs list says it. */
+function pace(view: JobView, times: number[], now: number): { recent: string; html: string } {
+  const { job, daemon } = view;
+  if (!times.length) return { recent: "", html: "" };
+  const first = Math.min(...times), last = new Date(Math.max(...times));
+  const ticking = active(job) && daemon.connected;
+  const label = !active(job) ? "Activity span" : ticking ? "Since first activity" : "Last observed span";
+  const clock = { label, value: elapsed(((ticking ? now : last.getTime()) - first) / 1000), since: ticking ? first : null };
+  return { recent: recentClass(job, last, now), html: `<p class="detail-meta pace">${clockHtml(clock, now)} · ${label.toLowerCase()}${active(job) ? ` · ${activityHtml(last, now)}` : ""}</p>` };
+}
+
+export function renderJob(view: JobView, now = Date.now()): string {
   const { job, daemon, worker, events, messages } = view;
   const timeline = events.filter(e => e.kind !== "usage").map(e => ({ id: e.id, at: e.at, kind: e.kind, text: e.line })).sort((a, b) => a.at.getTime() - b.at.getTime());
-  return `<section class="job-overview" data-state="${job.state}"><div><h1>Job details</h1><p class="connection tone-${daemon.connected ? "ok" : "warn"}"><span class="led"></span><strong>${daemon.connected ? "Connected" : "Offline"}</strong> · ${esc(daemon.name)}</p></div>${badge(job)}</section>
+  const { recent, html: paceHtml } = pace(view, [...timeline, ...messages].map(e => e.at.getTime()), now);
+  return `<section class="job-overview${recent}" data-recent-host data-state="${job.state}"><div><h1>Job details</h1><p class="connection tone-${daemon.connected ? "ok" : "warn"}"><span class="led"></span><strong>${daemon.connected ? "Connected" : "Offline"}</strong> · ${esc(daemon.name)}</p>${paceHtml}</div>${badge(job)}</section>
     <section class="job-card"><h2 class="task-heading">${inlineCode(job.task)}</h2><p class="detail-meta">${worker ? workerName(worker) : esc(job.worker)} · Hired by ${esc(job.requestedBy)} · ${esc(job.id)}</p><p class="detail-path">${esc(job.dir)}</p>
     ${job.untracked ? `<p class="notice">Started outside Pitwall. ${job.dismissed ? "Dismissed from job lists." : "Dismiss hides this session from job lists."}</p>
     ${job.dismissed ? "" : `<button type="button" class="button" data-dismiss${daemon.connected ? "" : " disabled"}>Dismiss</button>`}` : ""}

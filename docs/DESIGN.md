@@ -57,6 +57,10 @@ A Cloudflare Worker with one Durable Object, deployed to the owner's own account
 
 Cloudflare is the only host. A dashboard on a laptop would be down whenever the laptop sleeps.
 
+Pages that show changing state refresh themselves through one shared loop in `dashboard/src/ui/material/live.ts`. It refreshes on an interval while the page is visible, and at once when the phone wakes, the tab regains focus or the network returns. It aborts a request that a sleeping phone left hanging. The header shows **Live** with the age of the last update, or **Reconnecting…** when the dashboard does not answer. Tapping it refreshes. Job clocks tick in the browser from the job's first activity, counted on the server's clock. A Working light pulses only while the job's last activity is under a minute old.
+
+A daemon restart drops its link for a few seconds. Pages show a computer as offline only after 15 seconds without its link. Commands still need an open link.
+
 ## Data model
 
 ```ts
@@ -130,7 +134,7 @@ Loadout and computer-wide `pitwall status` and `pitwall_status` report available
 
 A request waits for the affected tool's managed jobs and worker processes to finish. While the update runs, new starts for that tool wait. After the command exits, the daemon refreshes the Loadout probe. Other tools keep running. The daemon can coordinate only the workers it manages.
 
-Automatic updates are off by default. The preference is saved per Pitwall home and applies to writable npm installs. Native Claude Code keeps its own update channel. Homebrew casks show a manual command because some cask operations can require privileges. A queued request is held in memory until the daemon restarts or runs it.
+Automatic updates are off by default. The preference is saved per Pitwall home and applies to writable npm installs. Native Claude Code keeps its own update channel. Homebrew casks show a manual command because some cask operations can require privileges. Loadout shows a manual command only when Pitwall cannot update the tool itself, or after a failed update. For npm it names the exact version the daemon would install, not `@latest`. A queued request is held in memory until the daemon restarts or runs it.
 
 ### Pruning job folders
 
