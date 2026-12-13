@@ -2,8 +2,6 @@
 
 Thanks for helping improve Pitwall. It is a pre-release project. Discuss substantial product or architecture changes before implementing them, and follow the milestone order in [docs/PLAN.md](docs/PLAN.md).
 
-See the [maintainer autonomy policy](POLICY.md) for review targets and who can approve changes.
-
 ## Inside the repository
 
 | Path | Purpose |
