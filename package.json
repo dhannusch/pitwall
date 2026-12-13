@@ -19,7 +19,7 @@
     "screenshots": "node dashboard/scripts/screenshots.ts"
   },
   "devDependencies": {
-    "@types/node": "^22.20.7",
+    "@types/node": "^22.20.8",
     "esbuild": "0.28.2",
     "playwright": "^1.66.0",
     "sharp": "^0.35.6",
