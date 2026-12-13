@@ -96,11 +96,14 @@ describe('MCP command routing',()=>{
       await link.close();
     }
   });
-  it('routes one mutation to its approved computer, retries safely, and supplies card and text fallback',async()=>{
+  it.each([undefined, 'hiring-bot'])('routes a mutation with agent %s and safely retries it',async(agent)=>{
     const {daemonId,key}=await pairDaemon(origin,cookie);const link=await openLink(origin,key);await link.next();const auth=await connect(daemonId);
-    const request_id=crypto.randomUUID(),args={name:'pitwall_run',arguments:{task:'tiny task',worker:'codex',request_id}};
+    const request_id=crypto.randomUUID(),args={name:'pitwall_run',arguments:{task:'tiny task',worker:'codex',request_id,agent}};
     const pending=rpc(auth.access_token,'tools/call',args);
-    const message=await link.next() as {request:string;agent:string};expect(message).toMatchObject({type:'remote.request',request:request_id,command:{op:'run',task:'tiny task',worker:'codex'}});expect(message.agent).toMatch(/^connector:/);
+    const message=await link.next() as {request:string;agent:string};expect(message).toMatchObject({type:'remote.request',request:request_id,command:{op:'run',task:'tiny task',worker:'codex'}});const grants=await (await ownerStorage(dashboard)).exec<{id:string}>('SELECT id FROM mcp_grants WHERE client = ?',auth.client);
+    expect(message.agent).toBe('connector:'+grants[0]!.id);
+    if(agent===undefined) expect(message).not.toHaveProperty('command.agent');
+    else expect(message).toHaveProperty('command.agent',agent);
     link.send({type:'remote.result',seq:1,request:request_id,result:{ok:true,result:{job_id:'job-live',state:'submitted'}}});await link.next();
     const response=await (await pending).json() as {result:{structuredContent:{url:string};content:{text:string}[]}};
     expect(response.result.structuredContent.url).toContain('daemon='+daemonId);expect(response.result.content[0]!.text).toContain('Open job:');
@@ -108,6 +111,32 @@ describe('MCP command routing',()=>{
     const conflict=await (await rpc(auth.access_token,'tools/call',{...args,arguments:{...args.arguments,task:'different'}})).json();expect(conflict).toHaveProperty('error');
     const noId=await (await rpc(auth.access_token,'tools/call',{name:'pitwall_run',arguments:{task:'new'}})).json();expect(noId).toHaveProperty('error');
     await link.close();
+  });
+  it('advertises optional agent IDs and rejects invalid IDs before dispatch', async () => {
+    const {daemonId} = await pairDaemon(origin, cookie);
+    const auth = await connect(daemonId);
+    const tools = await (await rpc(auth.access_token, 'tools/list')).json() as {
+      result: {tools: {name: string; inputSchema: {required?: string[]}}[]};
+    };
+    const calls = [
+      {name: 'pitwall_run', arguments: {task: 'tiny'}},
+      {name: 'pitwall_inbox', arguments: {}},
+      {name: 'pitwall_reply', arguments: {job: 'job-a', text: 'continue'}},
+    ];
+    for (const call of calls) {
+      const tool = tools.result.tools.find(({name}) => name === call.name);
+      expect(tool).toHaveProperty('inputSchema.properties.agent', {
+        type: 'string', minLength: 1, maxLength: 100,
+        description: "The calling bot's own stable agent ID, the same ID it registers with pitwall hooks set.",
+      });
+      expect(tool?.inputSchema.required ?? []).not.toContain('agent');
+      for (const agent of ['', '   ', 'a'.repeat(101), 42]) {
+        const response = await rpc(auth.access_token, 'tools/call', {
+          ...call, arguments: {...call.arguments, request_id: crypto.randomUUID(), agent},
+        });
+        expect(await response.json()).toHaveProperty('error.code', -32602);
+      }
+    }
   });
   it('does not redeliver unresolved commands after the owner revokes their grant',async()=>{
     const {daemonId,key}=await pairDaemon(origin,cookie);const link=await openLink(origin,key);await link.next();const auth=await connect(daemonId);

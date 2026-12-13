@@ -296,7 +296,9 @@ pitwall hooks list
 
 Use `--secret-stdin` in place of `--secret-file` to read from standard input. Pitwall strips one trailing newline. The secret must be at least 16 characters. Use HTTPS, or HTTP on `localhost`, `127.0.0.1`, or `[::1]` for testing. Pitwall stores hooks in a private `agents.json` file and lists only `agent` and `url`. Removing a missing hook succeeds.
 
-Use the ID passed to CLI `--agent` or set in `PITWALL_AGENT`. For a connector job, use `connector:<grantId>`. To learn the ID, read `requested_by` from `pitwall status <job>` for the bot's first job. When you set or replace a hook, Pitwall skips its pending deliveries and returns their count as `skipped`. A request already underway can still arrive.
+Give each bot its own stable agent ID. Register that ID with `pitwall hooks set <agent>`. Pass it as `agent` to `pitwall_run`, `pitwall_inbox`, and `pitwall_reply`. Use the same ID with CLI `--agent` or `PITWALL_AGENT`. Without `agent`, connector jobs are attributed to the shared `connector:<grantId>` ID.
+
+When you set or replace a hook, Pitwall skips its pending deliveries and returns their count as `skipped`. A request already underway can still arrive.
 
 Pitwall POSTs a short JSON notice for each worker question, note, and terminal result. It includes `event: "pitwall.message"`, `id`, `job`, `agent`, `kind`, and `at`. Read the full message in the job's thread or inbox. If the bot cannot receive webhooks, poll `pitwall inbox`.
 

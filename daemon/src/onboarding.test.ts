@@ -44,6 +44,9 @@ it("pairs, tests and writes a skill once across repeated init commands", async (
   const skill = readFileSync(join(f.paths.home, "skills/pitwall/SKILL.md"), "utf8");
   expect(skill).toBe(agentSkill);
   expect(skill).toContain("Wake-up by webhook (default)");
+  expect(skill).toContain("Pass your own stable agent ID as agent to pitwall_run, pitwall_inbox, and\npitwall_reply.");
+  expect(skill).toContain("pitwall hooks set <agent>");
+  expect(skill).toContain("connector:<grantId>");
   expect(skill).toContain("--secret-file");
   expect(skill).toContain("end your turn after starting the job");
 });

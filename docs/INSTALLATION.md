@@ -94,11 +94,14 @@ Start jobs with the connector's `pitwall_run` tool. Pass a fresh UUID as `reques
 
 ### Wake the hiring bot by webhook (recommended default)
 
-Register a webhook for the hiring bot's agent ID on the worker computer. Use
-the ID passed to `--agent` for CLI jobs or read `requested_by` in the first job's status for a
-connector job. For Grok Bot, create a routine with a webhook trigger. Register
-its URL and signing secret with `pitwall hooks set` and `--secret-file`. Keep the
-secret out of chat and logs.
+Give each hiring bot its own stable agent ID. Have it pass that ID as `agent` to
+`pitwall_run`, `pitwall_inbox`, and `pitwall_reply`. Without `agent`, connector
+jobs are attributed to the shared `connector:<grantId>` ID.
+
+Register a webhook for the same ID on the worker computer with
+`pitwall hooks set <agent>` and `--secret-file`. For Grok Bot, create a routine
+with a webhook trigger to get the URL and signing secret. Keep the secret out
+of chat and logs.
 
 End the bot's turn after it starts a job. The webhook wakes it when the worker
 finishes, asks a question, or leaves a note. Read the thread or inbox on wake-up.

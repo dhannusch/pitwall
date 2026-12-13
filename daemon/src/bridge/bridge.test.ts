@@ -6,7 +6,7 @@ import { createServer } from "node:http";
 import { Readable } from "node:stream";
 import { setTimeout as sleep } from "node:timers/promises";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { AgentId, BridgeCall, JobId, MessageId, WebhookNotice } from "@pitwall/protocol";
+import { AgentId, BridgeCall, DashboardMessage, JobId, MessageId, WebhookNotice } from "@pitwall/protocol";
 import { loadConfig, pitwallPaths } from "../config.ts";
 import type { Driver, DriverEvent, DriverStart } from "../drivers/driver.ts";
 import { answer } from "../daemon.ts";
@@ -160,10 +160,11 @@ describe("worker bridge", () => {
     } finally { await new Promise<void>((resolve) => server.close(() => resolve())); }
   });
 
-  it("routes a connector run's terminal result to the registered connector ID", async () => {
+  it.each([undefined, "hiring-bot"])("routes a connector run and its terminal result with agent %s", async (bot) => {
     await jobs.stop(id);
     worker = new Worker();
-    const agent = "connector:test-grant";
+    const connector = "connector:test-grant";
+    const agent = bot ?? connector;
     const secret = "fixture-" + crypto.randomUUID();
     const notices: WebhookNotice[] = [];
     const server = createServer(async (req, res) => {
@@ -183,14 +184,18 @@ describe("worker bridge", () => {
       const roots = new Roots(paths, store);
       const commands = new RemoteCommands({
         store,
-        execute: (command, requestedBy) => answer(jobs, JSON.stringify({ ...command, agent: requestedBy, wait: false }),
-          new AbortController().signal, () => {}, roots, bridge),
+        execute: (command, requestedBy, request) => answer(jobs, JSON.stringify({
+          ...command, agent: requestedBy, wait: false, ...(command.op === "reply" ? { messageId: request } : {}),
+        }), new AbortController().signal, () => {}, roots, bridge),
       });
-      commands.handle({
-        type: "remote.request", seq: 1, request: crypto.randomUUID(), agent,
-        command: { op: "run", worker: "claude", task: "Finish without a summary" },
+      const remote = (command: unknown) => DashboardMessage.parse({
+        type: "remote.request", seq: 1, request: crypto.randomUUID(), agent: connector, command,
       });
+      const run = remote({ op: "run", worker: "claude", task: "Finish without a summary", agent: bot });
+      commands.handle(run);
       await commands.close();
+      commands.handle(run);
+      expect(jobs.list().filter((item) => item.requestedBy === agent)).toHaveLength(1);
       const job = jobs.list().find((item) => item.requestedBy === agent);
       if (!job) throw new Error("connector job was not created");
       await until(() => jobs.get(job.id).state === "working");
@@ -200,6 +205,26 @@ describe("worker bridge", () => {
       expect(messages).toMatchObject([{ kind: "result", from: { worker: job.id }, body: "Job completed." }]);
       expect(notices).toMatchObject([{ id: messages[0]?.id, job: job.id, agent, kind: "result" }]);
       expect(store.database.prepare("SELECT agent FROM bridge_deliveries WHERE id = ?").get(notices[0]!.id)).toEqual({ agent });
+
+      const execute = async (command: unknown) => {
+        commands.handle(remote(command));
+        await commands.close();
+        return store.changesAfter(0).at(-1)?.message;
+      };
+      expect(await execute({ op: "inbox", agent: bot })).toMatchObject({
+        result: { ok: true, result: { messages: [{ job_id: job.id, kind: "result" }] } },
+      });
+      expect(await execute({ op: "inbox", agent: "other-bot" })).toMatchObject({
+        result: { ok: true, result: { messages: [] } },
+      });
+
+      worker = new Worker();
+      expect(await execute({ op: "reply", job: job.id, text: "Follow up", agent: bot })).toMatchObject({
+        result: { ok: true },
+      });
+      expect(store.listMessages(job.id)).toContainEqual(expect.objectContaining({
+        from: { agent }, body: "Follow up",
+      }));
     } finally {
       await new Promise<void>((resolve) => server.close(() => resolve()));
     }
