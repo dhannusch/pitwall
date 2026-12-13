@@ -210,7 +210,7 @@ export async function runDaemon(paths: Paths, log = (line: string) => console.lo
     onLogin: (tool, reading) => logins.report(tool, reading),
   });
   const updates = new ToolUpdateService({
-    store, changed: () => loadout.publishUpdates(),
+    store, log, changed: () => loadout.publishUpdates(),
     reserve: (tool, work) => jobs.reserveTool(tool, work),
     refresh: (tool) => loadout.refreshTools(tool),
   });

@@ -18,7 +18,7 @@ function fixture(options: Partial<ConstructorParameters<typeof ToolUpdateService
   const execute = vi.fn(async () => { current = "0.177.4"; return undefined; });
   const refresh = vi.fn(async () => current);
   const service = new ToolUpdateService({
-    store, latest, execute, refresh, changed: () => {},
+    store, latest, execute, refresh, log: () => {}, changed: () => {},
     installed: async (tool) => tool === "codex" ? current : null,
     resolve: async () => npm, reserve: (_tool, work) => busy ? undefined : work(),
     ...options,

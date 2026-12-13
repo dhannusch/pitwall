@@ -1,10 +1,11 @@
 import { spawn } from "node:child_process";
 import { constants } from "node:fs";
-import { access, realpath } from "node:fs/promises";
-import { homedir } from "node:os";
+import { access, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
+import { homedir, tmpdir } from "node:os";
 import { delimiter, dirname, isAbsolute, join, relative } from "node:path";
 import { ReleaseVersion, type Tool } from "@pitwall/protocol";
 import { z } from "zod";
+import { maskSecrets } from "../link/mask.ts";
 
 const registry = "https://registry.npmjs.org";
 const packages = { claude: "@anthropic-ai/claude-code", codex: "@openai/codex" };
@@ -67,7 +68,6 @@ export async function resolveInstall(tool: Tool): Promise<Install> {
       } catch { return result; }
       return { ...result, invocation: { program: npm.entry, args: [
         "install", "--global", "--prefix", install.prefix, "--registry", registry,
-        "--userconfig", "/dev/null", "--globalconfig", "/dev/null",
         "--no-audit", "--no-fund", "--no-update-notifier", `${packages[tool]}@latest`,
       ] } };
     }
@@ -108,34 +108,95 @@ export function newer(candidate: string, installed: string): boolean {
   return index !== -1 && a[index]! > b[index]!;
 }
 
-export async function runUpdate(install: Install & { invocation: Invocation }, latest: string, signal: AbortSignal): Promise<string | undefined> {
+const OUTPUT_LIMIT = 4096;
+
+function scrubOutput(output: string): string {
+  return maskSecrets(output.replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, ""))
+    .replace(/(\bauthorization["']?\s*[:=][ \t]*)[^\r\n]*/gi, "$1[masked]")
+    .replace(/\b(npm_[A-Za-z0-9]+)\b/g, "[masked npm token]")
+    .replace(/(\bhttps?:\/\/)[^\s/@]+@/gi, "$1[masked credentials]@")
+    .replace(/((?:[\w.-]*)(?:token|secret|password|passwd|api[_-]?key|credential|authorization|_auth)["']?\s*[:=]\s*)(?:"[^"\r\n]*"?|'[^'\r\n]*'?|[^\s,;&]+)/gi, "$1[masked]");
+}
+
+export async function runUpdate(
+  install: Install & { invocation: Invocation },
+  latest: string,
+  signal: AbortSignal,
+  { tool, log }: { tool: Tool; log: (line: string) => void },
+): Promise<string | undefined> {
   // Do not inherit tokens, package-manager overrides, injected Node options or tool settings.
   const env = Object.fromEntries(["PATH", "HOME", "USER", "LOGNAME", "LANG", "TMPDIR", "XDG_DATA_HOME", "XDG_CONFIG_HOME"]
     .flatMap((name) => process.env[name] === undefined ? [] : [[name, process.env[name]]]));
   const { program, args } = install.invocation;
-  const pinned = install.method === "npm" ? [...args.slice(0, -1), args.at(-1)!.replace(/@latest$/, `@${latest}`)] : args;
-  if (signal.aborted) return "The daemon stopped before the update could run.";
-  return new Promise((result) => {
-    // A package script can outlive npm. Keep the whole invocation in its own process group.
-    const child = spawn(program, pinned, { cwd: homedir(), env, stdio: "ignore", detached: true });
-    const stop = () => {
-      if (child.pid === undefined) return;
-      try { process.kill(-child.pid, "SIGKILL"); }
-      catch { /* The updater may have just exited. */ }
-    };
-    const timer = setTimeout(stop, 120_000).unref();
-    let failure: string | undefined;
-    signal.addEventListener("abort", stop, { once: true });
-    child.once("error", (error: NodeJS.ErrnoException) => {
-      failure = error.code === "EACCES" || error.code === "EPERM"
-        ? "Permission denied. Run the update command on the computer." : "The updater could not run.";
+  const stopped = "The daemon stopped before the update could run.";
+  if (signal.aborted) return stopped;
+  let configDir: string | undefined;
+  try {
+    let pinned = args;
+    if (install.method === "npm") {
+      try {
+        configDir = await mkdtemp(join(tmpdir(), "pitwall-npm-"));
+        const userConfig = join(configDir, "user.npmrc");
+        const globalConfig = join(configDir, "global.npmrc");
+        await writeFile(userConfig, "", { flag: "wx", mode: 0o600 });
+        await writeFile(globalConfig, "", { flag: "wx", mode: 0o600 });
+        pinned = [...args.slice(0, -1), "--userconfig", userConfig, "--globalconfig", globalConfig,
+          args.at(-1)!.replace(/@latest$/, `@${latest}`)];
+      } catch {
+        log(`tool-update ${tool}: could not prepare isolated npm config files`);
+        return "Pitwall could not prepare npm's config files.";
+      }
+    }
+    if (signal.aborted) return stopped;
+    return await new Promise<string | undefined>((result) => {
+      // A package script can outlive npm. Keep the whole invocation in its own process group.
+      const child = spawn(program, pinned, { cwd: homedir(), env, stdio: ["ignore", "pipe", "pipe"], detached: true });
+      const output = [child.stdout, child.stderr].map((stream) => {
+        let text = "";
+        let truncated = false;
+        stream.setEncoding("utf8").on("data", (chunk: string) => {
+          truncated ||= text.length + chunk.length > OUTPUT_LIMIT;
+          text += chunk.slice(0, OUTPUT_LIMIT - text.length);
+        });
+        return () => truncated
+          ? scrubOutput(text.slice(0, text.lastIndexOf("\n") + 1)) + "\n[output truncated]"
+          : scrubOutput(text);
+      });
+      const stop = () => {
+        if (child.pid === undefined) return;
+        try { process.kill(-child.pid, "SIGKILL"); }
+        catch { /* The updater may have just exited. */ }
+      };
+      const timer = setTimeout(stop, 120_000).unref();
+      let spawnError: string | undefined;
+      signal.addEventListener("abort", stop, { once: true });
+      child.once("error", (error: NodeJS.ErrnoException) => { spawnError = error.code ?? "unknown"; });
+      child.once("close", (code, interrupted) => {
+        clearTimeout(timer);
+        signal.removeEventListener("abort", stop);
+        const [stdout, stderr] = output.map((read) => read());
+        log(`tool-update ${tool}: ${JSON.stringify({ code, signal: interrupted, spawnError, stdout, stderr })}`);
+        if (spawnError === "EACCES" || spawnError === "EPERM") {
+          return result("Permission denied. Run the update command on the computer.");
+        }
+        if (spawnError) return result("The updater could not run. See daemon.log for details.");
+        if (interrupted) return result("The update was interrupted or timed out.");
+        if (code === 0) return result(undefined);
+        const diagnostics = `${stderr}\n${stdout}`;
+        if (install.method === "npm" && /double-loading config|Exit prior to config file resolving/i.test(diagnostics)) {
+          return result("npm refused its config files. See daemon.log for details.");
+        }
+        if (/\b(?:EACCES|EPERM)\b|permission denied/i.test(diagnostics)) {
+          return result("The updater was denied permission. See daemon.log for details.");
+        }
+        result(install.method === "npm"
+          ? "npm could not install the update. See daemon.log for details."
+          : "The tool could not install the update. See daemon.log for details.");
+      });
     });
-    child.once("close", (code, interrupted) => {
-      clearTimeout(timer);
-      signal.removeEventListener("abort", stop);
-      // Never send child output to the dashboard. It can contain private paths or credentials.
-      result(failure ?? (interrupted ? "The update was interrupted or timed out."
-        : code === 0 ? undefined : `The updater exited with code ${code}.`));
+  } finally {
+    if (configDir) await rm(configDir, { recursive: true, force: true }).catch(() => {
+      log(`tool-update ${tool}: could not remove temporary npm config files`);
     });
-  });
+  }
 }
