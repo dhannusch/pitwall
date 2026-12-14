@@ -55,7 +55,7 @@ async function route(request: Request, env: Env, adminKey: string): Promise<Resp
 
   // The daemon: pairing, then one WebSocket authenticated by its key.
   if (path === "/link") {
-    if (request.headers.get("upgrade") !== "websocket") return json({ error: "Expected a WebSocket upgrade." }, 426);
+    if (method !== "HEAD" && request.headers.get("upgrade") !== "websocket") return json({ error: "Expected a WebSocket upgrade." }, 426);
     if (bearer(request) === null) return json({ error: "Send the daemon key as Authorization: Bearer <key>." }, 401);
     return owner.fetch(request);
   }
@@ -222,15 +222,28 @@ async function route(request: Request, env: Env, adminKey: string): Promise<Resp
     if (!daemon || !job) return json({ error: "Pass daemon and job." }, 400);
     return json(await owner.events(daemon, job));
   }
-  if (path === "/pair" && method === "GET") return signedIn ? pairPage() : accessUi.signedOut();
+  if (path === "/pair" && method === "GET") {
+    return signedIn ? pairPage(await owner.pairedComputers()) : accessUi.signedOut();
+  }
+  if (path === "/pair/revoke" && method === "POST") {
+    if (!signedIn) return accessUi.signedOut();
+    if (!sameOrigin(request)) return messagePage("Bad origin", "Open Worker computers and try again.", 403);
+    const form = await request.formData().catch(() => null);
+    const daemon = DaemonId.safeParse(form?.get("daemon"));
+    if (!daemon.success || form?.get("confirm") !== "revoke") {
+      return messagePage("Confirmation required", "Choose a computer and confirm revocation.", 400);
+    }
+    if (!await owner.revokeComputer(daemon.data)) return messagePage("Computer not found", "Check the computer and try again.", 404);
+    return pairPage(await owner.pairedComputers(), `Key revoked. To reconnect, run pitwall pair ${url.origin} on the computer and approve its new code here.`);
+  }
   if (path === "/pair" && method === "POST") {
     if (!signedIn) return accessUi.signedOut();
     if (!sameOrigin(request)) return messagePage("This request didn't come from Pitwall", "Type the code again.", 403);
     const code = String((await request.formData().catch(() => null))?.get("code") ?? "");
     const approval = await owner.approvePairing(code);
     return approval.ok
-      ? pairPage(`Paired ${approval.name}. It connects within a few seconds.`)
-      : pairPage(approvalNotice[approval.reason], 400);
+      ? pairPage(await owner.pairedComputers(), `Paired ${approval.name}. It connects within a few seconds.`)
+      : pairPage(await owner.pairedComputers(), approvalNotice[approval.reason], 400);
   }
   return messagePage("Not found", "There's nothing here.", 404);
 }

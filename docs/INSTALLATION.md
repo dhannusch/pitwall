@@ -195,6 +195,12 @@ Run the dashboard installer against the same recognized Worker. It keeps the Own
 
 The live checks passed with a fresh container, one-call connector installation and an update that preserved data. The owner explicitly chose a new Worker in the existing account instead of a clean account. The owner approved the final install wording before release. See [the evidence](reviews/p15/README.md). Local and simulated checks alone do not establish that acceptance result. See [RELEASING.md](RELEASING.md).
 
+## Revoke a computer’s key
+
+In **Settings → Worker computers**, find the computer, choose **Revoke key** and confirm. This disconnects the computer, clears pending commands and removes its connector access. Running jobs may continue. Job history stays on the dashboard.
+
+To reconnect, run `pitwall pair <dashboard-url>` on the computer with the same Pitwall home. Approve the new code under **Worker computers**. Connect each agent again.
+
 ## Owner device access
 
 This flow requires dashboard 0.2.0 or later. Dashboard 0.1.0 does not include Devices, code-based owner sign-in or the recovery page below.

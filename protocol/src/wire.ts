@@ -7,6 +7,11 @@ import { Features, PublishOutcome } from "./publish.ts";
 
 import { ToolUpdateAction } from "./tool-updates.ts";
 
+// A live link gets a close code. After a failed upgrade, HEAD /link
+// distinguishes a rejected key from an unavailable dashboard.
+export const DAEMON_KEY_REVOKED = 4001;
+export const DAEMON_KEY_HEADER = "Pitwall-Key";
+
 const seq = z.int().positive();
 
 const Ack = z.object({ type: z.literal("ack"), upTo: z.int().nonnegative() });

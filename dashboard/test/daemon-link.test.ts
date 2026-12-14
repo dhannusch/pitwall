@@ -117,3 +117,32 @@ it("follows committed store writes and resumes its cursor after a link restart",
     rmSync(secondHome, { recursive: true, force: true });
   }
 });
+
+it("reports re-pair instructions on revocation and on startup with the old key", async () => {
+  const { origin } = dashboard;
+  const cookie = await signIn(origin);
+  const options = { home, dashboardUrl: origin, pollMs: 50, showCode: (code: string) => void approve(origin, cookie, code) };
+  const daemon = await pair(options);
+  const store = Store.open(join(home, "store.db"));
+  const errors: unknown[] = [];
+  const start = () => startLink({ home, dashboardUrl: origin, store, onError: error => errors.push(error) });
+  let link = start();
+  try {
+    await link.acked(link.enqueue(event(1)));
+    const closed = link.acked(Number.MAX_SAFE_INTEGER);
+    const rejected = expect(closed).rejects.toThrow(`pitwall pair ${origin}`);
+    await fetch(origin + "/pair/revoke", { method: "POST", headers: { origin, cookie }, body: new URLSearchParams({ daemon, confirm: "revoke" }) });
+    await rejected;
+    link.close();
+    link = start();
+    await expect(link.acked(link.enqueue(event(2)))).rejects.toThrow("Re-pair");
+    expect(errors).toHaveLength(2);
+    link.close();
+    await pair(options);
+    link = start();
+    await link.acked(link.enqueue(event(3)));
+  } finally {
+    link.close();
+    store.close();
+  }
+});

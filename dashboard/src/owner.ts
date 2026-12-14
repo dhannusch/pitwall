@@ -3,7 +3,7 @@ import { Mcp } from "./mcp/index.ts";
 import { PushStore } from "./push/store.ts";
 import { z } from "zod";
 import { DurableObject } from "cloudflare:workers";
-import { DISMISS_UNTRACKED_FEATURE, Job, JobId, LoadoutStatus, LoginEnvelope, PUBLISH_FEATURE, PublishError, PushRegistration, emptyLoadout, parseDaemonMessage, parseTranscriptFrame, type GithubLogin, type LoginFlow, type LoginTarget, type DashboardMessage, type ItemKey, type JobPr, type Loadout, type Resolution, type ToolUpdateAction, type Worker } from "@pitwall/protocol";
+import { DAEMON_KEY_HEADER, DAEMON_KEY_REVOKED, DISMISS_UNTRACKED_FEATURE, Job, JobId, LoadoutStatus, LoginEnvelope, PUBLISH_FEATURE, PublishError, PushRegistration, emptyLoadout, parseDaemonMessage, parseTranscriptFrame, type GithubLogin, type LoginFlow, type LoginTarget, type DashboardMessage, type ItemKey, type JobPr, type Loadout, type Resolution, type ToolUpdateAction, type Worker } from "@pitwall/protocol";
 import { safeEqual, bearer, json, normalizeCode, randomCode, randomToken, sha256Hex } from "./util.ts";
 
 export interface Env {
@@ -50,6 +50,7 @@ CREATE TABLE IF NOT EXISTS daemons (
   acked_seq INTEGER NOT NULL DEFAULT 0,
   version TEXT
 ) STRICT;
+CREATE VIEW IF NOT EXISTS paired_daemons AS SELECT * FROM daemons WHERE key_hash NOT LIKE 'revoked:%';
 CREATE TABLE IF NOT EXISTS workers (daemon TEXT NOT NULL, id TEXT NOT NULL, data TEXT NOT NULL, PRIMARY KEY (daemon, id)) STRICT;
 CREATE TABLE IF NOT EXISTS jobs (daemon TEXT NOT NULL, id TEXT NOT NULL, data TEXT NOT NULL, PRIMARY KEY (daemon, id)) STRICT;
 CREATE TABLE IF NOT EXISTS messages (
@@ -146,7 +147,7 @@ export class Owner extends DurableObject<Env> {
       const url=new URL(request.url),name=url.protocol==='https:'?'__Host-pitwall':'pitwall_session';
       const token=(request.headers.get('cookie')??'').split(';').map(part=>part.trim().split('=')).find(part=>part[0]===name)?.[1];
       return token&&await this.sessionValid(token)?token:null;
-    },computers:()=>this.#all<{id:string;name:string}>('SELECT id,name FROM daemons ORDER BY paired_at').map(d=>({...d,connected:this.#link(d.id)!==undefined})),send:(daemon,message)=>{const link=this.#link(daemon);if(!link)return false;try{link.send(JSON.stringify(message));return true}catch{return false}}});
+    },computers:()=>this.pairedComputers().map(d=>({...d,connected:this.#link(d.id)!==undefined})),send:(daemon,message)=>{const link=this.#link(daemon);if(!link)return false;try{link.send(JSON.stringify(message));return true}catch{return false}}});
     ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair("ping", "pong"));
   }
 
@@ -266,6 +267,29 @@ export class Owner extends DurableObject<Env> {
     }
   }
 
+  pairedComputers() {
+    return this.#all<{ id: string; name: string; pairedAt: number }>(
+      "SELECT id, name, paired_at AS pairedAt FROM paired_daemons ORDER BY paired_at",
+    );
+  }
+
+  revokeComputer(daemon: string): boolean {
+    if (!this.#one("SELECT id FROM daemons WHERE id = ?", daemon)) return false;
+    this.ctx.storage.transactionSync(() => {
+      // Keep job history. The unique marker cannot match a SHA-256 digest.
+      this.#sql.exec("UPDATE daemons SET key_hash = 'revoked:' || id WHERE id = ?", daemon);
+      this.#sql.exec("DELETE FROM job_commands WHERE daemon = ?", daemon);
+      this.#sql.exec("DELETE FROM job_publishes WHERE daemon = ? AND state = 'pending'", daemon);
+      this.#sql.exec("DELETE FROM loadout_resolutions WHERE daemon = ? AND result IS NULL", daemon);
+      this.#expireLoginFlows(daemon, true);
+      this.#mcp.revokeComputer(daemon);
+    });
+    for (const tag of [daemon, `viewer:${daemon}`]) {
+      for (const socket of this.ctx.getWebSockets(tag)) socket.close(DAEMON_KEY_REVOKED, "Computer key revoked");
+    }
+    return true;
+  }
+
   // ---- the daemon link ----------------------------------------------------------
 
   /** Accepts a daemon's WebSocket when its key is known. The first frame is an ack of what is already stored. */
@@ -290,6 +314,9 @@ export class Owner extends DurableObject<Env> {
             "SELECT id, acked_seq FROM daemons WHERE key_hash = ?",
             await sha256Hex(key),
           );
+    if (request.method === "HEAD") {
+      return new Response(null, { status: daemon ? 204 : 401, headers: { "cache-control": "no-store", [DAEMON_KEY_HEADER]: daemon ? "valid" : "rejected" } });
+    }
     if (daemon === null) return json({ error: "Unknown daemon key. Pair this computer again." }, 401);
     for (const old of this.ctx.getWebSockets(daemon.id)) old.close(4000, "Replaced by a newer connection");
     const [client, server] = Object.values(new WebSocketPair()) as [WebSocket, WebSocket];
@@ -317,7 +344,8 @@ export class Owner extends DurableObject<Env> {
   }
 
   #closeReader(view: Viewer): void {
-    for (const daemon of this.ctx.getWebSockets(view.daemon)) {
+    const daemon = this.#link(view.daemon);
+    if (daemon) {
       try { daemon.send(JSON.stringify({ type: "transcript.close", seq: 1, job: view.job, stream: view.stream })); } catch {}
     }
   }
@@ -325,7 +353,7 @@ export class Owner extends DurableObject<Env> {
   override webSocketMessage(ws: WebSocket, data: string | ArrayBuffer): void {
     if (this.#viewer(ws)) return;
     const [daemon] = this.ctx.getTags(ws);
-    if (!daemon) return;
+    if (!daemon || !this.#paired(daemon)) return;
     const raw = parseJson(data);
     const transient = parseTranscriptFrame(raw);
     if (transient.ok) {
@@ -370,11 +398,12 @@ export class Owner extends DurableObject<Env> {
   /** Authenticated browser subscription. The attachment contains routing only, never transcript text. */
   async #transcript(request: Request, daemon: string, job: string, session: string): Promise<Response> {
     if (!this.#one("SELECT id FROM jobs WHERE daemon = ? AND id = ?", daemon, job)) return json({ error: "Job not found." }, 404);
-    const link = this.ctx.getWebSockets(daemon)[0];
+    const sessionHash = await sha256Hex(session);
+    const link = this.#link(daemon);
     if (!link) return json({ error: "Computer offline." }, 503);
     if (this.ctx.getWebSockets("viewer").length >= 16) return json({ error: "Too many open transcripts." }, 429);
     if (request.headers.get("upgrade") !== "websocket") return json({ error: "Expected a WebSocket upgrade." }, 426);
-    const view: Viewer = { daemon, job, stream: crypto.randomUUID(), sessionHash: await sha256Hex(session) };
+    const view: Viewer = { daemon, job, stream: crypto.randomUUID(), sessionHash };
     const [client, server] = Object.values(new WebSocketPair()) as [WebSocket, WebSocket];
     this.ctx.acceptWebSocket(server, ["viewer", `viewer:${daemon}`]);
     server.serializeAttachment(view);
@@ -392,7 +421,7 @@ export class Owner extends DurableObject<Env> {
       return { status: 409, error: "Update Pitwall on this computer to dismiss external sessions." };
     }
     if (!record.untracked && !["submitted", "working", "input-required"].includes(record.state)) return { status: 200 };
-    const link = this.ctx.getWebSockets(daemon)[0];
+    const link = this.#link(daemon);
     if (!link) return { status: 503, error: "Computer offline. Reconnect before stopping this job." };
     this.#sql.exec("INSERT INTO job_commands (daemon, job) VALUES (?, ?) ON CONFLICT DO NOTHING", daemon, job);
     const pending = this.#one<{ seq: number }>("SELECT seq FROM job_commands WHERE daemon = ? AND job = ?", daemon, job)!;
@@ -717,8 +746,12 @@ export class Owner extends DurableObject<Env> {
     return row && { loadout: JSON.parse(row.data) as Loadout, restore: JSON.parse(row.restore) as ItemKey[], savedAt: row.saved_at };
   }
 
+  #paired(daemon: string): boolean {
+    return !!this.#one("SELECT id FROM paired_daemons WHERE id = ?", daemon);
+  }
+
   #link(daemon: string): WebSocket | undefined {
-    return this.ctx.getWebSockets(daemon)[0];
+    return this.#paired(daemon) ? this.ctx.getWebSockets(daemon)[0] : undefined;
   }
 
   /**
@@ -730,7 +763,7 @@ export class Owner extends DurableObject<Env> {
   }
 
   #computers(): { id: string; name: string; connected: boolean }[] {
-    return this.#all<{ id: string; name: string; last_seen_at: number | null }>("SELECT id, name, last_seen_at FROM daemons ORDER BY paired_at")
+    return this.#all<{ id: string; name: string; last_seen_at: number | null }>("SELECT id, name, last_seen_at FROM paired_daemons ORDER BY paired_at")
       .map((d) => ({ id: d.id, name: d.name, connected: this.#online(d.id, d.last_seen_at) }));
   }
 
@@ -851,14 +884,15 @@ export class Owner extends DurableObject<Env> {
       paired_at: number;
       last_seen_at: number | null;
       acked_seq: number;
-    }>("SELECT id, name, version, paired_at, last_seen_at, acked_seq FROM daemons ORDER BY paired_at").map((d) => ({
+      revoked: number;
+    }>("SELECT id, name, version, paired_at, last_seen_at, acked_seq, key_hash LIKE 'revoked:%' AS revoked FROM daemons ORDER BY revoked, paired_at").map((d) => ({
       id: d.id,
-      name: d.name,
+      name: d.revoked ? `${d.name} (revoked)` : d.name,
       version: d.version,
       pairedAt: d.paired_at,
       lastSeenAt: d.last_seen_at,
       ackedSeq: d.acked_seq,
-      connected: this.#online(d.id, d.last_seen_at),
+      connected: !d.revoked && this.#online(d.id, d.last_seen_at),
     }));
     const rows = (table: "workers" | "jobs") =>
       this.#all<{ daemon: string; data: string }>(`SELECT daemon, data FROM ${table} ORDER BY rowid`).map((r): Row => ({

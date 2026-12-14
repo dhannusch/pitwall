@@ -131,6 +131,45 @@ describe("daemon link", () => {
     return ((await res.json()) as { id: string }[]).map((e) => e.id);
   };
 
+  it("revokes a hibernating link, clears stops and accepts only a new pairing", async () => {
+    const { daemonId, key } = await pairDaemon(origin, cookie);
+    const page = await (await get("/pair", { cookie })).text();
+    expect(page).toContain(`name="daemon" value="${daemonId}"`);
+    expect(page).toContain("Confirm revocation");
+    const revoke = (headers: Record<string, string>, confirm = "revoke") =>
+      fetch(origin + "/pair/revoke", { method: "POST", headers, body: new URLSearchParams({ daemon: daemonId, confirm }) });
+    expect((await revoke({ origin })).status).toBe(401);
+    expect((await revoke({ cookie })).status).toBe(403);
+    expect((await revoke({ cookie, origin: "https://other.example" })).status).toBe(403);
+    expect((await revoke({ cookie, origin }, "")).status).toBe(400);
+
+    const link = await openLink(origin, key);
+    await link.next();
+    link.send({ type: "job.upsert", seq: 1, job });
+    await link.next();
+    const stop = () => fetch(`${origin}/api/job/stop?daemon=${daemonId}&job=${job.id}`, { method: "POST", headers: { cookie, origin } });
+    expect((await stop()).status).toBe(202);
+    expect(await link.next()).toMatchObject({ type: "job.stop" });
+    await dashboard.server.getWorker().evictDurableObject("OWNER", { name: "owner", webSockets: "hibernate" });
+    expect(await (await revoke({ cookie, origin })).text()).toContain("pitwall pair");
+    expect(await link.closed).toBe(4001);
+    expect((await stop()).status).toBe(503);
+    const reconnect = () => upgradeStatus(origin, { authorization: `Bearer ${key}` });
+    expect(await reconnect()).toBe(401);
+    await dashboard.server.getWorker().evictDurableObject("OWNER", { name: "owner", webSockets: "close" });
+    expect(await reconnect()).toBe(401);
+    expect(await (await ownerStorage(dashboard)).exec("SELECT seq FROM job_commands WHERE daemon = ?", daemonId)).toEqual([]);
+    const fresh = await pairDaemon(origin, cookie);
+    expect(fresh.daemonId).not.toBe(daemonId);
+    const replacement = await openLink(origin, fresh.key);
+    await replacement.next();
+    expect((await revoke({ cookie, origin })).status).toBe(200);
+    expect(await reconnect()).toBe(401);
+    replacement.send({ type: "job.upsert", seq: 1, job });
+    expect(await replacement.next()).toEqual({ type: "ack", upTo: 1 });
+    await replacement.close();
+  });
+
   it("stores a replayed event once after a reconnect", async () => {
     const { daemonId, key } = await pairDaemon(origin, cookie);
 
