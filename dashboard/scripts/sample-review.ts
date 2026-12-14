@@ -1,11 +1,12 @@
-import { ownerLink } from './dev.ts';
+import { ownerLink, privateLinkFile } from './dev.ts';
 // Runs the real dashboard locally with sample data for browser review. No CLI runs and nothing is deployed.
 // One paired computer streams sample jobs, a thread and a transcript, and answers Loadout saves.
 // A second paired computer stays offline.
 // It also reports tool updates: Claude Code can update from npm, and Codex needs a manual Homebrew upgrade.
 // Set PITWALL_SAMPLE_UPDATE=fail to make the Claude Code update fail. Send SIGUSR1 to drop Studio Mac's link,
 // and SIGUSR1 again to reconnect it, to see the page go offline and recover.
-// Usage: node dashboard/scripts/sample-review.ts. It prints a one-time sign-in link, then runs until Ctrl-C.
+// Usage: node dashboard/scripts/sample-review.ts. It writes a one-time sign-in link to a private file,
+// prints that file's path, then runs until Ctrl-C.
 // With --fixed-clock, the Worker and the sample data share one frozen time, so captures never change.
 // The README screenshot script (screenshots.ts) runs it that way.
 import { mkdtempSync } from "node:fs";
@@ -236,7 +237,7 @@ const saved = await fetch(`${origin}/api/loadout/save`, { method: "POST", header
 if (!saved.ok) throw new Error(`saving the sample loadout failed with ${saved.status}`);
 
 const { url } = await ownerLink(origin,cookie);
-console.log(JSON.stringify({ origin, signIn: url, job: `${origin}/job?daemon=${encodeURIComponent(online.daemonId)}&job=job-188`, loadout: `${origin}/loadout?daemon=${encodeURIComponent(online.daemonId)}` }));
+console.log(JSON.stringify({ origin, signInFile: privateLinkFile(url), job: `${origin}/job?daemon=${encodeURIComponent(online.daemonId)}&job=job-188`, loadout: `${origin}/loadout?daemon=${encodeURIComponent(online.daemonId)}` }));
 await new Promise<void>(resolve => { process.once("SIGINT", resolve); process.once("SIGTERM", resolve); });
 stopping = true;
 link?.close();

@@ -28,12 +28,18 @@ export async function signIn(origin: string): Promise<string> {
     ? await fetch(`${origin}/api/access/link`, {method:'POST',headers:{origin,cookie:existing,'content-type':'application/json'},body:JSON.stringify({request:crypto.randomUUID()})})
     : await fetch(`${origin}/api/sign-in-link`, { method: "POST", headers: { authorization: `Bearer ${ADMIN_KEY}` } });
   const { url } = (await made.json()) as { url: string };
-  const res = await fetch(url, { method: "POST", headers: { origin }, redirect: "manual" });
+  const res = await pressLink(url, { origin });
   const cookie = res.headers.getSetCookie()[0]?.split(";")[0];
   if (res.status !== 303 || cookie === undefined) throw new Error(`sign-in failed with ${res.status}`);
   if(!existing)sessions.set(origin,cookie);
   return cookie;
 }
+
+/** What the sign-in page does: take the secret from the fragment and POST it to /auth. */
+export const pressLink = (url: string, headers: Record<string, string> = {}) => {
+  const link = new URL(url);
+  return fetch(`${link.origin}/auth`, { method: "POST", headers, body: new URLSearchParams({ token: link.hash.slice(1) }), redirect: "manual" });
+};
 
 export const postJson = (url: string, body: unknown) =>
   fetch(url, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
@@ -50,8 +56,19 @@ export const approve = (origin: string, cookie: string, code: string) =>
 
 export const claim = (origin: string, secret: string) => postJson(`${origin}/pair/claim`, { claim: secret });
 
+/** The owner makes a single-use invite on the Pair page and returns it. */
+export async function makeInvite(origin: string, cookie: string): Promise<string> {
+  const page = await (await fetch(`${origin}/pair/invite`, { method: "POST", headers: { origin, cookie } })).text();
+  const invite = /PITWALL_PAIR_INVITE=([A-Za-z0-9_-]+)/.exec(page)?.[1];
+  if (invite === undefined) throw new Error("no pairing invite on the page");
+  return invite;
+}
+
+/** Pairs through an owner invite, so a test file can pair many computers without the public limits. */
 export async function pairDaemon(origin: string, cookie: string): Promise<{ daemonId: string; key: string }> {
-  const pairing = await startPairing(origin);
+  const res = await postJson(`${origin}/pair/start`, { name: "build-box", invite: await makeInvite(origin, cookie) });
+  if (res.status !== 201) throw new Error(`pair/start answered ${res.status}`);
+  const pairing = (await res.json()) as { code: string; claim: string };
   await approve(origin, cookie, pairing.code);
   return (await (await claim(origin, pairing.claim)).json()) as { daemonId: string; key: string };
 }

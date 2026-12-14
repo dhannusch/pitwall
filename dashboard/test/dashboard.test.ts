@@ -6,6 +6,7 @@ import {
   openLink,
   ownerStorage,
   pairDaemon,
+  pressLink,
   signIn,
   startDashboard,
   startPairing,
@@ -49,10 +50,10 @@ describe("sign-in", () => {
   it("spends a link once, only on a press from Pitwall's own page", async () => {
     const made = await fetch(`${origin}/api/access/link`, { method: "POST", headers: { origin, cookie, "content-type": "application/json" }, body: JSON.stringify({request:crypto.randomUUID()}) });
     const { url } = (await made.json()) as { url: string };
-    const press = (headers: Record<string, string>) => fetch(url, { method: "POST", headers, redirect: "manual" });
+    const press = (headers: Record<string, string>) => pressLink(url, headers);
 
-    expect((await get(new URL(url).pathname)).status).toBe(200);
-    expect((await get(new URL(url).pathname)).status).toBe(200);
+    expect(new URL(url).pathname).toBe("/auth");
+    expect((await get("/auth")).status).toBe(200);
     expect((await press({})).status).toBe(403);
     expect((await press({ origin: "https://evil.example" })).status).toBe(403);
 
@@ -62,7 +63,6 @@ describe("sign-in", () => {
     expect((await get("/api/state", { cookie: session })).status).toBe(200);
 
     expect((await press({ origin })).status).toBe(410);
-    expect((await get(new URL(url).pathname)).status).toBe(410);
   });
 
   it("keeps owner pages and data behind a session", async () => {

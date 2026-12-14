@@ -18,9 +18,10 @@ const post=async(path,body)=>{const res=await fetch('/api/access/'+path,{method:
 const run=fn=>async event=>{event?.preventDefault();const b=event?.submitter||event?.currentTarget; if(b)b.disabled=true;try{await fn(event)}catch(e){say(e.message)}finally{if(b)b.disabled=false}};
 const copy=async value=>{try{await navigator.clipboard.writeText(value);say('Copied. Keep it private.')}catch{say('Select the value and copy it manually.')}};
 `;
-function solo(title: string, body: string, script = "", status = 200) {
+function solo(title: string, body: string, script = "", status = 200, first = "") {
   return page({
     title,
+    first,
     style,
     head,
     status,
@@ -37,18 +38,42 @@ export function signedOut(): Response {
     401,
   );
 }
+const expiredText = `<h1>This sign-in has expired.</h1><p>Links and codes work once and expire after five minutes. On a signed-in device, open Devices to create a new link.</p><div data-app-only hidden><a class="button primary" href="/device-sign-in">Get a new device code</a></div><div class="actions"><a href="/recover">Recover access</a></div>`;
 export function expired(): Response {
+  return solo("Sign-in ended", expiredText, appOnly, 410);
+}
+// Runs first on the sign-in page, before theme setup or any other script. It takes the link
+// secret from the fragment and removes it from the address bar and history at once. A link opened
+// in a tab already on /auth arrives as a hashchange, which replaces any earlier secret. The secret
+// leaves the page only in the same-origin POST body.
+export const takeLinkSecret = `{
+let secret='';
+const show=()=>{const ready=document.getElementById('sign-in-ready');if(!ready)return;document.getElementById('link-token').value=secret;ready.hidden=!secret;document.getElementById('no-link').hidden=!!secret};
+const take=()=>{const fragment=location.hash.slice(1);history.replaceState(null,'',location.pathname+location.search);secret=/^[A-Za-z0-9_-]{20,128}$/.test(fragment)?fragment:'';show()};
+take();addEventListener('hashchange',take);document.addEventListener('DOMContentLoaded',show);
+}`;
+/**
+ * The /auth page. When a press was refused, it says the link expired. Either way it keeps the
+ * fragment script and the form, so a fresh link opened in the same tab can still sign in.
+ */
+export function signIn(state: "new" | "expired" = "new"): Response {
+  const missing = state === "expired"
+    ? expiredText
+    : `<h1>Sign in to Pitwall</h1><p>This page needs the full private link. Open the link again, or request a new one from a signed-in device.</p><div class="actions"><a href="/recover">Recover access</a></div>`;
   return solo(
-    "Sign-in ended",
-    `<h1>This sign-in has expired.</h1><p>Links and codes work once and expire after five minutes. On a signed-in device, open Devices to create a new link.</p><div data-app-only hidden><a class="button primary" href="/device-sign-in">Get a new device code</a></div><div class="actions"><a href="/recover">Recover access</a></div>`,
-    appOnly,
-    410,
+    state === "expired" ? "Sign-in ended" : "Sign in",
+    `<section id="sign-in-ready" hidden><h1>Sign in to Pitwall</h1><p>This private link works once and expires after five minutes.</p><form method="post" action="/auth" id="sign-in-form"><input type="hidden" name="token" id="link-token"><div class="actions"><button class="primary">Sign in</button></div></form><p class="fine">First sign-in permanently disables the installation admin key.</p></section><section id="no-link">${missing}</section>`,
+    state === "expired" ? appOnly : "",
+    state === "expired" ? 410 : 200,
+    takeLinkSecret,
   );
 }
-export function signIn(): Response {
+export function oldLink(): Response {
   return solo(
-    "Sign in",
-    `<h1>Sign in to Pitwall</h1><p>This private link works once and expires after five minutes.</p><form method="post"><div class="actions"><button class="primary">Sign in</button></div></form><p class="fine">First sign-in permanently disables the installation admin key.</p>`,
+    "Request a new link",
+    `<h1>Request a new sign-in link.</h1><p>This link uses an older format that Pitwall no longer accepts. On a signed-in device, open Devices to create a new link.</p><div data-app-only hidden><a class="button primary" href="/device-sign-in">Get a new device code</a></div><div class="actions"><a href="/recover">Recover access</a></div>`,
+    appOnly,
+    410,
   );
 }
 const date = (at: number) =>
@@ -129,9 +154,9 @@ export function signOutPage(last: boolean): Response {
 export function recoveryPage(): Response {
   return solo(
     "Recover access",
-    `<h1>Recover access</h1><p>Create a key here, set it in Cloudflare, then return to authorize recovery.</p><label for="recovery-key">New recovery key</label><textarea id="recovery-key" readonly autocomplete="off" spellcheck="false"></textarea><div class="actions"><button id="copy-key">Copy key</button><button id="generate">Generate another</button></div><ol><li>Open your Cloudflare account → Workers & Pages → your Pitwall Worker → Settings.</li><li>Under <b>Runtime variables and secrets</b>, find <code>PITWALL_ADMIN_KEY</code> and choose <b>Edit</b>.</li><li>Choose <b>Rotate</b>, paste the copied key, then choose <b>Deploy</b>. Saving a version alone does not activate recovery.</li><li>Return here and continue below.</li></ol><div class="access-notice">Recovery signs out every owner device and cancels pending sign-ins. Paired computers and jobs stay connected.</div><button class="primary" id="recover">I deployed this key. Recover access</button><section id="recovered" hidden><h2>Key accepted. Finish signing in.</h2><p>All previous device sessions have ended. Use the button below to finish recovery on this browser.</p><p id="expires"></p><form method="post" id="finish-recovery"><button class="primary" id="open-link">Finish recovery and sign in</button></form><button id="copy-recovery">Copy private sign-in link</button><p class="fine">The key is consumed. If the link expires, generate and deploy another new key.</p></section>`,
+    `<h1>Recover access</h1><p>Create a key here, set it in Cloudflare, then return to authorize recovery.</p><label for="recovery-key">New recovery key</label><textarea id="recovery-key" readonly autocomplete="off" spellcheck="false"></textarea><div class="actions"><button id="copy-key">Copy key</button><button id="generate">Generate another</button></div><ol><li>Open your Cloudflare account → Workers & Pages → your Pitwall Worker → Settings.</li><li>Under <b>Runtime variables and secrets</b>, find <code>PITWALL_ADMIN_KEY</code> and choose <b>Edit</b>.</li><li>Choose <b>Rotate</b>, paste the copied key, then choose <b>Deploy</b>. Saving a version alone does not activate recovery.</li><li>Return here and continue below.</li></ol><div class="access-notice">Recovery signs out every owner device and cancels pending sign-ins. Paired computers and jobs stay connected.</div><button class="primary" id="recover">I deployed this key. Recover access</button><section id="recovered" hidden><h2>Key accepted. Finish signing in.</h2><p>All previous device sessions have ended. Use the button below to finish recovery on this browser.</p><p id="expires"></p><form method="post" action="/auth" id="finish-recovery"><input type="hidden" name="token" id="recovery-token"><button class="primary" id="open-link">Finish recovery and sign in</button></form><button id="copy-recovery">Copy private sign-in link</button><p class="fine">The key is consumed. If the link expires, generate and deploy another new key.</p></section>`,
     `
-const key=document.querySelector('#recovery-key');let request=crypto.randomUUID();const generate=()=>{key.value=Array.from(crypto.getRandomValues(new Uint8Array(32)),b=>b.toString(16).padStart(2,'0')).join('');request=crypto.randomUUID()};generate();document.querySelector('#generate').onclick=generate;document.querySelector('#copy-key').onclick=()=>copy(key.value);document.querySelector('#recover').onclick=run(async()=>{const data=await post('recover',{key:key.value,request});key.value='';document.querySelector('#recover').hidden=true;document.querySelector('#generate').hidden=true;document.querySelector('#copy-key').hidden=true;document.querySelector('#recovered').hidden=false;const link=document.querySelector('#open-link');document.querySelector('#finish-recovery').action=data.url;document.querySelector('#copy-recovery').onclick=()=>copy(data.url);const timer=setInterval(()=>{const left=Math.max(0,Math.ceil((data.expiresAt-Date.now())/1000));document.querySelector('#expires').textContent=left?'One use · Expires in '+left+' seconds':'Expired. Generate and deploy a new key to recover again.';if(!left){clearInterval(timer);link.disabled=true;document.querySelector('#copy-recovery').disabled=true}},1000)});
+const key=document.querySelector('#recovery-key');let request=crypto.randomUUID();const generate=()=>{key.value=Array.from(crypto.getRandomValues(new Uint8Array(32)),b=>b.toString(16).padStart(2,'0')).join('');request=crypto.randomUUID()};generate();document.querySelector('#generate').onclick=generate;document.querySelector('#copy-key').onclick=()=>copy(key.value);document.querySelector('#recover').onclick=run(async()=>{const data=await post('recover',{key:key.value,request});key.value='';document.querySelector('#recover').hidden=true;document.querySelector('#generate').hidden=true;document.querySelector('#copy-key').hidden=true;document.querySelector('#recovered').hidden=false;const link=document.querySelector('#open-link');document.querySelector('#recovery-token').value=new URL(data.url).hash.slice(1);document.querySelector('#copy-recovery').onclick=()=>copy(data.url);const timer=setInterval(()=>{const left=Math.max(0,Math.ceil((data.expiresAt-Date.now())/1000));document.querySelector('#expires').textContent=left?'One use · Expires in '+left+' seconds':'Expired. Generate and deploy a new key to recover again.';if(!left){clearInterval(timer);link.disabled=true;document.querySelector('#copy-recovery').disabled=true}},1000)});
 `,
   );
 }

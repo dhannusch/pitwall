@@ -87,7 +87,7 @@ async function installPitwall({ accountId, request, workerName = 'pitwall', rele
           if (response.ok) {
             const data = await response.json();
             const url = new URL(data.url);
-            if (url.origin !== origin || !/^\/auth\/[a-z\d_-]{20,}$/i.test(url.pathname) || url.search || url.hash) throw new Error('Invalid sign-in response.');
+            if (url.origin !== origin || url.pathname !== '/auth' || !/^#[a-z\d_-]{20,}$/i.test(url.hash) || url.search) throw new Error('Invalid sign-in response.');
             signInUrl = url.href; break;
           }
         } catch { /* A new workers.dev address may need time to propagate. */ }

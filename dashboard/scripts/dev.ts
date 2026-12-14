@@ -1,4 +1,7 @@
 import { spawn, type ChildProcess } from "node:child_process";
+import { mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { createServer, connect, type AddressInfo, type Socket } from "node:net";
 import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
@@ -115,7 +118,8 @@ export async function startProxy(target: URL): Promise<Proxy> {
 export async function signIn(origin: string, adminKey: string): Promise<string> {
   const made = await fetch(`${origin}/api/sign-in-link`, { method: "POST", headers: { authorization: `Bearer ${adminKey}` } });
   const { url } = (await made.json()) as { url: string };
-  const res = await fetch(url, { method: "POST", headers: { origin }, redirect: "manual" });
+  // The page takes the secret from the fragment and posts it to /auth.
+  const res = await fetch(`${origin}/auth`, { method: "POST", headers: { origin }, body: new URLSearchParams({ token: new URL(url).hash.slice(1) }), redirect: "manual" });
   const cookie = res.headers.getSetCookie()[0]?.split(";")[0];
   if (cookie === undefined) throw new Error(`sign-in failed with ${res.status}`);
   return cookie;
@@ -135,4 +139,19 @@ export async function ownerLink(origin: string, cookie: string): Promise<{url:st
   const result=await fetch(origin+'/api/access/link',{method:'POST',headers:{origin,cookie,'content-type':'application/json'},body:JSON.stringify({request:crypto.randomUUID()})});
   if(!result.ok)throw new Error('Could not create owner review link');
   return await result.json() as {url:string};
+}
+
+/**
+ * Writes a one-use sign-in link to a new private file and returns its path, so the link never
+ * reaches a terminal or a log. The directory and file are readable only by this user.
+ */
+export function privateLinkFile(url: string): string {
+  const umask = process.umask(0o077);
+  try {
+    const file = join(mkdtempSync(join(tmpdir(), "pitwall-sign-in-")), "sign-in-link.txt");
+    writeFileSync(file, `${url}\n`, { mode: 0o600 });
+    return file;
+  } finally {
+    process.umask(umask);
+  }
 }

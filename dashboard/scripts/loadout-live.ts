@@ -1,4 +1,4 @@
-import { ownerLink } from './dev.ts';
+import { ownerLink, privateLinkFile } from './dev.ts';
 // Live check for Loadout: the local dashboard and a real daemon in a fresh Linux container.
 //
 //   docker run -d --name pitwall-p12 -v pitwall-live-claude:/home/node/.claude -v pitwall-live-codex:/home/node/.codex pitwall-p12 sleep infinity
@@ -181,7 +181,7 @@ check(page.includes("Edited here") && page.includes(added), "the dashboard shows
 check(page.includes("Keep for both tools") && page.includes("Restore saved text"), "the dashboard offers keep and restore");
 
 const { url } = await ownerLink(origin,cookie);
-console.error(JSON.stringify({ review: `${origin}/loadout?daemon=${daemon}`, signIn: url }));
+console.error(JSON.stringify({ review: `${origin}/loadout?daemon=${daemon}`, signInFile: privateLinkFile(url) }));
 console.log(`\n${process.exitCode ? "SOME CHECKS FAILED" : "ALL CHECKS PASSED"}. The dashboard stays up for review. Ctrl-C to stop.`);
 await new Promise<void>((resolve) => { process.once("SIGINT", resolve); process.once("SIGTERM", resolve); });
 await shell('kill "$(cat "$PITWALL_HOME/daemon.pid")"').catch(() => undefined);

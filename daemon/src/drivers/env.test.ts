@@ -154,6 +154,7 @@ describe("workerEnv", () => {
     "AWS_SESSION_TOKEN",
     "PITWALL_ADMIN_KEY",
     "PITWALL_BRIDGE_KEY",
+    "PITWALL_PAIR_INVITE",
   ])("removes the well-known secret %s", (name) => {
     expect(workerEnv({ PATH: "/usr/bin", [name]: "fake-value" }, [])).toEqual({ PATH: "/usr/bin" });
   });

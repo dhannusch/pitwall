@@ -29,7 +29,7 @@ If you use nvm, run `nvm use` first. The repository selects Node 24.
 node dashboard/scripts/sample-review.ts
 ```
 
-Open the local owner sign-in link printed by the script. It is private and works once. The preview seeds fictional jobs, capacity readings and Loadout state. No coding CLI is launched. Stop the preview with Ctrl+C.
+The script prints the path of a private file that holds a local owner sign-in link. Open the link in that file. It is private and works once. The preview seeds fictional jobs, capacity readings and Loadout state. No coding CLI is launched. Stop the preview with Ctrl+C.
 
 ## Start a real worker
 
@@ -114,7 +114,7 @@ npx wrangler secret put PITWALL_ADMIN_KEY
 
 Enter a fresh random secret of at least 24 characters at the secret prompt. Keep it in a private password manager. Never commit it to configuration or put it in an issue. The secret protects the owner sign-in-link API. Do not use development test keys on an Internet-facing deployment.
 
-Create an owner link by sending an authenticated `POST /api/sign-in-link` request to your Worker with `Authorization: Bearer <your admin secret>`. The response contains a private one-use `url`. Use a client that reads the secret privately; avoid literal secrets in shell history or logs. Open the returned URL and press **Sign in**. The API and a complete deployment exercise are covered in [dashboard/scripts/live.ts](../dashboard/scripts/live.ts).
+Create an owner link by sending an authenticated `POST /api/sign-in-link` request to your Worker with `Authorization: Bearer <your admin secret>`. The response contains a private one-use `url`. Its secret is after the `#`, so keep the whole URL. Use a client that reads the secret privately; avoid literal secrets in shell history or logs. Open the returned URL and press **Sign in**. The API and a complete deployment exercise are covered in [dashboard/scripts/live.ts](../dashboard/scripts/live.ts).
 
 From the repository root, pair the worker computer:
 
@@ -123,6 +123,8 @@ node daemon/src/cli/main.ts pair https://your-worker.example.workers.dev
 ```
 
 Replace the example URL with your actual deployment. The command prints a pairing code and owner page. Sign in, approve that computer, and keep the daemon running. It connects outbound; no inbound daemon port is needed.
+
+Public pairing requests are rate limited. If pairing reports too many requests, open **Pair a computer** on the dashboard. Cancel stale requests, or choose **Create a pairing invite** and run the command it shows. The invite is set as `PITWALL_PAIR_INVITE`, works once and expires after ten minutes. `pitwall init` uses it too.
 
 Claude Code defaults to **Read only** and denies tools that need approval. Review [Claude Code permissions](INSTALLATION.md#claude-code-permissions) in each computer's Loadout before upgrading. Saved bypass settings persist. Use Connectors to approve an agent's access to a specific computer and its required scopes. Do not share the owner link as a public demo.
 

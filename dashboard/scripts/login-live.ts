@@ -20,7 +20,7 @@ const dir=mkdtempSync(join(tmpdir(),'pitwall-p13-review-'));
 const dev=await wranglerDev('wrangler.jsonc',join(dir,'state'),{PITWALL_ADMIN_KEY:admin});
 const origin=dev.origin;
 const auth=await fetch(origin+'/api/sign-in-link',{method:'POST',headers:{authorization:`Bearer ${admin}`}}).then(r=>r.json()) as {url:string};
-const signed=await fetch(auth.url,{method:'POST',headers:{origin},redirect:'manual'});
+const signed=await fetch(origin+'/auth',{method:'POST',headers:{origin},body:new URLSearchParams({token:new URL(auth.url).hash.slice(1)}),redirect:'manual'});
 const cookie=signed.headers.getSetCookie()[0]!.split(';')[0]!;
 const api=async(path:string,body?:unknown)=>fetch(origin+path,{method:body?'POST':'GET',headers:{cookie,origin,'content-type':'application/json'},...(body?{body:JSON.stringify(body)}:{})});
 const until=async<T>(what:string,read:()=>Promise<T|undefined>,seconds=60):Promise<T>=>{for(let i=0;i<seconds*2;i++){const value=await read();if(value!==undefined)return value;await sleep(500)}throw Error('Timed out: '+what)};

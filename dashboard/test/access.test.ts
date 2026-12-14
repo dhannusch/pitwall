@@ -15,6 +15,7 @@ import { sha256Hex } from "../src/util.ts";
 import {
   ADMIN_KEY,
   ownerStorage,
+  pressLink,
   signIn,
   startDashboard,
   type Dashboard,
@@ -415,7 +416,7 @@ describe("owner access HTTP boundary", () => {
     const link=await response.json() as {url:string};
     const storage=await ownerStorage(dashboard);
     await storage.exec("UPDATE access_links SET kind = 'recovery' WHERE request = ?",request);
-    const signed=await fetch(link.url,{method:'POST',headers:{origin},redirect:'manual'});
+    const signed=await pressLink(link.url,{origin});
     expect(signed.headers.get('location')).toBe('/devices?recovered=1');
     const fresh=signed.headers.getSetCookie()[0]!.split(';')[0]!;
     const html=await fetch(origin+'/devices?recovered=1',{headers:{cookie:fresh}}).then(r=>r.text());

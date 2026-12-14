@@ -10,8 +10,8 @@
 // loaded before each capture, so a rerun on the same UI gives the same pictures.
 // Install the browser once with `npx playwright install chromium`.
 import { spawn } from "node:child_process";
-import { mkdirSync } from "node:fs";
-import { join } from "node:path";
+import { mkdirSync, readFileSync, rmSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { chromium, type Browser, type BrowserContextOptions, type Page } from "playwright";
@@ -45,10 +45,14 @@ async function startSample() {
   const child = spawn(process.execPath, [fileURLToPath(new URL("./sample-review.ts", import.meta.url)), "--fixed-clock"],
     { stdio: ["ignore", "pipe", "inherit"] });
   const lines = createInterface({ input: child.stdout! });
-  const urls = await new Promise<Urls>((resolve, reject) => {
+  const printed = await new Promise<Omit<Urls, "signIn"> & { signInFile: string }>((resolve, reject) => {
     child.once("exit", code => reject(new Error(`the sample dashboard exited with ${code}`)));
-    lines.on("line", line => { if (line.startsWith("{")) resolve(JSON.parse(line) as Urls); });
+    lines.on("line", line => { if (line.startsWith("{")) resolve(JSON.parse(line) as Omit<Urls, "signIn"> & { signInFile: string }); });
   });
+  // The sample writes its one-use link to a private file. Read it once, then remove it.
+  const { signInFile, ...rest } = printed;
+  const urls: Urls = { ...rest, signIn: readFileSync(signInFile, "utf8").trim() };
+  rmSync(dirname(signInFile), { recursive: true, force: true });
   // Never capture anything but the local sample. It has no real computers, people or secrets.
   if (!/^http:\/\/127\.0\.0\.1:\d+$/.test(urls.origin) ||
       Object.values(urls).some(url => !url.startsWith(urls.origin + "/") && url !== urls.origin)) {
@@ -94,9 +98,9 @@ async function signIn(browser: Browser, urls: Urls) {
   const context = await localContext(browser, urls.origin);
   const page = await context.newPage();
   await page.goto(urls.signIn);
-  if (new URL(page.url()).pathname.startsWith("/auth/")) {
-    await page.locator("form button, button[type=submit]").first().click();
-    await page.waitForURL(url => !url.pathname.startsWith("/auth/"));
+  if (new URL(page.url()).pathname === "/auth") {
+    await page.locator("#sign-in-form button").click();
+    await page.waitForURL(url => url.pathname !== "/auth");
   }
   const cookies = await context.cookies();
   await context.close();
