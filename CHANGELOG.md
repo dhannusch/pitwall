@@ -5,6 +5,12 @@
 ### Added
 
 - Let owners revoke a computer’s key in Settings and pair it again with a new key.
+- Limit pairing requests per source address and in total. The owner can create a single-use pairing invite on the Pair page, which uses reserved slots. Set it as `PITWALL_PAIR_INVITE` when running `pitwall pair` or `pitwall init`.
+- The Pair page lists waiting pairing requests. Cancel one or all of them to free their slots.
+
+### Changed
+
+- Keep sign-in link secrets out of URL paths. Links now carry the secret after `#`. The sign-in page removes it from history and sends it in a same-origin POST. Older path links show a page that asks for a new link.
 
 ## [0.2.3](https://github.com/dhannusch/pitwall/releases/tag/v0.2.3) - 2026-12-13
 

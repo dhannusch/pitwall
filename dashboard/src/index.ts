@@ -17,13 +17,23 @@ import { ResolveRequest, SaveRequest, ViewRequest } from "./ui/loadout/model.ts"
 
 export { Owner };
 
-const PairStart = z.object({ name: z.string().trim().min(1).transform((name) => name.slice(0, 60)) });
+const PairStart = z.object({
+  name: z.string().trim().min(1).transform((name) => name.slice(0, 60)),
+  invite: z.string().regex(/^[A-Za-z0-9_-]{20,128}$/).optional(),
+});
+const PairingId = z.string().regex(/^[0-9a-f-]{32,36}$/);
 const PairClaim = z.object({ claim: z.string().min(1).max(100) });
 
 const approvalNotice: Record<Extract<Approval, { ok: false }>["reason"], string> = {
   unknown: "No worker computer is waiting with that code. For a phone or browser sign-in, open Devices → Approve a device.",
   expired: "That code has expired. Start pairing again on the computer.",
   used: "That code was already used.",
+};
+
+const pairRefusal: Record<"limited" | "full" | "invite", string> = {
+  limited: "Too many pairing requests. Try again in 10 minutes, or ask the owner for a pairing invite.",
+  full: "Too many computers are waiting to pair. Ask the owner to cancel stale requests on the Pair page or create a pairing invite.",
+  invite: "This pairing invite is not valid. It works once and expires after 10 minutes. Ask the owner for a new one.",
 };
 
 export default {
@@ -62,9 +72,13 @@ async function route(request: Request, env: Env, adminKey: string): Promise<Resp
   if (path === "/pair/start" && method === "POST") {
     const body = PairStart.safeParse(await request.json().catch(() => null));
     if (!body.success) return json({ error: "Send {name}, the name of this computer." }, 400);
-    const pairing = await owner.startPairing(body.data.name);
-    if (pairing === null) return json({ error: "Too many computers are waiting to pair. Try again in 10 minutes." }, 429);
-    return json(pairing, 201);
+    const { name, invite } = body.data;
+    // CF-Connecting-IP is set by Cloudflare. Local callers share one source.
+    const started = await owner.startPairing(name, invite === undefined
+      ? { kind: "public", address: request.headers.get("cf-connecting-ip") ?? "local" }
+      : { kind: "owner", invite });
+    if (started.ok) return json(started.pairing, 201);
+    return json({ error: pairRefusal[started.reason] }, started.reason === "invite" ? 403 : 429, started.reason === "invite" ? {} : { "retry-after": "600" });
   }
   if (path === "/pair/claim" && method === "POST") {
     const body = PairClaim.safeParse(await request.json().catch(() => null));
@@ -86,20 +100,22 @@ async function route(request: Request, env: Env, adminKey: string): Promise<Resp
     if (key === null || !safeEqual(key, adminKey)) return json({ error: "Send the admin key as Authorization: Bearer <key>." }, 401);
     const token = await owner.createSignInLink();
     if(!token)return json({error:'Installation access is disabled. Use Devices or /recover.',code:'bootstrap-disabled'},403);
-    return json({ url: `${url.origin}/auth/${token}`, expiresInMinutes: 5 });
+    return json({ url: signInUrl(url, token), expiresInMinutes: 5 });
   }
 
-  // Sign-in: GET shows a button, and only the POST spends the link.
-  const link = path.match(/^\/auth\/([A-Za-z0-9_-]{20,})$/);
-  if (link?.[1] !== undefined && method === "GET") {
-    return (await owner.signInLinkLive(link[1])) ? accessUi.signIn() : accessUi.expired();
-  }
-  if (link?.[1] !== undefined && method === "POST") {
+  // Sign-in: the secret rides in the fragment, so it never reaches a request line. The page
+  // drops it from history and sends it in a POST body. Only that POST spends the link.
+  if (path === "/auth" && method === "GET") return accessUi.signIn();
+  if (path === "/auth" && method === "POST") {
     if (!sameOrigin(request)) return messagePage("This request didn't come from Pitwall", "Open your sign-in link again and press Sign in.", 403);
-    const signed = await owner.redeemSignInLink(link[1], deviceName(request));
-    if (signed === null) return accessUi.expired();
+    const token = await readSignInToken(request);
+    if (token === null) return accessUi.signIn("expired");
+    const signed = await owner.redeemSignInLink(token, deviceName(request));
+    if (signed === null) return accessUi.signIn("expired");
     return new Response(null, { status: 303, headers: { location: signed.recovered ? "/devices?recovered=1" : "/", "set-cookie": sessionCookie(url, signed.session), "cache-control": "no-store" } });
   }
+  // Links made before the fragment form carried the secret in the path. They are never redeemed.
+  if (path.startsWith("/auth/") && path !== "/auth/sign-out") return accessUi.oldLink();
   if (method === 'GET' && path === '/recover') return accessUi.recoveryPage();
   if (method === 'GET' && path === '/device-sign-in') return accessUi.deviceSignIn(false, url);
   if (method === 'GET' && path === '/sign-in-expired') return accessUi.expired();
@@ -222,9 +238,6 @@ async function route(request: Request, env: Env, adminKey: string): Promise<Resp
     if (!daemon || !job) return json({ error: "Pass daemon and job." }, 400);
     return json(await owner.events(daemon, job));
   }
-  if (path === "/pair" && method === "GET") {
-    return signedIn ? pairPage(await owner.pairedComputers()) : accessUi.signedOut();
-  }
   if (path === "/pair/revoke" && method === "POST") {
     if (!signedIn) return accessUi.signedOut();
     if (!sameOrigin(request)) return messagePage("Bad origin", "Open Worker computers and try again.", 403);
@@ -234,16 +247,30 @@ async function route(request: Request, env: Env, adminKey: string): Promise<Resp
       return messagePage("Confirmation required", "Choose a computer and confirm revocation.", 400);
     }
     if (!await owner.revokeComputer(daemon.data)) return messagePage("Computer not found", "Check the computer and try again.", 404);
-    return pairPage(await owner.pairedComputers(), `Key revoked. To reconnect, run pitwall pair ${url.origin} on the computer and approve its new code here.`);
+    return pairPage({ computers: await owner.pairedComputers(), pending: await owner.pendingPairings(), notice: `Key revoked. To reconnect, run pitwall pair ${url.origin} on the computer and approve its new code here.` });
   }
-  if (path === "/pair" && method === "POST") {
+  if (path === "/pair" || path === "/pair/invite" || path === "/pair/cancel") {
     if (!signedIn) return accessUi.signedOut();
-    if (!sameOrigin(request)) return messagePage("This request didn't come from Pitwall", "Type the code again.", 403);
-    const code = String((await request.formData().catch(() => null))?.get("code") ?? "");
-    const approval = await owner.approvePairing(code);
+    const view = async (notice?: string, status = 200, invite?: { invite: string; expiresAt: number }) =>
+      pairPage({ computers: await owner.pairedComputers(), notice, status, pending: await owner.pendingPairings(), invite: invite && { ...invite, origin: url.origin } });
+    if (method === "GET" && path === "/pair") return view();
+    if (method !== "POST") return messagePage("Not found", "There's nothing here.", 404);
+    if (!sameOrigin(request)) return messagePage("This request didn't come from Pitwall", "Open the Pair page and try again.", 403);
+    const form = await request.formData().catch(() => null);
+    if (path === "/pair/invite") {
+      const invite = await owner.createPairingInvite();
+      return invite ? view(undefined, 200, invite) : view("Five pairing invites are already open. Use one or wait for them to expire.", 429);
+    }
+    if (path === "/pair/cancel") {
+      const id = PairingId.safeParse(form?.get("id"));
+      if (!id.success && form?.get("all") !== "1") return view("Choose a request to cancel.", 400);
+      const ended = await owner.cancelPairings(id.success ? id.data : null);
+      return view(ended === 0 ? "That request already ended." : `Canceled ${ended === 1 ? "1 pairing request" : `${ended} pairing requests`}.`);
+    }
+    const approval = await owner.approvePairing(String(form?.get("code") ?? ""));
     return approval.ok
-      ? pairPage(await owner.pairedComputers(), `Paired ${approval.name}. It connects within a few seconds.`)
-      : pairPage(await owner.pairedComputers(), approvalNotice[approval.reason], 400);
+      ? view(`Paired ${approval.name}. It connects within a few seconds.`)
+      : view(approvalNotice[approval.reason], 400);
   }
   return messagePage("Not found", "There's nothing here.", 404);
 }
@@ -315,6 +342,21 @@ async function readJson(request: Request, limit: number): Promise<{ raw: unknown
   }
 }
 
+// ---- sign-in links -------------------------------------------------------------
+
+const SignInToken = z.string().regex(/^[A-Za-z0-9_-]{20,128}$/);
+
+/** The fragment never leaves the browser, so servers and history see only `/auth`. */
+const signInUrl = (url: URL, token: string) => `${url.origin}/auth#${token}`;
+
+/** The link secret from the sign-in form body, or null when it is missing or malformed. */
+async function readSignInToken(request: Request): Promise<string | null> {
+  if (Number(request.headers.get("content-length")) > 1024) return null;
+  const form = await request.formData().catch(() => null);
+  const parsed = SignInToken.safeParse(form?.get("token"));
+  return parsed.success ? parsed.data : null;
+}
+
 // ---- owner session --------------------------------------------------------------
 
 const cookieName = (url: URL) => (url.protocol === "https:" ? "__Host-pitwall" : "pitwall_session");
@@ -362,7 +404,7 @@ async function accessApi(request: Request,url: URL,owner: DurableObjectStub<Owne
     const parsed=AccessRecover.safeParse(body.raw);
     if(!parsed.success||!safeEqual(parsed.data.key,adminKey))return json({error:'Recovery was not authorized. Deploy a newly generated key and try again.'},403);
     const token=await owner.accessRecover(parsed.data.key,parsed.data.request);
-    return token?json({url:`${url.origin}/auth/${token.token}`,expiresAt:token.expiresAt}):json({error:'Recovery was not authorized. Deploy a newly generated key and try again.'},403);
+    return token?json({url:signInUrl(url,token.token),expiresAt:token.expiresAt}):json({error:'Recovery was not authorized. Deploy a newly generated key and try again.'},403);
   }
   if(path==='start'){
     const parsed=AccessStart.safeParse(body.raw);if(!parsed.success)return json({error:'Invalid device request.'},400);
@@ -383,7 +425,7 @@ async function accessApi(request: Request,url: URL,owner: DurableObjectStub<Owne
   if(path==='link'){
     const parsed=AccessLink.safeParse(body.raw);if(!parsed.success)return json({error:'Invalid request.'},400);
     const token=await owner.accessLink(session,parsed.data.request);if(!token)return json({error:'Create a new link or try again in a minute.'},429);
-    const target=`${url.origin}/auth/${token.token}`;return json({url:target,qr:accessUi.qrSvg(target),expiresAt:token.expiresAt});
+    const target=signInUrl(url,token.token);return json({url:target,qr:accessUi.qrSvg(target),expiresAt:token.expiresAt});
   }
   if(path==='review'){
     const parsed=AccessReview.safeParse(body.raw);if(!parsed.success)return json({error:'Enter a valid code.'},400);

@@ -1,7 +1,7 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterAll, beforeAll, expect, it, vi } from "vitest";
+import { afterAll, beforeAll, beforeEach, expect, it, vi } from "vitest";
 import { AgentId, EventId, JobId, WorkerId, type Worker } from "@pitwall/protocol";
 import { pair, startLink, type Outgoing } from "../../daemon/src/link/index.ts";
 import { Store } from "../../daemon/src/store/store.ts";
@@ -13,6 +13,12 @@ let home: string;
 beforeAll(async () => {
   dashboard = await startDashboard();
   home = mkdtempSync(join(tmpdir(), "pitwall-daemon-"));
+});
+
+// These tests pair with the real daemon client many times from one local address. Each starts
+// with fresh public pairing counters. pairing-limits.test.ts covers the limits themselves.
+beforeEach(async () => {
+  await (await ownerStorage(dashboard)).exec("DELETE FROM access_limits WHERE id LIKE 'pair-%'");
 });
 
 afterAll(async () => {

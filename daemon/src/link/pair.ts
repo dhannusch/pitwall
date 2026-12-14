@@ -12,6 +12,8 @@ export type PairOptions = {
   showCode: (code: string, pairUrl: string) => void;
   name?: string;
   pollMs?: number;
+  /** A single-use invite from the dashboard's Pair page. It skips the public request limits. */
+  invite?: string;
 };
 
 export class PairingFailed extends Error {
@@ -29,9 +31,9 @@ const post = (url: string, body: unknown) =>
   fetch(url, { method: "POST", redirect: "error", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
 
 /** Pairs this computer with the dashboard and saves the daemon key under `home`. */
-export async function pair({ home, dashboardUrl, showCode, name = hostname(), pollMs = 2000 }: PairOptions): Promise<DaemonId> {
+export async function pair({ home, dashboardUrl, showCode, name = hostname(), pollMs = 2000, invite = process.env.PITWALL_PAIR_INVITE }: PairOptions): Promise<DaemonId> {
   const origin = dashboardOrigin(dashboardUrl);
-  const start = await post(`${origin}/pair/start`, { name });
+  const start = await post(`${origin}/pair/start`, invite ? { name, invite } : { name });
   if (start.status !== 201) throw new PairingFailed(start.status, await start.text());
   const { code, claim } = Started.parse(await start.json());
   showCode(code, `${origin}/pair`);

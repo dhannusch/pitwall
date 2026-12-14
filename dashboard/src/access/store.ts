@@ -153,17 +153,24 @@ CREATE TABLE IF NOT EXISTS access_limits (id TEXT PRIMARY KEY, attempts INTEGER 
     throw new Error("Device limit reached");
   }
   limit(id: string, max: number, window = 60_000, now = Date.now()): boolean {
+    return this.limitAll([{ id, max }], window, now);
+  }
+  /** Counts one attempt against every limit, or against none when any of them is used up. */
+  limitAll(limits: { id: string; max: number }[], window = 60_000, now = Date.now()): boolean {
     this.sql.exec("DELETE FROM access_limits WHERE reset_at <= ?", now);
-    const r = this.one<{ attempts: number }>(
-      "SELECT attempts FROM access_limits WHERE id = ?",
-      id,
-    );
-    if ((r?.attempts ?? 0) >= max) return false;
-    this.sql.exec(
-      "INSERT INTO access_limits VALUES (?,1,?) ON CONFLICT(id) DO UPDATE SET attempts = attempts + 1",
-      id,
-      now + window,
-    );
+    for (const { id, max } of limits) {
+      const r = this.one<{ attempts: number }>(
+        "SELECT attempts FROM access_limits WHERE id = ?",
+        id,
+      );
+      if ((r?.attempts ?? 0) >= max) return false;
+    }
+    for (const { id } of limits)
+      this.sql.exec(
+        "INSERT INTO access_limits VALUES (?,1,?) ON CONFLICT(id) DO UPDATE SET attempts = attempts + 1",
+        id,
+        now + window,
+      );
     return true;
   }
   async bootstrap(key: string): Promise<string | null> {

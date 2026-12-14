@@ -12,7 +12,11 @@ export interface Env {
 }
 
 const PAIRING_TTL_MS = 10 * 60_000;
-const OPEN_PAIRINGS = 10;
+/** Open pairings each pool may hold. Owner invites draw from their own pool, so public requests can't fill it. */
+const OPEN_PAIRINGS = { public: 10, owner: 5 } as const;
+/** Public pairing starts per window, per source address and in total. */
+const PAIR_STARTS = { source: 5, all: 30, windowMs: 10 * 60_000 } as const;
+const OPEN_INVITES = 5;
 const DAY_MS = 24 * 3600_000;
 const RESOLUTION_TTL_MS = 3600_000;
 const RUNNING = "('submitted', 'working', 'input-required')";
@@ -41,6 +45,7 @@ CREATE TABLE IF NOT EXISTS pairings (
   approved_at INTEGER,
   claimed_at INTEGER
 ) STRICT;
+CREATE TABLE IF NOT EXISTS pair_invites (hash TEXT PRIMARY KEY, expires_at INTEGER NOT NULL, used_at INTEGER) STRICT;
 CREATE TABLE IF NOT EXISTS daemons (
   id TEXT PRIMARY KEY,
   key_hash TEXT NOT NULL UNIQUE,
@@ -78,6 +83,10 @@ const pairingState = (p: PairingRow, now: number): PairingState =>
   p.claimed_at !== null ? "claimed" : p.expires_at <= now ? "expired" : p.approved_at !== null ? "approved" : "waiting";
 
 export type Pairing = { code: string; claim: string; expiresAt: number };
+/** Who asked to pair: anyone on the network, or a computer holding an owner invite. */
+export type PairSource = { kind: "public"; address: string } | { kind: "owner"; invite: string };
+export type PairStart = { ok: true; pairing: Pairing } | { ok: false; reason: "limited" | "full" | "invite" };
+export type PendingPairing = { id: string; name: string; origin: "public" | "owner"; state: "waiting" | "approved"; createdAt: number; expiresAt: number };
 export type Approval = { ok: true; name: string } | { ok: false; reason: "unknown" | "expired" | "used" };
 export type Claim = { status: "waiting" } | { status: "paired"; daemonId: string; key: string } | { status: "gone" };
 
@@ -147,6 +156,7 @@ export class Owner extends DurableObject<Env> {
       });
     }
     this.#sql.exec("CREATE VIEW IF NOT EXISTS paired_daemons AS SELECT * FROM daemons WHERE revoked_at IS NULL");
+    this.#migratePairings();
     this.#push = new PushStore(this.#sql);
     ctx.blockConcurrencyWhile(async () => {
       this.#access = new AccessStore(this.#sql, fn => ctx.storage.transactionSync(fn), await sha256Hex(env.PITWALL_ADMIN_KEY ?? ''));
@@ -171,7 +181,6 @@ export class Owner extends DurableObject<Env> {
   // ---- sign-in ----------------------------------------------------------------
 
   async createSignInLink(): Promise<string | null> { return this.#access.bootstrap(this.env.PITWALL_ADMIN_KEY ?? ''); }
-  async signInLinkLive(token: string): Promise<boolean> { return this.#access.linkLive(await sha256Hex(token)); }
   async redeemSignInLink(token: string, name = 'Browser') {
     const kind=this.#access.one<{kind:string}>('SELECT kind FROM access_links WHERE hash = ?',await sha256Hex(token))?.kind;
     const session = await this.#access.redeem(token, name);
@@ -200,27 +209,111 @@ export class Owner extends DurableObject<Env> {
 
   // ---- pairing ----------------------------------------------------------------
 
-  /** A new pairing for a daemon, or null when too many are already waiting. */
-  async startPairing(name: string): Promise<Pairing | null> {
+  /** Pairings made before the pools existed count as public requests with a fresh id. */
+  #migratePairings(): void {
+    const columns = new Set(this.#all<{ name: string }>("PRAGMA table_info(pairings)").map((c) => c.name));
+    if (!columns.has("id")) this.#sql.exec("ALTER TABLE pairings ADD COLUMN id TEXT");
+    if (!columns.has("origin")) this.#sql.exec("ALTER TABLE pairings ADD COLUMN origin TEXT NOT NULL DEFAULT 'public'");
+    if (!columns.has("created_at")) this.#sql.exec("ALTER TABLE pairings ADD COLUMN created_at INTEGER NOT NULL DEFAULT 0");
+    this.#sql.exec("UPDATE pairings SET id = lower(hex(randomblob(16))) WHERE id IS NULL");
+  }
+
+  /**
+   * A new pairing for a daemon. Public requests are rate limited per source and in total, and
+   * share the public pool. A valid owner invite skips the limits and uses the owner pool.
+   */
+  async startPairing(name: string, source: PairSource): Promise<PairStart> {
     const code = randomCode();
     const claim = randomToken(24);
-    const [codeHash, claimHash] = await Promise.all([sha256Hex(normalizeCode(code)), sha256Hex(claim)]);
-    const now = Date.now();
-    this.#sql.exec("DELETE FROM pairings WHERE expires_at < ?", now - DAY_MS);
-    const open = this.#one<{ n: number }>(
-      "SELECT count(*) AS n FROM pairings WHERE expires_at > ? AND claimed_at IS NULL",
+    const [codeHash, claimHash, sourceHash] = await Promise.all([
+      sha256Hex(normalizeCode(code)),
+      sha256Hex(claim),
+      sha256Hex(source.kind === "owner" ? `pair-invite:${source.invite}` : `pair-source:${source.address}`),
+    ]);
+    return this.ctx.storage.transactionSync((): PairStart => {
+      const now = Date.now();
+      this.#sql.exec("DELETE FROM pairings WHERE expires_at < ?", now - DAY_MS);
+      this.#purgeInvites(now);
+      if (source.kind === "owner") {
+        const invite = this.#one<{ used_at: number | null; expires_at: number }>("SELECT used_at, expires_at FROM pair_invites WHERE hash = ?", sourceHash);
+        if (invite === null || invite.used_at !== null || invite.expires_at <= now) return { ok: false, reason: "invite" };
+        if (this.#openPairings("owner", now) >= OPEN_PAIRINGS.owner) return { ok: false, reason: "full" };
+        this.#sql.exec("UPDATE pair_invites SET used_at = ? WHERE hash = ?", now, sourceHash);
+      } else {
+        // A refused start, for a full pool or a used-up limit, counts against neither limit,
+        // so refused sources add no rows.
+        if (this.#openPairings("public", now) >= OPEN_PAIRINGS.public) return { ok: false, reason: "full" };
+        const allowed = this.#access.limitAll([
+          { id: `pair-source:${sourceHash}`, max: PAIR_STARTS.source },
+          { id: "pair-all", max: PAIR_STARTS.all },
+        ], PAIR_STARTS.windowMs, now);
+        if (!allowed) return { ok: false, reason: "limited" };
+      }
+      const expiresAt = now + PAIRING_TTL_MS;
+      this.#sql.exec(
+        "INSERT INTO pairings (code_hash, claim_hash, name, expires_at, id, origin, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+        codeHash,
+        claimHash,
+        name,
+        expiresAt,
+        crypto.randomUUID(),
+        source.kind,
+        now,
+      );
+      return { ok: true, pairing: { code, claim, expiresAt } };
+    });
+  }
+
+  #openPairings(origin: "public" | "owner", now: number): number {
+    return this.#one<{ n: number }>(
+      "SELECT count(*) AS n FROM pairings WHERE expires_at > ? AND claimed_at IS NULL AND origin = ?",
       now,
-    );
-    if ((open?.n ?? 0) >= OPEN_PAIRINGS) return null;
-    const expiresAt = now + PAIRING_TTL_MS;
-    this.#sql.exec(
-      "INSERT INTO pairings (code_hash, claim_hash, name, expires_at) VALUES (?, ?, ?, ?)",
-      codeHash,
-      claimHash,
-      name,
-      expiresAt,
-    );
-    return { code, claim, expiresAt };
+      origin,
+    )?.n ?? 0;
+  }
+
+  /** An expired invite can never be used, whether or not it was spent. */
+  #purgeInvites(now: number): void {
+    this.#sql.exec("DELETE FROM pair_invites WHERE expires_at <= ?", now);
+  }
+
+  /** A single-use invite that lets one computer start pairing from the owner pool. */
+  async createPairingInvite(): Promise<{ invite: string; expiresAt: number } | null> {
+    const invite = randomToken(24);
+    const hash = await sha256Hex(`pair-invite:${invite}`);
+    return this.ctx.storage.transactionSync(() => {
+      const now = Date.now();
+      this.#purgeInvites(now);
+      const open = this.#one<{ n: number }>("SELECT count(*) AS n FROM pair_invites WHERE used_at IS NULL")?.n ?? 0;
+      if (open >= OPEN_INVITES) return null;
+      const expiresAt = now + PAIRING_TTL_MS;
+      this.#sql.exec("INSERT INTO pair_invites (hash, expires_at) VALUES (?, ?)", hash, expiresAt);
+      return { invite, expiresAt };
+    });
+  }
+
+  /** Pairing requests that hold a slot: not yet claimed and not expired. */
+  async pendingPairings(): Promise<PendingPairing[]> {
+    const now = Date.now();
+    return this.#all<{ id: string; name: string; origin: string; approved_at: number | null; created_at: number; expires_at: number }>(
+      "SELECT id, name, origin, approved_at, created_at, expires_at FROM pairings WHERE expires_at > ? AND claimed_at IS NULL ORDER BY created_at, id",
+      now,
+    ).map((p) => ({
+      id: p.id,
+      name: p.name,
+      origin: p.origin === "owner" ? "owner" : "public",
+      state: p.approved_at === null ? "waiting" : "approved",
+      createdAt: p.created_at,
+      expiresAt: p.expires_at,
+    }));
+  }
+
+  /** Cancels one unclaimed pairing, or all of them when `id` is null. Returns how many ended. */
+  async cancelPairings(id: string | null): Promise<number> {
+    const cursor = id === null
+      ? this.#sql.exec("DELETE FROM pairings WHERE claimed_at IS NULL")
+      : this.#sql.exec("DELETE FROM pairings WHERE claimed_at IS NULL AND id = ?", id);
+    return cursor.rowsWritten;
   }
 
   /** The owner typed `code` on the dashboard. */

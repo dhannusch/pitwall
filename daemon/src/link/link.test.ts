@@ -3,6 +3,7 @@ import { once } from "node:events";
 import { DaemonId } from "@pitwall/protocol";
 import { openLinkDb, writeCredentials } from "./db.ts";
 import { pair } from "./pair.ts";
+import type { AddressInfo } from "node:net";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -79,6 +80,36 @@ describe("startLink", () => {
       expect(() => startLink({ store, home, dashboardUrl: "https://pitwall.example.workers.dev" })).toThrow(NotPaired);
     } finally {
       store.close();
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("pair", () => {
+  it("sends an owner invite only in the start request body", async () => {
+    const seen: { path: string; body: unknown }[] = [];
+    const server = createServer((req, res) => {
+      let raw = "";
+      req.on("data", (chunk: Buffer) => (raw += chunk.toString()));
+      req.on("end", () => {
+        seen.push({ path: req.url ?? "", body: JSON.parse(raw) as unknown });
+        res.writeHead(req.url === "/pair/start" ? 201 : 410, { "content-type": "application/json" });
+        res.end(JSON.stringify(req.url === "/pair/start" ? { code: "ABCD-EFGH", claim: "claim-secret" } : { error: "gone" }));
+      });
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const home = mkdtempSync(join(tmpdir(), "pitwall-pair-"));
+    try {
+      const dashboardUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+      const invite = "i".repeat(32);
+      await expect(pair({ home, dashboardUrl, name: "box", invite, showCode: () => {} })).rejects.toThrow(/410/);
+      expect(seen[0]).toEqual({ path: "/pair/start", body: { name: "box", invite } });
+      expect(seen[1]).toEqual({ path: "/pair/claim", body: { claim: "claim-secret" } });
+      seen.length = 0;
+      await expect(pair({ home, dashboardUrl, name: "box", invite: "", showCode: () => {} })).rejects.toThrow(/410/);
+      expect(seen[0]).toEqual({ path: "/pair/start", body: { name: "box" } });
+    } finally {
+      server.close();
       rmSync(home, { recursive: true, force: true });
     }
   });

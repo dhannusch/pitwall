@@ -27,6 +27,7 @@ const secretNames: ReadonlySet<string> = new Set([
   "DATABASE_URL",
   "PITWALL_ADMIN_KEY",
   "PITWALL_BRIDGE_KEY",
+  "PITWALL_PAIR_INVITE",
 ]);
 
 /** Lists the secret names a cloud agent host injected. Names only. */

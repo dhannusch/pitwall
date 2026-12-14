@@ -66,6 +66,8 @@ type Page = {
   live?: boolean;
   style?: string;
   script?: string;
+  /** Runs before any other script on the page, including theme setup. */
+  first?: string;
   head?: string;
   mainClass?: string;
   /** OAuth consent may redirect a submitted form to this validated client origin. */
@@ -74,7 +76,7 @@ type Page = {
 };
 
 /** One HTML document in the material. Signed-out pages render as a single tile without the rail. */
-export function page({ title, body, current, aside = "", live = false, style = "", script = "", head = "", mainClass = "", formActionOrigins = [], status = 200 }: Page): Response {
+export function page({ title, body, current, aside = "", live = false, style = "", script = "", first = "", head = "", mainClass = "", formActionOrigins = [], status = 200 }: Page): Response {
   const nonce = crypto.randomUUID();
   const formActions = formActionOrigins.map(value => {
     const origin = new URL(value).origin;
@@ -85,7 +87,7 @@ export function page({ title, body, current, aside = "", live = false, style = "
   const content = current === undefined
     ? `<main class="solo"><div class="solo-card">${brand}${body}</div></main>`
     : `<div class="app">${rail(current)}<main><div class="content ${mainClass}"><div class="topline${aside || live ? "" : " brand-only"}">${brand}${live ? `<span class="topline-end">${aside}${liveIndicator}</span>` : aside}</div><aside id="access-warning" hidden class="access-session-note" role="status"></aside>${body}</div></main></div>`;
-  const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light dark">
+  const html = `<!doctype html><html lang="en"><head><meta charset="utf-8">${first ? `<script nonce="${nonce}">${first}</script>` : ""}<meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light dark">
 <meta name="theme-color" content="#E6EBF0" media="(prefers-color-scheme: light)"><meta name="theme-color" content="#141921" media="(prefers-color-scheme: dark)">
 <title>${esc(title)} · Pitwall</title>${head}<script nonce="${nonce}">${themeInit}</script><style>${material}.access-session-note{padding:16px 20px;border-radius:14px;background:var(--raised);box-shadow:var(--raised-shadow);margin-bottom:20px}.access-session-note a{margin-left:12px}${live ? liveStyle : ""}${style}</style></head>
 <body>${content}<script nonce="${nonce}">${notificationNavigation}${current === undefined ? "" : themeToggle+accessActivity}${localTimes}${live ? liveScript : ""}${script}</script></body></html>`;
