@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Added
+
+- Let owners revoke a computer’s key in Settings and pair it again with a new key.
+
 ## [0.2.3](https://github.com/dhannusch/pitwall/releases/tag/v0.2.3) - 2026-12-13
 
 ### Changed

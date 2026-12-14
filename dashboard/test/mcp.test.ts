@@ -76,6 +76,21 @@ describe('OAuth connector boundary',()=>{
 });
 
 describe('MCP command routing',()=>{
+  it('ends pending calls and connector access only for the revoked computer', async () => {
+    const {daemonId, key} = await pairDaemon(origin, cookie);
+    const link = await openLink(origin, key);
+    await link.next();
+    const auth = await connect(daemonId);
+    const other = await connect((await pairDaemon(origin, cookie)).daemonId);
+    const pending = rpc(auth.access_token, 'tools/call', {name:'pitwall_usage'});
+    expect(await link.next()).toMatchObject({type:'remote.request'});
+    expect((await form('/pair/revoke', {daemon:daemonId, confirm:'revoke'}, {cookie,origin})).status).toBe(200);
+    expect(await (await pending).json()).toMatchObject({error:{message:'Connector access revoked'}});
+    expect(await (await ownerStorage(dashboard)).exec('SELECT id FROM mcp_requests WHERE daemon = ?', daemonId)).toEqual([]);
+    expect((await rpc(auth.access_token, 'ping')).status).toBe(401);
+    expect((await form('/oauth/token', {grant_type:'refresh_token', client_id:auth.client, resource:origin+'/mcp', refresh_token:auth.refresh_token})).status).toBe(400);
+    expect((await rpc(other.access_token, 'ping')).status).toBe(200);
+  });
   it('returns usage with and without GitHub login status', async () => {
     const {daemonId, key} = await pairDaemon(origin, cookie);
     const link = await openLink(origin, key);

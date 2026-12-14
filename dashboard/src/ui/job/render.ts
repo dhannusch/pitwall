@@ -16,7 +16,7 @@ const busy = (state: JobView["job"]["state"]) => state === "submitted" || state 
 /** The pull request link, or the "Open PR" button and its state. */
 export function renderPublish({ job, daemon, publish }: Pick<JobView, "job" | "daemon" | "publish">): string {
   if (job.pr) return prLink(job);
-  if (job.untracked || !job.result?.branch || busy(job.state)) return "";
+  if (daemon.revoked || job.untracked || !job.result?.branch || busy(job.state)) return "";
   if (!publish.supported) return '<p class="detail-meta publish">Update Pitwall on this computer to open pull requests here.</p>';
   if (publish.state === "pending") {
     return '<div class="publish"><button type="button" class="primary" data-publish disabled aria-busy="true">Opening pull request…</button><p class="detail-meta" role="status">Pushing the branch and opening the pull request on your computer.</p></div>';
@@ -48,14 +48,14 @@ export function renderJob(view: JobView, now = Date.now()): string {
   return `<section class="job-overview${recent}" data-recent-host data-state="${job.state}">
     <h1 class="job-title">${inlineCode(jobTitle(job))}</h1>
     <p class="status-row">${badge(job)}<span>${worker ? workerName(worker) : esc(job.worker)}</span>${clock}<span>Hired by ${esc(job.requestedBy)}</span>${active(job) && lastAt ? `<span>${activityHtml(lastAt, now)}</span>` : ""}</p>
-    <p class="connection tone-${daemon.connected ? "ok" : "warn"}"><span class="led"></span><strong>${daemon.connected ? "Connected" : "Offline"}</strong> · ${esc(daemon.name)}</p></section>
+    <p class="connection tone-${daemon.connected ? "ok" : "warn"}"><span class="led"></span><strong>${daemon.revoked ? "Revoked" : daemon.connected ? "Connected" : "Offline"}</strong> · ${esc(daemon.name)}</p></section>
     <section class="job-card">
     ${job.untracked ? `<p class="notice">Started outside Pitwall. ${job.dismissed ? "Dismissed from job lists." : "Dismiss hides this session from job lists."}</p>
-    ${job.dismissed ? "" : `<button type="button" class="button" data-dismiss${daemon.connected ? "" : " disabled"}>Dismiss</button>`}` : ""}
+    ${job.dismissed || daemon.revoked ? "" : `<button type="button" class="button" data-dismiss${daemon.connected ? "" : " disabled"}>Dismiss</button>`}` : ""}
     ${job.state === "input-required" ? '<div class="question"><strong>Waiting for the hiring agent</strong><p>The worker needs an answer before continuing.</p></div>' : ""}
     ${outcome}
     ${renderPublish(view)}
-    ${running && !job.untracked ? `<button type="button" class="danger stop" data-stop${daemon.connected ? "" : " disabled"}>Stop job</button>${daemon.connected ? "" : '<p class="detail-meta">Reconnect this computer before stopping the job.</p>'}` : ""}</section>
+    ${running && !job.untracked && !daemon.revoked ? `<button type="button" class="danger stop" data-stop${daemon.connected ? "" : " disabled"}>Stop job</button>${daemon.connected ? "" : '<p class="detail-meta">Reconnect this computer before stopping the job.</p>'}` : ""}</section>
     <section class="job-card">${renderPrompt(job.task, `job:${job.id}`)}
     ${renderDetails([["Job", job.id], ["Computer", daemon.name], ["Folder", job.dir], ["Branch", job.result?.branch], ["Session", job.sessionId], ["Handed off from", job.parent]], `job:${job.id}`)}</section>
     <div class="replay-grid"><section class="job-card"><h2>Activity replay</h2><p class="muted">Recorded actions, oldest first.</p><ol class="replay">${timeline.map(e => `<li><div class="event-meta"><span class="key">${esc(e.kind)}</span><time datetime="${e.at.toISOString()}" data-local>${esc(e.at.toUTCString())}</time></div><p>${inlineCode(e.text)}</p></li>`).join("") || '<li class="muted">No activity recorded yet.</li>'}</ol></section>

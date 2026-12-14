@@ -52,6 +52,10 @@ export class Mcp {
     return row ? row.created + REMOTE_RETENTION_MS : undefined;
   }
   receive(daemon:string,request:string,result:Result):void { this.options.sql.exec('UPDATE mcp_requests SET result = ? WHERE delivery = ? AND daemon = ? AND result IS NULL AND created > ?',JSON.stringify(result),request,daemon,Date.now() - REMOTE_RETENTION_MS); }
+  revokeComputer(daemon: string): void {
+    this.options.sql.exec("UPDATE mcp_grants SET revoked = 1 WHERE daemon = ?", daemon);
+    this.options.sql.exec("DELETE FROM mcp_requests WHERE daemon = ? AND result IS NULL", daemon);
+  }
   reconnect(daemon:string):void {
     this.cleanup();
     for(const row of this.options.sql.exec<{id:string;agent:string;command:string}>('SELECT r.delivery AS id,r.agent,r.command FROM mcp_requests r JOIN mcp_grants g ON g.id = r.grant_id WHERE r.daemon = ? AND r.result IS NULL AND g.revoked = 0',daemon).toArray()) this.options.send(daemon,{type:'remote.request',seq:1,request:row.id,agent:row.agent,command:JSON.parse(row.command)});

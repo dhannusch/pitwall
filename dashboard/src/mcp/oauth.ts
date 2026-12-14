@@ -118,10 +118,10 @@ export class OAuth {
     callback.searchParams.set('iss',origin);
     if (parsed.data.decision === 'deny') { this.sql.exec('DELETE FROM mcp_consents WHERE hash = ?',hash); callback.searchParams.set('error','access_denied'); return this.redirect(callback); }
     const daemon = parsed.data.daemon;
-    if (!this.options.computers().some(d=>d.id===daemon)) return error('invalid_request','Choose a paired computer.');
     const granted = input.scope.split(/\s+/).filter(scope=>parsed.data[scope]==='yes').join(' ');
     if (!granted.split(' ').includes('pitwall:read')) return error('invalid_scope','Read access is required. Select it or cancel this connection.');
     const code = randomToken(32), codeHash = await sha256Hex(code), grant = crypto.randomUUID();
+    if (!this.options.computers().some(d=>d.id===daemon)) return error('invalid_request','Choose a paired computer.');
     // No await between consuming consent and storing the code.
     if (this.sql.exec('DELETE FROM mcp_consents WHERE hash = ? RETURNING hash',hash).toArray().length !== 1) return error('invalid_request','Consent already used.');
     this.sql.exec('INSERT INTO mcp_grants (id,client,daemon,scope,resource) VALUES (?, ?, ?, ?, ?)',grant,input.client_id,daemon,granted,input.resource);

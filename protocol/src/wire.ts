@@ -7,6 +7,11 @@ import { Features, PublishOutcome } from "./publish.ts";
 
 import { ToolUpdateAction } from "./tool-updates.ts";
 
+// A live link gets a close code. After a failed upgrade, HEAD /link
+// distinguishes a rejected key from an unavailable dashboard.
+export const DAEMON_KEY_REVOKED = 4001;
+export const DAEMON_KEY_HEADER = "Pitwall-Key";
+
 const seq = z.int().positive();
 
 const Ack = z.object({ type: z.literal("ack"), upTo: z.int().nonnegative() });
@@ -23,7 +28,7 @@ export const DaemonMessage = z.discriminatedUnion("type", [
     features: Features.optional(),
   }),
   z.object({ type: z.literal("worker.update"), seq, worker: Worker }),
-  z.object({ type: z.literal("job.upsert"), seq, job: Job }),
+  z.object({ type: z.literal("job.upsert"), seq, job: Job, historical: z.literal(true).optional() }),
   z.object({ type: z.literal("message.append"), seq, message: Message }),
   z.object({ type: z.literal("event.append"), seq, event: Event }),
   z.object({ type: z.literal("transcript.chunk"), seq, job: JobId, text: z.string() }),

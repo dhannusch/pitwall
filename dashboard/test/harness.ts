@@ -81,11 +81,12 @@ export function upgradeStatus(origin: string, headers: Record<string, string>): 
   });
 }
 
-export type LinkSocket = { send(message: unknown): void; next(): Promise<unknown>; close(): Promise<void> };
+export type LinkSocket = { closed: Promise<number>; send(message: unknown): void; next(): Promise<unknown>; close(): Promise<void> };
 
 /** A raw daemon WebSocket that hands out the frames it receives in order. */
 export async function openLink(origin: string, key: string): Promise<LinkSocket> {
   const ws = new WebSocket(`${origin.replace(/^http/, "ws")}/link`, { headers: { authorization: `Bearer ${key}` } });
+  const closed = new Promise<number>(resolve => { ws.onclose = event => resolve(event.code); });
   const frames: unknown[] = [];
   const waiting: ((frame: unknown) => void)[] = [];
   ws.onmessage = ({ data }) => {
@@ -99,12 +100,12 @@ export async function openLink(origin: string, key: string): Promise<LinkSocket>
     ws.onerror = () => reject(new Error("the link WebSocket did not open"));
   });
   return {
+    closed,
     send: (message) => ws.send(JSON.stringify(message)),
     next: () => (frames.length > 0 ? Promise.resolve(frames.shift()) : new Promise((resolve) => waiting.push(resolve))),
-    close: () =>
-      new Promise((resolve) => {
-        ws.onclose = () => resolve();
-        ws.close();
-      }),
+    async close() {
+      ws.close();
+      await closed;
+    },
   };
 }

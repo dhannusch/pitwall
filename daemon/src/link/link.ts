@@ -1,7 +1,7 @@
 import { dashboardOrigin } from "./origin.ts";
 import { readFileSync } from "node:fs";
 import { z } from "zod";
-import { DISMISS_UNTRACKED_FEATURE, PUBLISH_FEATURE, parseDashboardMessage, type DashboardMessage } from "@pitwall/protocol";
+import { DAEMON_KEY_HEADER, DAEMON_KEY_REVOKED, DISMISS_UNTRACKED_FEATURE, PUBLISH_FEATURE, parseDashboardMessage, type DashboardMessage } from "@pitwall/protocol";
 import type { CommandHandler } from "../stream.ts";
 import type { Store } from "../store/store.ts";
 import { openLinkDb, readCredentials } from "./db.ts";
@@ -69,7 +69,35 @@ export function startLink({ store, home, dashboardUrl, followStore = false, onEr
   let retry: ReturnType<typeof setTimeout> | undefined;
   let socket: { flush(): void; drop(): void } | undefined;
   let ackedUpTo = 0;
-  let waiters: { seq: number; resolve: () => void }[] = [];
+  let rejected: Error | undefined;
+  let waiters: { seq: number; resolve: () => void; reject: (error: Error) => void }[] = [];
+
+  // Node's WebSocket hides the HTTP status of a failed upgrade. Only stop on
+  // an explicit rejection, so a network outage still gets normal retries.
+  async function keyRejected() {
+    try {
+      const response = await fetch(`${origin}/link`, {
+        method: "HEAD", headers, redirect: "error", signal: AbortSignal.timeout(CONNECT_TIMEOUT_MS),
+      });
+      return response.status === 401 && response.headers.get(DAEMON_KEY_HEADER) === "rejected";
+    } catch {
+      return false;
+    }
+  }
+
+  async function disconnected(code?: number) {
+    if (closed) return;
+    if (code === DAEMON_KEY_REVOKED || (code === undefined && await keyRejected())) {
+      if (closed) return;
+      rejected = new Error(`Dashboard key rejected. Re-pair this computer with pitwall pair ${origin} and approve the new code.`);
+      clearInterval(sync);
+      for (const waiter of waiters) waiter.reject(rejected);
+      waiters = [];
+      onError(rejected);
+      return;
+    }
+    if (!closed) retry = setTimeout(connect, backoffMs(attempt++));
+  }
 
   function onAck(upTo: number) {
     ackedUpTo = Math.max(ackedUpTo, upTo);
@@ -101,13 +129,13 @@ export function startLink({ store, home, dashboardUrl, followStore = false, onEr
       else if (silence > PING_AFTER_MS && ws.readyState === WebSocket.OPEN) ws.send("ping");
     }, 1000);
 
-    const drop = () => {
+    const drop = (code?: number) => {
       if (socket !== self) return;
       socket = undefined;
       commands.abort();
       clearInterval(watchdog);
       ws.close();
-      if (!closed) retry = setTimeout(connect, backoffMs(attempt++));
+      void disconnected(code);
     };
 
     const self = { flush, drop };
@@ -132,8 +160,8 @@ export function startLink({ store, home, dashboardUrl, followStore = false, onEr
       sentUpTo = Math.max(sentUpTo ?? 0, ackedUpTo);
       flush();
     };
-    ws.onclose = drop;
-    ws.onerror = drop;
+    ws.onclose = ({ code }) => drop(code === 1006 ? undefined : code);
+    ws.onerror = () => drop();
   }
 
   outbox.enqueue({ type: "hello", daemonId: credentials.daemonId, version, workers: store.listWorkers(), capabilities: ["claude-browser-login"], features: [PUBLISH_FEATURE, DISMISS_UNTRACKED_FEATURE] });
@@ -142,10 +170,20 @@ export function startLink({ store, home, dashboardUrl, followStore = false, onEr
   function syncStore() {
     db.exec("BEGIN IMMEDIATE");
     try {
-      const row = z.object({ cursor: z.number() }).optional().parse(db.prepare("SELECT cursor FROM link_source_cursor WHERE source = ?").get(source));
+      // A new pairing replays the store in batches. Keep the initial boundary
+      // across restarts so later changes still trigger live notifications.
+      const row = z.object({ cursor: z.number(), history_through: z.number() }).optional().parse(
+        db.prepare("SELECT cursor, history_through FROM link_source_cursor WHERE source = ?").get(source),
+      );
+      const history = row?.history_through ?? store.latestCursor;
       const changes = store.changesAfter(row?.cursor ?? 0);
-      for (const change of changes) outbox.enqueue(change.message);
-      if (changes.length) db.prepare("INSERT INTO link_source_cursor (source, cursor) VALUES (?, ?) ON CONFLICT(source) DO UPDATE SET cursor = excluded.cursor").run(source, changes.at(-1)!.cursor);
+      for (const { cursor, message } of changes) {
+        outbox.enqueue(cursor <= history && message.type === "job.upsert" ? { ...message, historical: true } : message);
+      }
+      if (!row || changes.length) {
+        db.prepare(`INSERT INTO link_source_cursor (source, cursor, history_through) VALUES (?, ?, ?)
+          ON CONFLICT(source) DO UPDATE SET cursor = excluded.cursor`).run(source, changes.at(-1)?.cursor ?? 0, history);
+      }
       db.exec("COMMIT");
     } catch (error) {
       db.exec("ROLLBACK");
@@ -164,13 +202,15 @@ export function startLink({ store, home, dashboardUrl, followStore = false, onEr
 
   return {
     enqueue(message) {
+      if (rejected) throw rejected;
       const seq = outbox.enqueue(message);
       socket?.flush();
       return seq;
     },
     acked(seq) {
       if (seq <= ackedUpTo) return Promise.resolve();
-      return new Promise((resolve) => waiters.push({ seq, resolve }));
+      if (rejected) return Promise.reject(rejected);
+      return new Promise((resolve, reject) => waiters.push({ seq, resolve, reject }));
     },
     close() {
       closed = true;

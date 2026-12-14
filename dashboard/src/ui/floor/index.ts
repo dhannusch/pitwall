@@ -26,7 +26,7 @@ function applyView() {
   status.classList.toggle('tone-ok', online);
   status.classList.toggle('tone-warn', !online);
   const dot = document.createElement('span'); dot.className = 'led';
-  const text = document.createElement('strong'); text.textContent = online ? 'Connected' : 'Offline';
+  const text = document.createElement('strong'); text.textContent = section.dataset.revoked === 'true' ? 'Revoked' : online ? 'Connected' : 'Offline';
   status.append(dot, text, document.createTextNode(' · ' + section.dataset.name));
   for (const button of section.querySelectorAll('[data-filter]')) button.setAttribute('aria-pressed', String(button.dataset.filter === filter));
   const waiting = section.querySelector('[data-attention]');
