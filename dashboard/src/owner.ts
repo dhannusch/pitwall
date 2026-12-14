@@ -46,11 +46,11 @@ CREATE TABLE IF NOT EXISTS daemons (
   key_hash TEXT NOT NULL UNIQUE,
   name TEXT NOT NULL,
   paired_at INTEGER NOT NULL,
+  revoked_at INTEGER,
   last_seen_at INTEGER,
   acked_seq INTEGER NOT NULL DEFAULT 0,
   version TEXT
 ) STRICT;
-CREATE VIEW IF NOT EXISTS paired_daemons AS SELECT * FROM daemons WHERE key_hash NOT LIKE 'revoked:%';
 CREATE TABLE IF NOT EXISTS workers (daemon TEXT NOT NULL, id TEXT NOT NULL, data TEXT NOT NULL, PRIMARY KEY (daemon, id)) STRICT;
 CREATE TABLE IF NOT EXISTS jobs (daemon TEXT NOT NULL, id TEXT NOT NULL, data TEXT NOT NULL, PRIMARY KEY (daemon, id)) STRICT;
 CREATE TABLE IF NOT EXISTS messages (
@@ -95,6 +95,7 @@ export type DaemonView = {
   name: string;
   version: string | null;
   pairedAt: number;
+  revoked: boolean;
   lastSeenAt: number | null;
   ackedSeq: number;
   connected: boolean;
@@ -138,6 +139,14 @@ export class Owner extends DurableObject<Env> {
     super(ctx, env);
     this.#sql = ctx.storage.sql;
     this.#sql.exec(SCHEMA);
+    if (!this.#one("SELECT 1 FROM pragma_table_info('daemons') WHERE name = 'revoked_at'")) {
+      ctx.storage.transactionSync(() => {
+        this.#sql.exec("ALTER TABLE daemons ADD COLUMN revoked_at INTEGER");
+        this.#sql.exec("DROP VIEW IF EXISTS paired_daemons");
+        this.#sql.exec("UPDATE daemons SET revoked_at = ?, key_hash = lower(hex(randomblob(32))) WHERE key_hash = 'revoked:' || id", Date.now());
+      });
+    }
+    this.#sql.exec("CREATE VIEW IF NOT EXISTS paired_daemons AS SELECT * FROM daemons WHERE revoked_at IS NULL");
     this.#push = new PushStore(this.#sql);
     ctx.blockConcurrencyWhile(async () => {
       this.#access = new AccessStore(this.#sql, fn => ctx.storage.transactionSync(fn), await sha256Hex(env.PITWALL_ADMIN_KEY ?? ''));
@@ -276,8 +285,7 @@ export class Owner extends DurableObject<Env> {
   revokeComputer(daemon: string): boolean {
     if (!this.#one("SELECT id FROM daemons WHERE id = ?", daemon)) return false;
     this.ctx.storage.transactionSync(() => {
-      // Keep job history. The unique marker cannot match a SHA-256 digest.
-      this.#sql.exec("UPDATE daemons SET key_hash = 'revoked:' || id WHERE id = ?", daemon);
+      this.#sql.exec("UPDATE daemons SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL", Date.now(), daemon);
       this.#sql.exec("DELETE FROM job_commands WHERE daemon = ?", daemon);
       this.#sql.exec("DELETE FROM job_publishes WHERE daemon = ? AND state = 'pending'", daemon);
       this.#sql.exec("DELETE FROM loadout_resolutions WHERE daemon = ? AND result IS NULL", daemon);
@@ -311,7 +319,7 @@ export class Owner extends DurableObject<Env> {
       key === null
         ? null
         : this.#one<{ id: string; acked_seq: number }>(
-            "SELECT id, acked_seq FROM daemons WHERE key_hash = ?",
+            "SELECT id, acked_seq FROM paired_daemons WHERE key_hash = ?",
             await sha256Hex(key),
           );
     if (request.method === "HEAD") {
@@ -399,6 +407,7 @@ export class Owner extends DurableObject<Env> {
   async #transcript(request: Request, daemon: string, job: string, session: string): Promise<Response> {
     if (!this.#one("SELECT id FROM jobs WHERE daemon = ? AND id = ?", daemon, job)) return json({ error: "Job not found." }, 404);
     const sessionHash = await sha256Hex(session);
+    if (!this.#paired(daemon)) return json({ error: "Computer not found." }, 404);
     const link = this.#link(daemon);
     if (!link) return json({ error: "Computer offline." }, 503);
     if (this.ctx.getWebSockets("viewer").length >= 16) return json({ error: "Too many open transcripts." }, 429);
@@ -413,6 +422,7 @@ export class Owner extends DurableObject<Env> {
 
   /** A repeated stop targets the same durable command until it is acknowledged. */
   stopJob(daemon: string, job: string): { status: number; error?: string } {
+    if (!this.#paired(daemon)) return { status: 404, error: "Computer not found." };
     const row = this.#one<{ data: string }>("SELECT data FROM jobs WHERE daemon = ? AND id = ?", daemon, job);
     if (!row) return { status: 404, error: "Job not found." };
     const record = Job.parse(JSON.parse(row.data));
@@ -447,6 +457,7 @@ export class Owner extends DurableObject<Env> {
    * Only a daemon that announced the publish feature is ever sent the command.
    */
   publishJob(daemon: string, job: string): PublishStart {
+    if (!this.#paired(daemon)) return { status: 404, error: "Computer not found." };
     const row = this.#one<{ data: string }>("SELECT data FROM jobs WHERE daemon = ? AND id = ?", daemon, job);
     if (!row) return { status: 404, error: "Job not found." };
     const data = JSON.parse(row.data) as { state: string; untracked?: boolean; pr?: JobPr; result?: { branch?: string } };
@@ -508,9 +519,11 @@ export class Owner extends DurableObject<Env> {
           this.#upsertWorker(daemon, message.worker, message.seq);
           break;
         case "job.upsert": {
-          const old = this.#one<{ data: string }>("SELECT data FROM jobs WHERE daemon = ? AND id = ?", daemon, message.job.id);
-          const computer = this.#one<{ name: string }>("SELECT name FROM daemons WHERE id = ?", daemon)?.name ?? "your computer";
-          this.#push.job(daemon, message.job, message.seq, computer, old ? (JSON.parse(old.data) as { state: string }).state : undefined);
+          if (!message.historical) {
+            const old = this.#one<{ data: string }>("SELECT data FROM jobs WHERE daemon = ? AND id = ?", daemon, message.job.id);
+            const computer = this.#one<{ name: string }>("SELECT name FROM daemons WHERE id = ?", daemon)?.name ?? "your computer";
+            this.#push.job(daemon, message.job, message.seq, computer, old ? (JSON.parse(old.data) as { state: string }).state : undefined);
+          }
           this.#sql.exec(
             "INSERT INTO jobs (daemon, id, data) VALUES (?, ?, ?) ON CONFLICT DO UPDATE SET data = excluded.data",
             daemon,
@@ -699,6 +712,7 @@ export class Owner extends DurableObject<Env> {
   async completeClaude(daemon: string, id: string, raw: unknown, session: string) {
     const hash = await sha256Hex(session);
     if (!this.#access.live(hash)) return {status:401,error:"Sign in first."};
+    if (!this.#paired(daemon)) return { status: 404, error: "Computer not found." };
     if (!this.#access.limit("claude-code:" + hash, 10, 60_000)) return {status:429,error:"Too many attempts. Wait a minute and try again."};
     this.#expireLoginFlows(daemon);
     const flow = this.#loginFlow(daemon,"claude"), parsed = LoginEnvelope.safeParse(raw);
@@ -712,7 +726,7 @@ export class Owner extends DurableObject<Env> {
   }
 
   loginCommand(daemon: string, tool: LoginTarget, action: "start" | "cancel" | "check", id?: string): { status: number; error?: string } {
-    if (!this.#one("SELECT id FROM daemons WHERE id = ?", daemon)) return { status: 404, error: "Computer not found." };
+    if (!this.#paired(daemon)) return { status: 404, error: "Computer not found." };
     const link = this.#link(daemon);
     if (!link) return { status: 503, error: "Computer offline. Reconnect before signing in." };
     this.#expireLoginFlows(daemon);
@@ -772,7 +786,7 @@ export class Owner extends DurableObject<Env> {
    * so a stale page never overwrites a newer save and a save is never left undelivered.
    */
   saveLoadout(daemon: string, base: number, body: Omit<Loadout, "revision">, restore: ItemKey[]): LoadoutSave {
-    if (!this.#one("SELECT id FROM daemons WHERE id = ?", daemon)) return { status: 404, error: "No computer with that id." };
+    if (!this.#paired(daemon)) return { status: 404, error: "No computer with that id." };
     const current = this.#savedLoadout(daemon)?.loadout.revision ?? 0;
     if (base !== current) return { status: 409, error: "This loadout was saved from another page. Showing the latest." };
     const link = this.#link(daemon);
@@ -791,7 +805,7 @@ export class Owner extends DurableObject<Env> {
 
   /** Asks the daemon to pin a skill URL. The page polls `resolution` for the answer. */
   resolveSkill(daemon: string, url: string): ResolveStart {
-    if (!this.#one("SELECT id FROM daemons WHERE id = ?", daemon)) return { status: 404, error: "No computer with that id." };
+    if (!this.#paired(daemon)) return { status: 404, error: "No computer with that id." };
     const link = this.#link(daemon);
     if (!link) return { status: 503, error: "This computer is offline. Add the skill when it reconnects." };
     const request = crypto.randomUUID();
@@ -803,6 +817,7 @@ export class Owner extends DurableObject<Env> {
   }
 
   resolution(daemon: string, request: string): ResolutionState | null {
+    if (!this.#paired(daemon)) return null;
     const row = this.#one<{ result: string | null }>(
       "SELECT result FROM loadout_resolutions WHERE request = ? AND daemon = ?",
       request,
@@ -815,6 +830,7 @@ export class Owner extends DurableObject<Env> {
   // ---- reads for the owner --------------------------------------------------------
 
   toolUpdate(daemon: string, command: ToolUpdateAction): { status: number; error?: string } {
+    if (!this.#paired(daemon)) return { status: 404, error: "Computer not found." };
     const link = this.#link(daemon);
     if (!link) return { status: 409, error: "Connect this computer to change tool updates." };
     const row = this.#one<{ data: string }>("SELECT data FROM loadout_status WHERE daemon = ?", daemon);
@@ -885,9 +901,10 @@ export class Owner extends DurableObject<Env> {
       last_seen_at: number | null;
       acked_seq: number;
       revoked: number;
-    }>("SELECT id, name, version, paired_at, last_seen_at, acked_seq, key_hash LIKE 'revoked:%' AS revoked FROM daemons ORDER BY revoked, paired_at").map((d) => ({
+    }>("SELECT id, name, version, paired_at, last_seen_at, acked_seq, revoked_at IS NOT NULL AS revoked FROM daemons ORDER BY revoked, paired_at").map((d) => ({
       id: d.id,
-      name: d.revoked ? `${d.name} (revoked)` : d.name,
+      name: d.name,
+      revoked: Boolean(d.revoked),
       version: d.version,
       pairedAt: d.paired_at,
       lastSeenAt: d.last_seen_at,

@@ -1,8 +1,12 @@
+import { createServer } from "node:http";
+import { once } from "node:events";
+import { DaemonId } from "@pitwall/protocol";
+import { openLinkDb, writeCredentials } from "./db.ts";
 import { pair } from "./pair.ts";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { Store } from "../store/store.ts";
 import { backoffMs, NotPaired, startLink } from "./link.ts";
 
@@ -20,6 +24,41 @@ describe("backoffMs", () => {
 });
 
 describe("startLink", () => {
+  it.each(["network failure", "401 without Pitwall-Key"])("retries after a HEAD /link %s", async failure => {
+    let checked = false;
+    let retried = false;
+    const server = createServer((request, response) => {
+      if (request.method === "HEAD") {
+        checked = true;
+        if (failure === "network failure") return request.socket.destroy();
+      } else if (checked && request.headers.upgrade === "websocket") {
+        retried = true;
+      }
+      response.writeHead(401).end();
+    });
+    server.listen(0, "127.0.0.1");
+    await once(server, "listening");
+    const address = server.address();
+    if (!address || typeof address === "string") throw new Error("Expected a TCP listener");
+    const dashboardUrl = `http://127.0.0.1:${address.port}`;
+    const home = mkdtempSync(join(tmpdir(), "pitwall-link-"));
+    const store = Store.open(join(home, "store.db"));
+    const db = openLinkDb(home);
+    writeCredentials(db, { dashboardUrl, daemonId: DaemonId.parse(crypto.randomUUID()), key: "test-key" });
+    db.close();
+    const onError = vi.fn();
+    const link = startLink({ store, home, dashboardUrl, onError });
+    try {
+      await vi.waitFor(() => expect(retried).toBe(true), { timeout: 3000 });
+      expect(onError).not.toHaveBeenCalled();
+    } finally {
+      link.close();
+      server.close();
+      store.close();
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
+
   it("rejects remote HTTP before pairing or loading saved credentials", async () => {
     const home = mkdtempSync(join(tmpdir(), "pitwall-link-"));
     const store = Store.open(join(home, "store.db"));

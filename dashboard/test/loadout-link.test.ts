@@ -31,6 +31,18 @@ const resolution = (daemon: string, request: string) =>
   fetch(`${origin}/api/loadout/resolution?${new URLSearchParams({ daemon, request })}`, { headers: { cookie } });
 
 describe("saving a loadout", () => {
+  it("returns 404 for management requests after revocation", async () => {
+    const { daemonId: daemon } = await pairDaemon(origin, cookie);
+    const revoke = await fetch(origin + "/pair/revoke", {
+      method: "POST", headers: { cookie, origin }, body: new URLSearchParams({ daemon, confirm: "revoke" }),
+    });
+    expect(revoke.status).toBe(200);
+    expect((await save(daemon, 0)).status).toBe(404);
+    expect((await post("/api/loadout/resolve", { daemon, url: "https://github.com/anthropics/skills/tree/main/skills/pdf" })).status).toBe(404);
+    expect((await post("/api/loadout/tool-update", { daemon, command: { action: "automatic", enabled: true } })).status).toBe(404);
+    expect((await post("/api/logins/command", { daemon, tool: "codex", action: "check" })).status).toBe(404);
+  });
+
   it("raises the revision and sends it to the connected computer, again on every reconnect", async () => {
     const { daemonId, key } = await pairDaemon(origin, cookie);
     const link = await openLink(origin, key);

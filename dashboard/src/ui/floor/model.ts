@@ -3,7 +3,7 @@ import { Job, Worker } from "@pitwall/protocol";
 
 const instant = z.iso.datetime().transform(s => new Date(s));
 export const FloorState = z.object({
-  daemons: z.array(z.object({ id: z.string(), name: z.string(), connected: z.boolean(), lastSeenAt: z.number().nullable() })),
+  daemons: z.array(z.object({ id: z.string(), name: z.string(), connected: z.boolean(), revoked: z.boolean().optional(), lastSeenAt: z.number().nullable() })),
   workers: z.array(Worker.extend({ daemon: z.string() })),
   jobs: z.array(Job.extend({ daemon: z.string() })),
   activity: z.array(z.object({ daemon: z.string(), job: z.string(), firstAt: instant, lastAt: instant,

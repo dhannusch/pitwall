@@ -9,7 +9,7 @@ export const PublishView = z.object({
 export type PublishView = z.infer<typeof PublishView>;
 
 export const JobView = z.object({
-  daemon: z.object({ id: z.string(), name: z.string(), connected: z.boolean() }),
+  daemon: z.object({ id: z.string(), name: z.string(), connected: z.boolean(), revoked: z.boolean().optional() }),
   worker: Worker.nullable(), job: Job, events: z.array(Event), messages: z.array(Message),
   publish: PublishView.default({ supported: false, state: "idle" }),
 });

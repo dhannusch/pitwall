@@ -197,7 +197,8 @@ The live checks passed with a fresh container, one-call connector installation a
 
 ## Revoke a computer’s key
 
-In **Settings → Worker computers**, find the computer, choose **Revoke key** and confirm. This disconnects the computer, clears pending commands and removes its connector access. Running jobs may continue. Job history stays on the dashboard.
+In **Settings → Worker computers**, find the computer, choose **Revoke key** and confirm. This disconnects the computer, clears pending commands and removes its connector access. Running jobs may continue.
+The revoked computer’s job history stays listed under that computer.
 
 To reconnect, run `pitwall pair <dashboard-url>` on the computer with the same Pitwall home. Approve the new code under **Worker computers**. Connect each agent again.
 

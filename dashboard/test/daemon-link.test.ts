@@ -1,11 +1,11 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterAll, beforeAll, expect, it } from "vitest";
+import { afterAll, beforeAll, expect, it, vi } from "vitest";
 import { AgentId, EventId, JobId, WorkerId, type Worker } from "@pitwall/protocol";
 import { pair, startLink, type Outgoing } from "../../daemon/src/link/index.ts";
 import { Store } from "../../daemon/src/store/store.ts";
-import { approve, signIn, startDashboard, type Dashboard } from "./harness.ts";
+import { approve, ownerStorage, signIn, startDashboard, type Dashboard } from "./harness.ts";
 
 let dashboard: Dashboard;
 let home: string;
@@ -144,5 +144,66 @@ it("reports re-pair instructions on revocation and on startup with the old key",
   } finally {
     link.close();
     store.close();
+  }
+});
+
+it("keeps both job histories after re-pairing and queues alerts only for live transitions", async () => {
+  const { origin } = dashboard;
+  const cookie = await signIn(origin);
+  const sql = await ownerStorage(dashboard);
+  const folder = mkdtempSync(join(tmpdir(), "pw-history-"));
+  const store = Store.open(join(folder, "store.db"));
+  const approvePair = () => pair({ home: folder, dashboardUrl: origin, pollMs: 20,
+    showCode: code => void approve(origin, cookie, code) });
+  const start = () => startLink({ home: folder, dashboardUrl: origin, store, followStore: true });
+  const jobs = async (daemon: string) => {
+    const response = await fetch(origin + "/api/state", { headers: { cookie } });
+    const state = await response.json() as { jobs: { daemon: string; id: string; state: string }[] };
+    return state.jobs.filter(j => j.daemon === daemon).map(j => [j.id, j.state]);
+  };
+  const alerts = () => sql.exec("SELECT data ->> '$.category' AS category FROM push_deliveries WHERE subscription = 'history-test'");
+  const original = await approvePair();
+  let link = start();
+  try {
+    const create = (id: string) => store.createJob({
+      id: JobId.parse(id), requestedBy: AgentId.parse("grok"), worker: worker.id, task: "test", dir: "/repo",
+    }).id;
+    const done = create("done");
+    store.updateJob(done, { move: "start" });
+    store.updateJob(done, { move: "complete" });
+    // Put the next terminal transition in a later sync batch.
+    const failed = create("failed");
+    for (let i = 0; i < 256; i++) store.appendEvent({
+      id: EventId.parse(`history-${i}`), job: failed, at: new Date(), kind: "tool", line: "step",
+    });
+    store.updateJob(failed, { move: "fail" });
+    const live = create("live");
+    store.updateJob(live, { move: "start" });
+    const history = [["done", "completed"], ["failed", "failed"], ["live", "working"]];
+    await vi.waitFor(async () => expect(await jobs(original)).toEqual(history), { timeout: 5000 });
+    const revoked = await fetch(origin + "/pair/revoke", {
+      method: "POST", headers: { origin, cookie }, body: new URLSearchParams({ daemon: original, confirm: "revoke" }),
+    });
+    expect(revoked.status).toBe(200);
+    link.close();
+    // A local subscription without delivery configuration keeps the queue observable.
+    await sql.exec("INSERT INTO push_subscriptions (id, data, preferences) VALUES ('history-test', '{}', ?)",
+      JSON.stringify({ completed: true, failed: true, login: false, usage: false }));
+    const replacement = await approvePair();
+    expect(replacement).not.toBe(original);
+    link = start();
+    await vi.waitFor(async () => expect(await jobs(replacement)).toEqual(history), { timeout: 5000 });
+    expect(await jobs(original)).toEqual(history);
+    expect(await alerts()).toEqual([]);
+    store.updateJob(live, { move: "complete" });
+    await vi.waitFor(async () => expect(await alerts()).toEqual([{ category: "completed" }]), { timeout: 5000 });
+    expect(await jobs(original)).toEqual(history);
+    expect(await jobs(replacement)).toHaveLength(3);
+  } finally {
+    link.close();
+    store.close();
+    rmSync(folder, { recursive: true, force: true });
+    await sql.exec("DELETE FROM push_deliveries WHERE subscription = 'history-test'");
+    await sql.exec("DELETE FROM push_subscriptions WHERE id = 'history-test'");
   }
 });

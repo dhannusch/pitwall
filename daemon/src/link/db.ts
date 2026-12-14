@@ -8,7 +8,11 @@ import { DaemonId } from "@pitwall/protocol";
 // seq it has already stored for a key, so a key that outlived its counter would see every new
 // message dropped as a replay. Losing this file loses both, and pairing again starts both fresh.
 const tables = `
-  CREATE TABLE IF NOT EXISTS link_source_cursor (source TEXT PRIMARY KEY, cursor INTEGER NOT NULL) STRICT;
+  CREATE TABLE IF NOT EXISTS link_source_cursor (
+    source TEXT PRIMARY KEY,
+    cursor INTEGER NOT NULL,
+    history_through INTEGER NOT NULL DEFAULT 0
+  ) STRICT;
   CREATE TABLE IF NOT EXISTS link_credentials (
     id INTEGER PRIMARY KEY CHECK (id = 1),
     dashboard_url TEXT NOT NULL,
@@ -33,6 +37,9 @@ export function openLinkDb(home: string): DatabaseSync {
   chmodSync(path, 0o600);
   db.exec("PRAGMA journal_mode = WAL");
   db.exec(tables);
+  if (!db.prepare("SELECT 1 FROM pragma_table_info('link_source_cursor') WHERE name = 'history_through'").get()) {
+    db.exec("ALTER TABLE link_source_cursor ADD COLUMN history_through INTEGER NOT NULL DEFAULT 0");
+  }
   return db;
 }
 

@@ -131,6 +131,26 @@ describe("daemon link", () => {
     return ((await res.json()) as { id: string }[]).map((e) => e.id);
   };
 
+  it("migrates paired and revoked computers without changing which keys work", async () => {
+    const active = await pairDaemon(origin, cookie);
+    const revoked = await pairDaemon(origin, cookie);
+    const sql = await ownerStorage(dashboard);
+    await sql.exec("DROP VIEW paired_daemons");
+    await sql.exec("ALTER TABLE daemons DROP COLUMN revoked_at");
+    await sql.exec("UPDATE daemons SET key_hash = 'revoked:' || id WHERE id = ?", revoked.daemonId);
+    await sql.exec("CREATE VIEW paired_daemons AS SELECT * FROM daemons WHERE key_hash NOT LIKE 'revoked:%'");
+    await dashboard.server.getWorker().evictDurableObject("OWNER", { name: "owner", webSockets: "close" });
+    expect(await upgradeStatus(origin, { authorization: `Bearer ${active.key}` })).toBe(101);
+    expect(await upgradeStatus(origin, { authorization: `Bearer ${revoked.key}` })).toBe(401);
+    expect(await (await get("/api/state", { cookie })).json()).toMatchObject({
+      daemons: expect.arrayContaining([
+        expect.objectContaining({ id: active.daemonId, revoked: false }),
+        expect.objectContaining({ id: revoked.daemonId, revoked: true }),
+      ]),
+    });
+    expect(await (await get("/pair", { cookie })).text()).not.toContain(revoked.daemonId);
+  });
+
   it("revokes a hibernating link, clears stops and accepts only a new pairing", async () => {
     const { daemonId, key } = await pairDaemon(origin, cookie);
     const page = await (await get("/pair", { cookie })).text();
@@ -153,7 +173,15 @@ describe("daemon link", () => {
     await dashboard.server.getWorker().evictDurableObject("OWNER", { name: "owner", webSockets: "hibernate" });
     expect(await (await revoke({ cookie, origin })).text()).toContain("pitwall pair");
     expect(await link.closed).toBe(4001);
-    expect((await stop()).status).toBe(503);
+    expect((await stop()).status).toBe(404);
+    const state = await (await get("/api/state", { cookie })).json();
+    expect(state).toMatchObject({ daemons: expect.arrayContaining([
+      expect.objectContaining({ id: daemonId, name: "build-box", revoked: true, connected: false }),
+    ]) });
+    expect(await (await get("/api/floor", { cookie })).text()).toContain("build-box · Revoked");
+    expect(await (await get(`/job?daemon=${daemonId}&job=${job.id}`, { cookie })).text()).toContain("Revoked");
+    const publish = await fetch(`${origin}/api/job/publish?daemon=${daemonId}&job=${job.id}`, { method: "POST", headers: { cookie, origin } });
+    expect(publish.status).toBe(404);
     const reconnect = () => upgradeStatus(origin, { authorization: `Bearer ${key}` });
     expect(await reconnect()).toBe(401);
     await dashboard.server.getWorker().evictDurableObject("OWNER", { name: "owner", webSockets: "close" });

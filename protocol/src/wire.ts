@@ -28,7 +28,7 @@ export const DaemonMessage = z.discriminatedUnion("type", [
     features: Features.optional(),
   }),
   z.object({ type: z.literal("worker.update"), seq, worker: Worker }),
-  z.object({ type: z.literal("job.upsert"), seq, job: Job }),
+  z.object({ type: z.literal("job.upsert"), seq, job: Job, historical: z.literal(true).optional() }),
   z.object({ type: z.literal("message.append"), seq, message: Message }),
   z.object({ type: z.literal("event.append"), seq, event: Event }),
   z.object({ type: z.literal("transcript.chunk"), seq, job: JobId, text: z.string() }),

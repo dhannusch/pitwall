@@ -138,6 +138,10 @@ export class Store {
     return z.object({ value: z.string() }).parse(this.#db.prepare("SELECT value FROM store_meta WHERE key = 'id'").get()).value;
   }
 
+  get latestCursor(): number {
+    return z.number().parse(this.#db.prepare("SELECT coalesce(max(seq), 0) AS cursor FROM store_changes").get()?.cursor);
+  }
+
   get savedClaudeLogin(): boolean {
     return this.#db.prepare("SELECT value FROM store_meta WHERE key = 'claude-login-source'").get()?.value === "cli";
   }

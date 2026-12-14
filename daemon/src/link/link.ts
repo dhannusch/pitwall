@@ -170,10 +170,20 @@ export function startLink({ store, home, dashboardUrl, followStore = false, onEr
   function syncStore() {
     db.exec("BEGIN IMMEDIATE");
     try {
-      const row = z.object({ cursor: z.number() }).optional().parse(db.prepare("SELECT cursor FROM link_source_cursor WHERE source = ?").get(source));
+      // A new pairing replays the store in batches. Keep the initial boundary
+      // across restarts so later changes still trigger live notifications.
+      const row = z.object({ cursor: z.number(), history_through: z.number() }).optional().parse(
+        db.prepare("SELECT cursor, history_through FROM link_source_cursor WHERE source = ?").get(source),
+      );
+      const history = row?.history_through ?? store.latestCursor;
       const changes = store.changesAfter(row?.cursor ?? 0);
-      for (const change of changes) outbox.enqueue(change.message);
-      if (changes.length) db.prepare("INSERT INTO link_source_cursor (source, cursor) VALUES (?, ?) ON CONFLICT(source) DO UPDATE SET cursor = excluded.cursor").run(source, changes.at(-1)!.cursor);
+      for (const { cursor, message } of changes) {
+        outbox.enqueue(cursor <= history && message.type === "job.upsert" ? { ...message, historical: true } : message);
+      }
+      if (!row || changes.length) {
+        db.prepare(`INSERT INTO link_source_cursor (source, cursor, history_through) VALUES (?, ?, ?)
+          ON CONFLICT(source) DO UPDATE SET cursor = excluded.cursor`).run(source, changes.at(-1)?.cursor ?? 0, history);
+      }
       db.exec("COMMIT");
     } catch (error) {
       db.exec("ROLLBACK");
