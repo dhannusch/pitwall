@@ -50,7 +50,6 @@ await copyFile('node_modules/ws/LICENSE', `${out}/package/third_party/licenses/w
 await copyFile('node_modules/zod/LICENSE', `${out}/package/third_party/licenses/zod-MIT.txt`);
 await writeFile(`${out}/package/THIRD_PARTY_NOTICES.md`, `# Package third-party notices\n\nThe CLI bundles Zod ${zod.version}, licensed under MIT. See third_party/licenses/zod-MIT.txt. The CLI also bundles ws under MIT. See third_party/licenses/ws-MIT.txt.\n\nCodex protocol declarations retain their upstream Apache-2.0 terms. Copies of the OpenAI Codex license and NOTICE are in third_party/licenses/. Pitwall narrows the upstream declarations to the fields it uses.\n\nThis CLI package does not contain vendor artwork or fonts.\n`);
 await build({ entryPoints: ['scripts/install.cjs'], outfile: `${out}/install.cjs`, bundle: true, platform: 'neutral', target: 'es2022', format: 'cjs', legalComments: 'eof' });
-await copyFile('scripts/publish-npm.mjs', `${out}/publish-npm.mjs`);
 const manifest = { name: 'pitwall', version: config.version, compatibility_date: config.compatibility_date,
   npm: { name: config.name, version: config.version }, files: {} };
 for (const name of ['pitwall.js', 'install.cjs', 'LICENSES.txt', 'THIRD_PARTY_NOTICES.md']) {
