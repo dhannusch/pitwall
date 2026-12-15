@@ -292,9 +292,13 @@ The tool waits 120 seconds by default. Set `askTimeoutSeconds` in `$PITWALL_HOME
 
 Every 15 seconds the daemon checks its own working jobs. Set `stallTimeoutSeconds` in `$PITWALL_HOME/config.json` to a positive whole number of seconds. The default is 600. Worker messages, partial output and tool progress reset the timer. Usage reports alone do not. Only the parent worker’s own commands and tools normally get an hour of silence. Waiting for a subagent uses the regular timeout. A subagent’s progress counts only while the parent explicitly waits for that subagent. Jobs waiting for input are exempt.
 
-After two minutes without progress, both forms of `pitwall status` show `silent_seconds`. The dashboard shows the same silence as a ticking duration. The daemon updates this indicator on its 15-second checks.
+After two minutes of unexplained silence, both forms of `pitwall status` show `silent_seconds`. The dashboard shows the same silence as a ticking duration. The daemon updates this indicator on its 15-second checks.
 
-A steer or reply sent while the working job is already silent starts a 90-second check, even during a tool call. If the worker makes no progress, the next check resumes the session. More messages do not extend the deadline. A local acknowledgement or an echo of the message does not count as progress. Answering a job that was waiting for input starts a fresh activity window.
+A running tool or a foreground subagent wait can keep the worker from acting on a queued message. During either one, Pitwall hides the silence indicator and skips steer probes. The usual tool and subagent timeouts still apply.
+
+With the default timeout, a steer or reply sent after two minutes of unexplained silence starts a 90-second probe. If the worker makes no progress, the next check resumes the session. More messages do not extend the deadline. A local acknowledgement or an echo of the message does not count as progress. Answering a job that was waiting for input starts a fresh activity window.
+
+Setting `stallTimeoutSeconds` above 600 disables early recovery after a steer. This preserves the longer wait you chose. The two-minute indicator still appears. At 600 or below, the earlier of the normal timeout and the probe deadline wins.
 
 When wall time gains at least a minute on the monotonic clock, the daemon counts the gap toward the configured timeout, even during a tool call. Once the timeout is reached, the worker gets another 30 seconds to show progress.
 
@@ -365,7 +369,7 @@ A key without a value is left out.
 | `pr` | The pull request `pitwall pr` opened for the job's branch: `url` and `number`. |
 | `untracked` | `true` for a run Pitwall found in the tools' own logs but did not start. Such a job takes no `reply`. |
 | `dismissed` | `true` when an external session has been hidden from the dashboard and status lists. |
-| `silent_seconds` | Seconds since worker progress for a managed working job silent for at least two minutes. |
+| `silent_seconds` | Seconds since worker progress for a managed working job with at least two minutes of unexplained silence. |
 | `activity` | The worker's latest step: `at`, `kind` (`message`, `tool`, `file` or `usage`) and a one-line `line`. Only in `status <job>` and single-job answers. |
 | `result` | The last finished turn. `summary` is the worker's final message, or the error when the turn failed. `files` lists every path that differs from where the job started, committed or not, relative to the repo root. `diff` is the matching `git diff`, cut at 64,000 characters. `diff` is left out of `status` lists. |
 

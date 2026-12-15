@@ -27,7 +27,7 @@ import { allowedDir, type Config } from "./config.ts";
 import { joinInstructions, publishGuidance } from "./guidance.ts";
 import { PitwallError, type RequestOf } from "./cli/wire.ts";
 import type { McpServer, Driver, DriverEvent, JobSetup, TurnOutcome } from "./drivers/driver.ts";
-import { StallWatch } from "./stall.ts";
+import { DEFAULT_STALL_SECONDS, StallWatch } from "./stall.ts";
 import { pruneFolder, requireRunFolder } from "./prune.ts";
 import type { ConnectorCaller, JobChange, Store } from "./store/store.ts";
 import { applyMove, IllegalMove, type JobMove } from "./store/transitions.ts";
@@ -633,7 +633,7 @@ export class Jobs {
 
   #checkStalls(): void {
     if (!this.#runs.size) return;
-    let seconds = 600;
+    let seconds = DEFAULT_STALL_SECONDS;
     try { seconds = this.#config().stallTimeoutSeconds ?? seconds; }
     catch (error) { this.#log(`using default stall timeout: ${message(error)}`); }
     for (const [id, run] of [...this.#runs]) {

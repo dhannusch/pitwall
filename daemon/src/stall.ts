@@ -1,5 +1,6 @@
 import type { DriverProgress } from "./drivers/driver.ts";
 
+export const DEFAULT_STALL_SECONDS = 600;
 const SILENT_MS = 120_000;
 const PROBE_MS = 90_000;
 const stamp = () => ({ wall: Date.now(), mono: performance.now() });
@@ -33,8 +34,9 @@ export class StallWatch {
   };
 
   get silentSinceMs(): number | undefined {
-    const last = this.#awaitedChild ?? this.#parent;
-    return performance.now() - last.mono >= SILENT_MS ? last.wall : undefined;
+    // A command or foreground child can keep the parent from acting on a queued steer.
+    if (this.#tools.size || this.#waits.size) return;
+    return performance.now() - this.#parent.mono >= SILENT_MS ? this.#parent.wall : undefined;
   }
 
   // Arm before sending so progress during the write counts. More steers cannot defer recovery.
@@ -59,13 +61,14 @@ export class StallWatch {
       if (now - this.#wake < 30_000) return;
       return `no activity for ${Math.floor(wall / 1000)}s across a clock jump`;
     }
-    if (this.#probe !== undefined && now - this.#probe >= PROBE_MS) {
-      return `no activity for ${Math.floor((now - this.#probe) / 1000)}s after a steer`;
-    }
     // A missing tool result must not exempt a hung process forever. Count only awake time here.
     if (this.#tools.size) {
       if (elapsed < Math.max(3_600_000, idleMs)) return;
       return `no tool activity for ${Math.floor(elapsed / 1000)}s`;
+    }
+    // Respect a longer owner-selected timeout even if it changed after the steer.
+    if (idleMs <= DEFAULT_STALL_SECONDS * 1000 && this.#probe !== undefined && now - this.#probe >= PROBE_MS) {
+      return `no activity for ${Math.floor((now - this.#probe) / 1000)}s after a steer`;
     }
     if (elapsed >= idleMs) return `no activity for ${Math.floor(elapsed / 1000)}s`;
   }
