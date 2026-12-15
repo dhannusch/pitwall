@@ -56,7 +56,7 @@ function row(state: FloorState, job: Job, now: number): string {
   const seen = activityHtml(job, lastAt, now);
   return `<button type="button" class="job${recentClass(job, lastAt, now)}" data-recent-host data-job="${esc(job.id)}" data-state="${job.state}" data-key="${key(job)}" data-tool="${worker?.tool ?? "unknown"}" aria-pressed="false">
     ${worker ? `<img class="job-icon" src="${logos[worker.tool]}" alt="${workerName(worker)}" width="28" height="28">` : '<span class="job-icon" aria-hidden="true">?</span>'}
-    <span class="job-text"><span class="job-title">${inlineCode(jobTitle(job))}</span><span class="meta">${seen ? `${seen} · ` : ""}${esc(job.requestedBy)} · ${job.untracked ? "Outside Pitwall · " : ""}${inlineCode(line, 160)}</span></span>
+    <span class="job-text"><span class="job-title">${inlineCode(jobTitle(job))}</span><span class="meta">${esc(job.requestedBy)} · ${job.untracked ? "Outside Pitwall · " : ""}${seen ? `${seen} · ` : ""}${inlineCode(line, 160)}</span></span>
     <span class="job-state">${badge(job)}${clockHtml(clock, now)}</span><span class="chevron">${chevron}</span></button>`;
 }
 
