@@ -141,7 +141,7 @@ const ToolMessage = z.object({
   message: z.object({ content: z.array(z.unknown()) }),
 });
 const ToolBlock = z.discriminatedUnion("type", [
-  z.object({ type: z.literal("tool_use"), id: z.string() }),
+  z.object({ type: z.literal("tool_use"), id: z.string(), name: z.string() }),
   z.object({ type: z.literal("tool_result"), tool_use_id: z.string() }),
 ]);
 
@@ -165,7 +165,7 @@ export function claudeArgs(mcpServers: readonly McpServer[], sessionId: string |
     mcpServers: Object.fromEntries(mcpServers.map(({ name, command, args, env }) => [name, { command, args, env }])),
   };
   return [
-    ...["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose"],
+    ...["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--include-partial-messages"],
     ...["--mcp-config", JSON.stringify(mcpConfig), "--strict-mcp-config"],
     ...["--setting-sources", "project,local"],
     ...["--permission-mode", setup?.permissions ?? "dontAsk"],
@@ -209,6 +209,7 @@ export class ClaudeDriver implements Driver {
     this.#progress = progress;
     const proc = spawn(this.#bin, claudeArgs(mcpServers, sessionId, setup), {
       cwd: dir,
+      detached: process.platform !== "win32",
       env: { ...workerEnv(process.env, this.#savedLogin() ? [] : ["CLAUDE_CODE_OAUTH_TOKEN"]), MCP_TOOL_TIMEOUT: mcpToolTimeoutMs },
       stdio: ["pipe", "pipe", "pipe"],
     });
@@ -244,8 +245,17 @@ export class ClaudeDriver implements Driver {
     if (!this.#run) return;
     const { proc, exit } = this.#run;
     proc.stdin.end();
-    const term = setTimeout(() => proc.kill("SIGTERM"), closeGraceMs);
-    const force = setTimeout(() => proc.kill("SIGKILL"), closeGraceMs * 2);
+    const kill = (signal: NodeJS.Signals) => {
+      if (process.platform === "win32" || proc.pid === undefined) return proc.kill(signal);
+      try { process.kill(-proc.pid, signal); }
+      catch { /* The group may have exited before the signal. */ }
+    };
+    // The leader can exit on EOF or SIGTERM while a tool still holds the pipes open.
+    if (process.platform !== "win32" && proc.exitCode === null && proc.signalCode === null) {
+      proc.once("exit", () => kill("SIGKILL"));
+    }
+    const term = setTimeout(() => kill("SIGTERM"), closeGraceMs);
+    const force = setTimeout(() => kill("SIGKILL"), closeGraceMs * 2);
     await exit;
     clearTimeout(term);
     clearTimeout(force);
@@ -265,12 +275,19 @@ export class ClaudeDriver implements Driver {
     for await (const line of createInterface({ input: proc.stdout, crlfDelay: Infinity })) {
       const raw = parseJson(line);
       this.#sessionId = SessionLine.safeParse(raw).data?.session_id ?? this.#sessionId;
+      // Partial chunks are liveness signals only. Full assistant blocks own the transcript.
+      if (Head.safeParse(raw).data?.type === "stream_event") {
+        this.#progress?.();
+        continue;
+      }
       const content = ToolMessage.safeParse(raw).data?.message.content;
       if (content) {
         this.#progress?.();
         for (const block of content) {
           const tool = ToolBlock.safeParse(block).data;
-          if (tool?.type === "tool_use") this.#progress?.({ id: tool.id, running: true });
+          if (tool?.type === "tool_use" && tool.name !== "Task" && tool.name !== "Agent") {
+            this.#progress?.({ id: tool.id, running: true });
+          }
           if (tool?.type === "tool_result") this.#progress?.({ id: tool.tool_use_id, running: false });
         }
       }

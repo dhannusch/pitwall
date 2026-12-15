@@ -15,6 +15,7 @@ import { Bridge } from "./bridge/bridge.ts";
 import { answer } from "./daemon.ts";
 import { PitwallError, type RequestOf } from "./cli/wire.ts";
 import { Store } from "./store/store.ts";
+import { StallWatch } from "./stall.ts";
 
 const now = new Date("2026-12-01T12:00:00.000Z");
 const later = new Date("2026-12-01T14:00:00.000Z");
@@ -196,6 +197,66 @@ describe("stall recovery", () => {
     expect(store.listMessages(job.id)).toMatchObject([{ kind: "note", body: expect.stringContaining("attempt 1") }]);
     lastDriver().emit({ type: "turn-end", outcome: "completed", text: "finished" });
     expect((await jobs.settled(job.id)).state).toBe("completed");
+  });
+
+  it("carries steers across both retries once per message ID and clears them on completion", async () => {
+    const { job } = await started();
+    const steer = (text: string) => jobs.reply({ op: "reply", job: job.id, text, messageId: text, agent: "owner", wait: false });
+    vi.advanceTimersByTime(300_000);
+    await steer("STEER-XYZ");
+    await steer("STEER-XYZ");
+    vi.advanceTimersByTime(300_000);
+    await until(() => drivers.length, (n) => n === 2, "first resume");
+    await steer("STEER-XYZ");
+    expect(lastDriver().started?.task?.match(/STEER-XYZ/g)).toHaveLength(1);
+    expect(lastDriver().sent).toEqual([]);
+    await steer("SECOND");
+    const second = await resume(2);
+    expect(second.started?.task).toMatch(/STEER-XYZ\s+SECOND/);
+    expect(store.listMessages(job.id).filter((m) => m.kind === "steer")).toHaveLength(2);
+    second.emit({ type: "turn-end", outcome: "completed", text: "done" });
+    await jobs.settled(job.id);
+    await steer("NEXT");
+    const next = await resume(3);
+    expect(next.started?.task).toContain("NEXT");
+    expect(next.started?.task).not.toMatch(/STEER-XYZ|SECOND/);
+    expect(jobs.lastActivity(job.id)?.line).toContain("attempt 1");
+  });
+
+  it("keeps an in-flight steer when close rejects the send and queues a reply during recovery", async () => {
+    const { job, driver } = await started();
+    let rejectSend = () => {};
+    let finishClose = () => {};
+    const sending = new Promise<void>((_, reject) => { rejectSend = () => reject(new Error("worker exited")); });
+    const closing = new Promise<void>((resolve) => { finishClose = resolve; });
+    const send = vi.spyOn(driver, "send").mockReturnValueOnce(sending);
+    vi.spyOn(driver, "close").mockReturnValueOnce(closing);
+    const steer = (text: string) => jobs.reply({ op: "reply", job: job.id, text, messageId: text, agent: "owner", wait: false });
+    const before = steer("pending");
+    await until(() => send.mock.calls.length, Boolean, "pending send");
+    vi.advanceTimersByTime(600_000);
+    const during = steer("during");
+    rejectSend();
+    finishClose();
+    await Promise.all([before, during]);
+    await steer("pending");
+    await steer("during");
+    expect(lastDriver().started?.task).toContain("pending");
+    expect(lastDriver().started?.task).not.toContain("during");
+    expect(lastDriver().sent).toEqual(["during"]);
+    expect(drivers).toHaveLength(2);
+  });
+
+  it("requires the configured wall-time silence and wake grace even when a tool was open", () => {
+    const watch = new StallWatch();
+    watch.progress({ id: "tool", running: true });
+    const timeout = 45 * 60_000;
+    vi.setSystemTime(Date.now() + 38 * 60_000);
+    expect(watch.reason(timeout)).toBeUndefined();
+    vi.advanceTimersByTime(7 * 60_000);
+    expect(watch.reason(timeout)).toBeUndefined();
+    vi.advanceTimersByTime(30_000);
+    expect(watch.reason(timeout)).toContain("clock jump");
   });
 
   it("checks every working job after suspend and spares workers that make progress on wake", async () => {

@@ -140,6 +140,7 @@ describe("claudeArgs", () => {
 
   it("keeps user settings out and checks permissions when the loadout sets nothing", () => {
     const args = claudeArgs([], undefined);
+    expect(args).toContain("--include-partial-messages");
     expect(flag(args, "--setting-sources")).toBe("project,local");
     expect(flag(args, "--permission-mode")).toBe("dontAsk");
     expect(flag(claudeArgs([], "resume", { mcpServers: [] }), "--permission-mode")).toBe("dontAsk");
@@ -191,6 +192,18 @@ describe("ClaudeDriver", () => {
       await driver.start({...start,task:"credential-source"});await driver.close();await done;
       expect(turnEnds(events)).toContainEqual(expect.objectContaining({type:"turn-end",text:saved?"saved":"environment"}));
     } finally {vi.unstubAllEnvs();await driver.close()}
+  });
+
+  it("counts partial blocks and subagent activity without recording chunks or protecting agents as tools", async () => {
+    const driver = new ClaudeDriver({ bin });
+    const { events, done } = drain(driver);
+    const progress = vi.fn();
+    await driver.start({ ...start, task: "partial", progress });
+    await driver.close();
+    await done;
+    expect(progress.mock.calls).toEqual([[], [], [], []]);
+    expect(lines(events, "message")).toEqual(["child output"]);
+    expect(lines(events, "tool")).toHaveLength(2);
   });
 
   it("captures the session and ends events with no failure when closed after a turn", async () => {

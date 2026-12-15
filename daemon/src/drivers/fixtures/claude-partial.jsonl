@@ -1,0 +1,5 @@
+{"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"thinking_delta","thinking":"partial"}}}
+{"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"input_json_delta","partial_json":"{"}}}
+{"type":"assistant","message":{"content":[{"type":"tool_use","name":"Agent","id":"agent","input":{}},{"type":"tool_use","name":"Task","id":"task","input":{}}]}}
+{"type":"assistant","parent_tool_use_id":"agent","message":{"content":[{"type":"text","text":"child output"}]}}
+{"type":"result","subtype":"success","is_error":false,"result":"done"}

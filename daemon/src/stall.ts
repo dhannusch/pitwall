@@ -22,16 +22,16 @@ export class StallWatch {
     const now = performance.now();
     const elapsed = now - this.#mono;
     const wall = Date.now() - this.#wall;
+    // Some platforms pause the monotonic clock during sleep. Give queued output time to arrive.
+    if (wall >= idleMs && wall - elapsed >= 60_000) {
+      this.#wake ??= now;
+      if (now - this.#wake < 30_000) return;
+      return `no activity for ${Math.floor(wall / 1000)}s across a clock jump`;
+    }
     // A missing tool result must not exempt a hung process forever. Count only awake time here.
     if (this.#tools.size) {
       if (elapsed < Math.max(3_600_000, idleMs)) return;
       return `no tool activity for ${Math.floor(elapsed / 1000)}s`;
-    }
-    // Some platforms pause the monotonic clock during sleep. Give queued output time to arrive.
-    if (wall - elapsed >= 60_000) {
-      this.#wake ??= now;
-      if (now - this.#wake < 30_000) return;
-      return `no activity for ${Math.floor(wall / 1000)}s across a clock jump`;
     }
     if (elapsed >= idleMs) return `no activity for ${Math.floor(elapsed / 1000)}s`;
   }

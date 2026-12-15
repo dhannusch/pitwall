@@ -295,8 +295,11 @@ export class CodexDriver implements Driver {
 
   #onNotification({ method, params }: JsonRpcNotification) {
     const threadId = (params as { threadId?: unknown } | undefined)?.threadId;
-    if (typeof threadId === "string" && this.#thread !== undefined && threadId !== this.#thread) return;
-    if (method.startsWith("item/") && /delta$/i.test(method)) this.#progress?.();
+    // This app-server serves one job. Child threads can show progress, but only
+    // the parent thread can change tool protections, transcript or turn state.
+    const child = typeof threadId === "string" && this.#thread !== undefined && threadId !== this.#thread;
+    if (method.startsWith("item/") && (child || /delta$/i.test(method))) this.#progress?.();
+    if (child) return;
     const handle = this.#notifications[method as keyof ServerNotifications] as ((p: unknown) => void) | undefined;
     handle?.(params);
   }
@@ -317,7 +320,7 @@ export class CodexDriver implements Driver {
 
   #item(table: ItemTable, item: ThreadItem, turnId: string) {
     if (this.#turn?.id !== turnId) return;
-    if (["commandExecution", "mcpToolCall", "dynamicToolCall", "collabAgentToolCall", "sleep"].includes(item.type)) {
+    if (["commandExecution", "mcpToolCall", "dynamicToolCall", "sleep"].includes(item.type)) {
       this.#progress?.({ id: item.id, running: table === itemStarted });
     } else this.#progress?.();
     const describe = table[item.type] as ((item: ThreadItem, dir: string) => Activity[]) | undefined;

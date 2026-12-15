@@ -355,6 +355,9 @@ class Run {
   readonly driver: Promise<Driver>;
   instance: Driver | undefined;
   readonly watch = new StallWatch();
+  // A successful write to a CLI does not confirm the model saw it. Keep the turn's
+  // messages across process replacements until the worker finishes the turn.
+  pending: string[] = [];
   recoveries = 0;
   stopping = false;
   waitingForExit = false;
@@ -658,12 +661,14 @@ export class Jobs {
       // wait on its driver while the old process closes. The job stays working throughout.
       const closing = this.#retire(id, run);
       const task = "Pitwall resumed this session after a stall. Check work already done before continuing the original task.";
-      this.#launch(job, task, session, run.recoveries + 1, closing);
+      this.#launch(job, withPending(task, run.pending), session, { pending: run.pending, recoveries: run.recoveries + 1, closing });
     }
   }
 
   async #deliver(id: JobId, text: string): Promise<void> {
     const run = this.#runs.get(id);
+    const pending = run?.pending ?? [];
+    pending.push(text);
     if (run) {
       try {
         const driver = await run.driver;
@@ -672,17 +677,24 @@ export class Jobs {
         await driver.send(text);
         return;
       } catch (error) {
-        if (this.#runs.get(id) !== run) throw error;
+        const current = this.#runs.get(id);
+        // A replacement already took these messages into its prompt. Do not send twice.
+        if (current?.pending === pending && current !== run) return;
+        if (current !== run) throw error;
         this.#log(`job ${id}: send failed, resuming the session instead: ${message(error)}`);
-        this.#retire(id, run);
       }
     }
+    const closing = run && this.#retire(id, run);
     const job = this.get(id);
     if (job.sessionId === undefined || !runningStates.includes(job.state)) throw closed(job);
-    this.#launch(job, text, job.sessionId, run?.recoveries);
+    const task = pending.length === 1 ? text : withPending("Pitwall resumed this session after a send failed.", pending);
+    this.#launch(job, task, job.sessionId, { pending, recoveries: run?.recoveries ?? 0, closing });
   }
 
-  #launch(job: Job, task: string, sessionId: string | undefined, recoveries = 0, closing?: Promise<boolean>): void {
+  #launch(job: Job, task: string, sessionId: string | undefined, continuation?: {
+    pending: string[]; recoveries: number; closing?: Promise<boolean>;
+  }): void {
+    const closing = continuation?.closing;
     const run = new Run(async (self) => {
       // Both drivers escalate to SIGKILL after ten seconds. Fail safely if exit still isn't confirmed.
       if (closing) {
@@ -695,7 +707,8 @@ export class Jobs {
       if (self.stopping) throw new Error("job stopped during recovery");
       return this.#start(self, job, task, sessionId);
     });
-    run.recoveries = recoveries;
+    run.recoveries = continuation?.recoveries ?? 0;
+    run.pending = continuation?.pending ?? [];
     this.#runs.set(job.id, run);
     run.driver.catch((error) => this.#failRun(job.id, run, `could not start the worker: ${message(error)}`));
   }
@@ -728,8 +741,10 @@ export class Jobs {
     try {
       for await (const event of driver.events) {
         if (this.#runs.get(id) !== run) continue;
-        if (event.type === "turn-end") run.watch.endTurn();
-        else if (event.type === "activity" && event.kind !== "usage") run.watch.progress();
+        if (event.type === "turn-end") {
+          run.pending = [];
+          run.watch.endTurn();
+        } else if (event.type === "activity" && event.kind !== "usage") run.watch.progress();
         this.#input(id, run, driver, event.type === "turn-end" ? { ...event, changes: await this.#changes(id) } : event);
       }
       if (this.#runs.get(id) === run) this.#input(id, run, driver, { type: "exited", changes: await this.#changes(id) });
@@ -844,6 +859,11 @@ export class Jobs {
     if (!worker) throw new Error(`unknown worker ${job.worker}`);
     return worker.tool;
   }
+}
+
+function withPending(task: string, pending: string[]): string {
+  if (!pending.length) return task;
+  return `${task}\n\nMessages from this turn you may not have seen, in order. Respect the latest instructions and avoid repeating completed actions.\n${pending.join("\n\n")}`;
 }
 
 function closed(job: Job): PitwallError {

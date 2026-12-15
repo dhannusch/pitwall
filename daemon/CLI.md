@@ -290,11 +290,11 @@ The tool waits 120 seconds by default. Set `askTimeoutSeconds` in `$PITWALL_HOME
 
 ### Stalled workers
 
-Every 15 seconds the daemon checks its own working jobs. Set `stallTimeoutSeconds` in `$PITWALL_HOME/config.json` to a positive whole number of seconds. The default is 600. Worker messages, streaming output and tool progress reset the timer. Usage reports alone do not. A known running tool gets at least an hour of silent time on the monotonic clock. Jobs waiting for input are exempt.
+Every 15 seconds the daemon checks its own working jobs. Set `stallTimeoutSeconds` in `$PITWALL_HOME/config.json` to a positive whole number of seconds. The default is 600. Worker messages, partial output, subagent activity and tool progress reset the timer. Usage reports alone do not. A running command or tool normally gets at least an hour of silence. Waiting for a subagent uses the regular timeout. Jobs waiting for input are exempt.
 
-When wall time gains at least a minute on the monotonic clock, the daemon checks for progress over the next 30 seconds. A silent worker without a running tool can then resume early.
+When wall time gains at least a minute on the monotonic clock, the daemon counts the gap toward the configured timeout, even during a tool call. Once the timeout is reached, the worker gets another 30 seconds to show progress.
 
-Pitwall records a note, closes the worker and resumes its session in the same job and folder. Check for partial work before repeating any external action. After two automatic resumes in one turn, another stall fails the job and sends the usual result. A missing session ID or an unconfirmed process exit also fails the job. Manual `stop` remains final.
+Pitwall records a note, closes the worker and resumes its session in the same job and folder. The resume prompt includes steers from the unfinished turn. A worker may have seen them before it stalled. Check for partial work before repeating any external action. After two automatic resumes in one turn, another stall fails the job and sends the usual result. A missing session ID or an unconfirmed process exit also fails the job. Manual `stop` remains final.
 
 ## Webhooks
 

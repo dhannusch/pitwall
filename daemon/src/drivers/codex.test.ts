@@ -249,6 +249,30 @@ describe("refusesLogin", () => {
 });
 
 describe("CodexDriver on edited recordings", () => {
+  it("counts parent deltas and child thread work without protecting the agent or ending the parent turn", async () => {
+    const path = rewrite("simple", (all) => {
+      const start = all.find((line) => line.method === "turn/started")!;
+      const { threadId, turn } = start.params as { threadId: string; turn: { id: string } };
+      const parent = { threadId, turnId: turn.id };
+      return [
+        ...all.slice(0, all.indexOf(start) + 1),
+        { method: "item/started", params: { ...parent, item: { type: "collabAgentToolCall", id: "agent" } } },
+        { method: "item/agentMessage/delta", params: { ...parent, delta: "partial" } },
+        { method: "item/started", params: { threadId: "child", item: { type: "commandExecution", id: "tool" } } },
+        { method: "item/agentMessage/delta", params: { threadId: "child", delta: "child" } },
+        { method: "turn/completed", params: { threadId: "child", turn: { id: "child-turn", status: "failed" } } },
+        all.find((line) => line.method === "turn/completed"),
+        { exit: 0 },
+      ];
+    });
+    const run = replay(path);
+    await run.start("test");
+    const seen = await run.rest();
+    expect(run.progress.mock.calls).toEqual([[], [], [], []]);
+    expect(seen.filter(turnEnd)).toMatchObject([{ outcome: "completed" }]);
+    expect(seen.some(tool(/./))).toBe(false);
+  });
+
   it("ignores a command exit that arrives after its turn completes", async () => {
     const path = rewrite("simple", (all) => {
       const index = all.findIndex((line) => line.method === "item/completed" && JSON.stringify(line).includes("commandExecution"));
