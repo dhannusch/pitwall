@@ -132,13 +132,13 @@ export function startLink({ store, home, dashboardUrl, followStore = false, onEr
     const watchdog = setInterval(() => {
       const now = performance.now();
       const wallNow = Date.now();
-      // Sleep can pause the monotonic clock. If both clocks advanced together,
-      // let the normal heartbeat check the socket.
+      // Sleep can pause the monotonic clock or advance both clocks together.
+      // Measure between ticks so a queued ACK cannot hide a long pause.
       const elapsed = now - mono;
       const skew = wallNow - wall - elapsed;
       wall = wallNow;
       mono = now;
-      if (Math.abs(skew) >= CLOCK_JUMP_MS) return drop();
+      if (Math.abs(skew) >= CLOCK_JUMP_MS || elapsed >= CLOCK_JUMP_MS) return drop();
 
       if (sentUpTo === undefined) {
         if (now - lastResponse >= CONNECT_TIMEOUT_MS) drop();

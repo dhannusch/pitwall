@@ -57,7 +57,7 @@ describe("link heartbeat", () => {
       const client = sends.mock.contexts.at(-1) as WebSocket;
       return { peer, client };
     };
-    return { ...(await accept()), link, accept };
+    return { ...(await accept()), link, accept, server };
   }
 
   it("backs off across repeated ACKs followed by immediate closes", async ({ onTestFinished }) => {
@@ -114,15 +114,25 @@ describe("link heartbeat", () => {
     expect(vi.getTimerCount()).toBe(0);
   });
 
-  it("probes the same socket when both clocks advance together", async ({ onTestFinished }) => {
-    const { peer, client } = await connected(onTestFinished);
+  it("replaces the socket on the first tick after both clocks jump despite a queued ACK", async ({ onTestFinished }) => {
+    const { peer, client, link, server } = await connected(onTestFinished);
     const gap = 22 * 60_000;
+    const now = performance.now.bind(performance);
     vi.setSystemTime(Date.now() + gap);
-    vi.spyOn(performance, "now").mockReturnValue(gap + 1000);
-    const ping = once(peer, "message");
+    vi.spyOn(performance, "now").mockImplementation(() => now() + gap);
+
+    // Deliver the pre-suspend ACK before the watchdog gets its first turn.
+    peer.send(JSON.stringify({ type: "ack", upTo: 1 }));
+    await link.acked(1);
+    const replacement = once(server, "connection");
     vi.advanceTimersByTime(1000);
-    expect(client.readyState).toBe(WebSocket.OPEN);
-    expect((await ping)[0].toString()).toBe("ping");
+    expect(client.readyState).not.toBe(WebSocket.OPEN);
+    vi.advanceTimersByTime(500);
+    const [next] = await replacement as [WebSocket];
+    next.send(JSON.stringify({ type: "ack", upTo: 1 }));
+    const received = once(next, "message");
+    const seq = link.enqueue({ type: "loadout.request", request: crypto.randomUUID() });
+    expect(JSON.parse((await received)[0].toString())).toMatchObject({ seq });
   });
 
   it("terminates an unresponsive socket and replays the unacked hello on a fresh one", async ({ onTestFinished }) => {
