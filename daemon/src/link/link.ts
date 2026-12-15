@@ -28,6 +28,7 @@ const CONNECT_TIMEOUT_MS = 10_000;
 const PING_AFTER_MS = 10_000;
 const PONG_TIMEOUT_MS = 10_000;
 const CLOCK_JUMP_MS = 10_000;
+const STABLE_AFTER_MS = 30_000;
 const IN_FLIGHT = 256;
 
 /** Full jitter: a random wait up to a cap that doubles with each failed attempt, to at most 10 s. */
@@ -114,6 +115,7 @@ export function startLink({ store, home, dashboardUrl, followStore = false, onEr
     let wall = Date.now();
     let mono = performance.now();
     let lastResponse = mono;
+    let firstAckAt: number | undefined;
     let pingAt: number | undefined;
     let sentUpTo: number | undefined;
 
@@ -130,13 +132,13 @@ export function startLink({ store, home, dashboardUrl, followStore = false, onEr
     const watchdog = setInterval(() => {
       const now = performance.now();
       const wallNow = Date.now();
-      // Sleep can pause the monotonic clock or advance both clocks together.
-      // Sample independently of messages queued before the pause.
+      // Sleep can pause the monotonic clock. If both clocks advanced together,
+      // let the normal heartbeat check the socket.
       const elapsed = now - mono;
       const skew = wallNow - wall - elapsed;
       wall = wallNow;
       mono = now;
-      if (Math.abs(skew) >= CLOCK_JUMP_MS || elapsed >= CLOCK_JUMP_MS) return drop();
+      if (Math.abs(skew) >= CLOCK_JUMP_MS) return drop();
 
       if (sentUpTo === undefined) {
         if (now - lastResponse >= CONNECT_TIMEOUT_MS) drop();
@@ -165,6 +167,7 @@ export function startLink({ store, home, dashboardUrl, followStore = false, onEr
     ws.onmessage = ({ data }) => {
       if (socket !== self) return;
       if (data === "pong" && pingAt !== undefined) {
+        attempt = 0;
         pingAt = undefined;
         lastResponse = performance.now();
         return;
@@ -182,7 +185,9 @@ export function startLink({ store, home, dashboardUrl, followStore = false, onEr
       if (message?.type !== "ack") return;
       lastResponse = performance.now();
       onAck(message.upTo);
-      if (sentUpTo === undefined) attempt = 0;
+      // An upgrade and initial ACK can succeed even in a tight reconnect loop.
+      firstAckAt ??= lastResponse;
+      if (lastResponse - firstAckAt >= STABLE_AFTER_MS) attempt = 0;
       sentUpTo = Math.max(sentUpTo ?? 0, ackedUpTo);
       flush();
     };
@@ -239,6 +244,7 @@ export function startLink({ store, home, dashboardUrl, followStore = false, onEr
       return new Promise((resolve, reject) => waiters.push({ seq, resolve, reject }));
     },
     close() {
+      if (closed) return;
       closed = true;
       clearTimeout(retry);
       clearInterval(sync);

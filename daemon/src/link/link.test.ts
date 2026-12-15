@@ -1,6 +1,6 @@
 import { createServer } from "node:http";
 import { once } from "node:events";
-import { WebSocketServer, type WebSocket } from "ws";
+import { WebSocketServer, WebSocket } from "ws";
 import { DaemonId } from "@pitwall/protocol";
 import { openLinkDb, writeCredentials } from "./db.ts";
 import { pair } from "./pair.ts";
@@ -37,11 +37,13 @@ describe("link heartbeat", () => {
     db.close();
 
     vi.useFakeTimers({ toFake: ["Date", "performance", "setInterval", "clearInterval", "setTimeout", "clearTimeout"] });
+    const sends = vi.spyOn(WebSocket.prototype, "send");
     const link = startLink({ store, home, dashboardUrl });
     cleanup(() => {
       link.close();
       for (const client of server.clients) client.terminate();
       server.close();
+      vi.restoreAllMocks();
       vi.useRealTimers();
       store.close();
       rmSync(home, { recursive: true, force: true });
@@ -51,11 +53,77 @@ describe("link heartbeat", () => {
       peer.send(JSON.stringify({ type: "ack", upTo: 0 }));
       const [hello] = await once(peer, "message");
       expect(JSON.parse(hello.toString())).toMatchObject({ type: "hello", seq: 1 });
-      return peer;
+      // The hello was sent by the daemon. Keep both ends to control close ordering.
+      const client = sends.mock.contexts.at(-1) as WebSocket;
+      return { peer, client };
     };
-    const peer = await accept();
-    return { peer, link, accept };
+    return { ...(await accept()), link, accept };
   }
+
+  it("backs off across repeated ACKs followed by immediate closes", async ({ onTestFinished }) => {
+    const { accept, peer, client } = await connected(onTestFinished);
+    vi.spyOn(Math, "random").mockReturnValue(0.5);
+    let connection = { peer, client };
+    async function reconnectAfter(delay: number) {
+      const closed = once(connection.client, "close");
+      connection.peer.close();
+      await closed;
+      const start = performance.now();
+      vi.advanceTimersToNextTimer();
+      expect(performance.now() - start).toBe(delay);
+      connection = await accept();
+    }
+    for (const delay of [250, 500, 1000, 2000]) await reconnectAfter(delay);
+
+    const ping = once(connection.peer, "message");
+    vi.advanceTimersByTime(10_000);
+    expect((await ping)[0].toString()).toBe("ping");
+    connection.peer.send("pong");
+    await reconnectAfter(250);
+
+    for (let i = 0; i < 4; i++) {
+      vi.advanceTimersByTime(8000);
+      const received = once(connection.client, "message");
+      connection.peer.send(JSON.stringify({ type: "ack", upTo: 0 }));
+      await received;
+    }
+    await reconnectAfter(250);
+  });
+
+  it("ignores a stale close after the replacement connects", async ({ onTestFinished }) => {
+    const { client, link, accept } = await connected(onTestFinished);
+    vi.spyOn(client, "terminate").mockImplementationOnce(() => {});
+    const replacement = accept();
+    vi.advanceTimersByTime(20_500);
+    const { peer } = await replacement;
+    const closed = once(client, "close");
+    client.terminate();
+    await closed;
+    const received = once(peer, "message");
+    const seq = link.enqueue({ type: "loadout.request", request: crypto.randomUUID() });
+    expect(JSON.parse((await received)[0].toString())).toMatchObject({ seq });
+  });
+
+  it("cancels a pending reconnect on shutdown", async ({ onTestFinished }) => {
+    const { peer, client, link } = await connected(onTestFinished);
+    const closed = once(client, "close");
+    peer.terminate();
+    await closed;
+    expect(vi.getTimerCount()).toBe(1);
+    link.close();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("probes the same socket when both clocks advance together", async ({ onTestFinished }) => {
+    const { peer, client } = await connected(onTestFinished);
+    const gap = 22 * 60_000;
+    vi.setSystemTime(Date.now() + gap);
+    vi.spyOn(performance, "now").mockReturnValue(gap + 1000);
+    const ping = once(peer, "message");
+    vi.advanceTimersByTime(1000);
+    expect(client.readyState).toBe(WebSocket.OPEN);
+    expect((await ping)[0].toString()).toBe("ping");
+  });
 
   it("terminates an unresponsive socket and replays the unacked hello on a fresh one", async ({ onTestFinished }) => {
     const { peer, accept } = await connected(onTestFinished);
