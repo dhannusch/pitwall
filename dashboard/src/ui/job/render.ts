@@ -33,7 +33,7 @@ export function renderJob(view: JobView, now = Date.now()): string {
   const running = active(job);
   const times = [...timeline, ...messages].map(e => e.at.getTime());
   const recent = recentClass(job, times.length ? new Date(Math.max(...times)) : undefined, now);
-  const lastAt = latest?.at;
+  const seen = activityHtml(job, latest?.at, now);
   let clock = "";
   if (times.length) {
     const first = Math.min(...times), last = Math.max(...times);
@@ -47,7 +47,7 @@ export function renderJob(view: JobView, now = Date.now()): string {
       ${job.result.diff ? `<details data-preserve="diff"><summary>View diff</summary><pre class="diff">${esc(job.result.diff)}</pre></details>` : ""}` : ""}</div>`);
   return `<section class="job-overview${recent}" data-recent-host data-state="${job.state}">
     <h1 class="job-title">${inlineCode(jobTitle(job))}</h1>
-    <p class="status-row">${badge(job)}<span>${worker ? workerName(worker) : esc(job.worker)}</span>${clock}<span>Hired by ${esc(job.requestedBy)}</span>${active(job) && lastAt ? `<span>${activityHtml(lastAt, now)}</span>` : ""}</p>
+    <p class="status-row">${badge(job)}<span>${worker ? workerName(worker) : esc(job.worker)}</span>${clock}<span>Hired by ${esc(job.requestedBy)}</span>${seen ? `<span>${seen}</span>` : ""}</p>
     <p class="connection tone-${daemon.connected ? "ok" : "warn"}"><span class="led"></span><strong>${daemon.revoked ? "Revoked" : daemon.connected ? "Connected" : "Offline"}</strong> · ${esc(daemon.name)}</p></section>
     <section class="job-card">
     ${job.untracked ? `<p class="notice">Started outside Pitwall. ${job.dismissed ? "Dismissed from job lists." : "Dismiss hides this session from job lists."}</p>

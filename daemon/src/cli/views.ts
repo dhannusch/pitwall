@@ -10,6 +10,7 @@ export function jobView(job: Job, { branch, activity, diff }: { branch?: string;
   return {
     job_id: job.id,
     state: job.state,
+    silent_seconds: job.silentSinceMs === undefined ? undefined : Math.max(0, Math.floor((Date.now() - job.silentSinceMs) / 1000)),
     worker: job.worker,
     // Always present: the hiring agent's title, or one derived from the task for jobs without one.
     title: jobTitle(job),

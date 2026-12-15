@@ -96,6 +96,7 @@ let store: Store;
 let drivers: FakeDriver[];
 let logins: [Tool, TurnLogin][];
 let jobs: Jobs;
+let stallTimeoutSeconds: number | undefined;
 
 const git = (cwd: string, ...args: string[]) =>
   execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false", ...args], {
@@ -115,10 +116,11 @@ async function setup() {
   store = Store.open(join(root, "store.db"));
   drivers = [];
   logins = [];
+  stallTimeoutSeconds = undefined;
   jobs = new Jobs({
     store,
     jobsDir: join(root, "jobs"),
-    config: () => ({ roots: [join(root, "repos")] }),
+    config: () => ({ roots: [join(root, "repos")], stallTimeoutSeconds }),
     drivers: (tool, { writableRoots }) => {
       const driver = new FakeDriver(tool, writableRoots);
       drivers.push(driver);
@@ -197,6 +199,104 @@ describe("stall recovery", () => {
     expect(store.listMessages(job.id)).toMatchObject([{ kind: "note", body: expect.stringContaining("attempt 1") }]);
     lastDriver().emit({ type: "turn-end", outcome: "completed", text: "finished" });
     expect((await jobs.settled(job.id)).state).toBe("completed");
+  });
+
+  const steer = (job: Job, text: string) => jobs.reply({ op: "reply", job: job.id, text, messageId: text, agent: "owner", wait: false });
+
+  it("does not probe a recently active worker and cancels a probe on partial output during send", async () => {
+    const { job, driver } = await started();
+    vi.advanceTimersByTime(119_000);
+    await steer(job, "early");
+    vi.advanceTimersByTime(106_000);
+    expect(driver.closed).toBe(false);
+    vi.spyOn(driver, "send").mockImplementationOnce(async () => driver.started!.progress!());
+    await steer(job, "later");
+    vi.advanceTimersByTime(105_000);
+    expect(driver.closed).toBe(false);
+    expect(jobs.get(job.id).silentSinceMs).toBeUndefined();
+  });
+
+  it("resumes after 90 seconds without progress and carries each steer once without extending the probe", async () => {
+    const { job, driver } = await started();
+    vi.advanceTimersByTime(120_000);
+    await steer(job, "STEER-A");
+    vi.advanceTimersByTime(75_000);
+    driver.emit({ type: "activity", kind: "usage", at: now, line: "tokens" });
+    await until(() => jobs.lastActivity(job.id)?.line, (line) => line === "tokens", "usage");
+    await steer(job, "STEER-B");
+    expect(driver.closed).toBe(false);
+    vi.advanceTimersByTime(15_000);
+    await until(() => drivers.length, (n) => n === 2, "probe recovery");
+    await steer(job, "STEER-A");
+    expect(driver.sent).toEqual(["STEER-A", "STEER-B"]);
+    expect(lastDriver().started?.sessionId).toBe(job.sessionId);
+    expect(lastDriver().started?.task.match(/STEER-./g)).toEqual(["STEER-A", "STEER-B"]);
+    expect(lastDriver().sent).toEqual([]);
+    expect(jobs.lastActivity(job.id)?.line).toContain("90s after a steer");
+    expect(jobs.get(job.id).silentSinceMs).toBeUndefined();
+  });
+
+  it("starts a fresh window when answering an input wait, then probes a silent working session", async () => {
+    const { job, driver } = await started({ worker: "claude" });
+    jobs.requireInput(job.id);
+    vi.advanceTimersByTime(900_000);
+    await steer(job, "answer");
+    vi.advanceTimersByTime(120_000);
+    expect(driver.closed).toBe(false);
+    await jobs.answerInput(job.id, "follow-up");
+    vi.advanceTimersByTime(90_000);
+    await until(() => drivers.length, (n) => n === 2, "reply recovery");
+    expect(lastDriver().started?.task).toContain("answer\n\nfollow-up");
+    expect(lastDriver().sent).toEqual([]);
+  });
+
+  const status = (job?: string) => answer(jobs, JSON.stringify({ op: "status", job }), new AbortController().signal,
+    () => {}, new Roots(pitwallPaths({ PITWALL_HOME: root }), store));
+
+  it.each(["claude", "codex"] as const)("keeps a quiet %s tool running through a steer without reporting silence", async (worker) => {
+    const { job, driver } = await started({ worker });
+    const progress = driver.started!.progress!;
+    vi.advanceTimersByTime(120_000);
+    await steer(job, "before build");
+    progress({ id: "build", running: true });
+    vi.advanceTimersByTime(150_000);
+    expect(jobs.get(job.id).silentSinceMs).toBeUndefined();
+    expect(JSON.stringify(await status(job.id))).not.toContain("silent_seconds");
+    await steer(job, "during build");
+    vi.advanceTimersByTime(600_000);
+    expect(driver.closed).toBe(false);
+    expect(driver.sent).toEqual(["before build", "during build"]);
+    expect(JSON.stringify(await status())).not.toContain("silent_seconds");
+    progress({ id: "build", running: false });
+    vi.advanceTimersByTime(120_000);
+    expect(await status(job.id)).toMatchObject({ result: { silent_seconds: 120 } });
+    expect(drivers).toHaveLength(1);
+  });
+
+  it.each([180, 1200])("honors a configured %is timeout after a steer", async (seconds) => {
+    stallTimeoutSeconds = seconds;
+    const { job, driver } = await started();
+    vi.advanceTimersByTime(120_000);
+    await steer(job, "check");
+    vi.advanceTimersByTime(seconds * 1000 - 120_000 - 15_000);
+    expect(driver.closed).toBe(false);
+    vi.advanceTimersByTime(15_000);
+    await until(() => drivers.length, (n) => n === 2, "configured timeout");
+    expect(jobs.lastActivity(job.id)?.line).toContain(`no activity for ${seconds}s`);
+  });
+
+  it("shows silence in both status views until the worker makes progress", async () => {
+    const { job, driver } = await started();
+    vi.advanceTimersByTime(119_000);
+    expect(JSON.stringify(await status())).not.toContain("silent_seconds");
+    vi.advanceTimersByTime(1_000);
+    await steer(job, "check");
+    expect(await status(job.id)).toMatchObject({ result: { silent_seconds: 120 } });
+    vi.advanceTimersByTime(15_000);
+    expect(await status()).toMatchObject({ result: { jobs: [{ silent_seconds: 135 }] } });
+    driver.started!.progress!();
+    vi.advanceTimersByTime(15_000);
+    expect(JSON.stringify(await status(job.id))).not.toContain("silent_seconds");
   });
 
   it("carries steers across both retries once per message ID and clears them on completion", async () => {
@@ -279,6 +379,10 @@ describe("stall recovery", () => {
     const progress = driver.started!.progress!;
     progress({ id: "wait", running: true, waitFor: ["foreground"] });
     for (let i = 0; i < 10; i++) {
+      if (i === 2) {
+        expect(jobs.get(job.id).silentSinceMs).toBeUndefined();
+        await steer(job, "while waiting");
+      }
       progress({ child: "background" });
       driver.emit({ type: "activity", child: "background", kind: "tool", line: `step ${i}`, at: now });
       await until(() => jobs.lastActivity(job.id)?.line, (line) => line === `step ${i}`, "child transcript");
@@ -366,7 +470,7 @@ describe("stall recovery", () => {
     expect(drivers).toHaveLength(1);
   });
 
-  it("fails after two resumes and sends the normal result webhook", async () => {
+  it.each(["timeout", "probe"])("fails on a third stall by %s and sends the normal result webhook", async (cause) => {
     const paths = pitwallPaths({ PITWALL_HOME: root });
     const send = vi.spyOn(globalThis, "fetch").mockImplementation(async () => new Response("ok"));
     const bridge = new Bridge(store, paths, jobs, () => {});
@@ -374,7 +478,13 @@ describe("stall recovery", () => {
       const { job } = await started();
       await resume(1);
       const last = await resume(2);
-      vi.advanceTimersByTime(600_000);
+      if (cause === "probe") {
+        vi.advanceTimersByTime(120_000);
+        await steer(job, "last try");
+        vi.advanceTimersByTime(90_000);
+      } else {
+        vi.advanceTimersByTime(600_000);
+      }
       expect(last.closed).toBe(true);
       expect(drivers).toHaveLength(3);
       expect(jobs.get(job.id)).toMatchObject({ state: "failed", result: { summary: expect.stringContaining("limit of 2") } });

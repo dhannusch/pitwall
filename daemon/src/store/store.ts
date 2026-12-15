@@ -11,7 +11,7 @@ export type NewJob = Omit<Job, "state">;
 export type StoreNotice = Extract<DaemonMessage, { type: "loadout.status" | "loadout.request" | "loadout.resolved" | "login.flow" | "integration.update" | "remote.result" | "publish.result" }> extends infer M
   ? M extends unknown ? Omit<M, "seq"> : never
   : never;
-export type JobChange = { move?: JobMove; sessionId?: string; result?: JobResult; pr?: JobPr; dismissed?: true; generatedTitle?: string };
+export type JobChange = { silentSinceMs?: number; move?: JobMove; sessionId?: string; result?: JobResult; pr?: JobPr; dismissed?: true; generatedTitle?: string };
 
 export class UnknownJob extends Error {
   readonly job: JobId;
@@ -210,6 +210,7 @@ export class Store {
       const next: Job = {
         ...job,
         state: change.move === undefined ? job.state : applyMove(job, change.move),
+        silentSinceMs: change.move ? undefined : "silentSinceMs" in change ? change.silentSinceMs : job.silentSinceMs,
         sessionId: change.sessionId ?? job.sessionId,
         result: change.result ?? job.result,
         pr: change.pr ?? job.pr,

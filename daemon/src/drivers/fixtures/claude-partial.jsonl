@@ -1,3 +1,4 @@
+{"type":"user","message":{"content":[{"type":"text","text":"steer"}]}}
 {"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"thinking_delta","thinking":"partial"}}}
 {"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"input_json_delta","partial_json":"{"}}}
 {"type":"assistant","message":{"content":[{"type":"tool_use","name":"Agent","id":"agent","input":{}},{"type":"tool_use","name":"Task","id":"task","input":{"run_in_background":true}}]}}

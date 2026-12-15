@@ -32,36 +32,45 @@ function timing(state: FloorState, job: Job, now: number): Clock {
 export const clockHtml = (clock: Clock, now: number, attrs = "") =>
   `<span class="time"${attrs} title="${clock.label}"${clock.since === null ? "" : ` data-since="${clock.since}" data-now="${now}"`}>${clock.value}</span>`;
 
-/** "active 10s ago" for an active job, from its last recorded activity. It ages in the browser. */
-export const activityHtml = (lastAt: Date, now: number) =>
-  `<span class="activity" data-last="${lastAt.getTime()}" data-now="${now}">active ${ago((now - lastAt.getTime()) / 1000)}</span>`;
+type ActivityJob = Pick<Job, "state" | "silentSinceMs">;
+
+// Transcript timestamps include incoming steers and miss partial output. Prefer the daemon's watch.
+export function activityHtml(job: ActivityJob, lastAt: Date | undefined, now: number): string {
+  if (!active(job)) return "";
+  const since = job.silentSinceMs;
+  if (job.state === "working" && since !== undefined) {
+    return `<span class="activity tone-warn">Silent for <span data-since="${since}" data-now="${now}">${elapsed((now - since) / 1000)}</span></span>`;
+  }
+  return lastAt ? `<span class="activity" data-last="${lastAt.getTime()}" data-now="${now}">active ${ago((now - lastAt.getTime()) / 1000)}</span>` : "";
+}
 
 /** Recent activity makes a Working light pulse. The page toggles `recent` as the activity ages. */
-export const recentClass = (job: { state: string }, lastAt: Date | undefined, now: number) =>
-  active(job) && lastAt && now - lastAt.getTime() < RECENT_ACTIVITY_MS ? " recent" : "";
+export const recentClass = (job: ActivityJob, lastAt: Date | undefined, now: number) =>
+  job.silentSinceMs === undefined && active(job) && lastAt && now - lastAt.getTime() < RECENT_ACTIVITY_MS ? " recent" : "";
 
 function row(state: FloorState, job: Job, now: number): string {
   const worker = state.workers.find(w => w.daemon === job.daemon && w.id === job.worker);
   const line = !active(job) ? job.result?.summary || states[job.state].line : signal(state, job)?.line || states[job.state].line;
   const clock = timing(state, job, now);
   const lastAt = signal(state, job)?.lastAt;
-  const seen = active(job) && lastAt ? `${activityHtml(lastAt, now)} · ` : "";
+  const seen = activityHtml(job, lastAt, now);
   return `<button type="button" class="job${recentClass(job, lastAt, now)}" data-recent-host data-job="${esc(job.id)}" data-state="${job.state}" data-key="${key(job)}" data-tool="${worker?.tool ?? "unknown"}" aria-pressed="false">
     ${worker ? `<img class="job-icon" src="${logos[worker.tool]}" alt="${workerName(worker)}" width="28" height="28">` : '<span class="job-icon" aria-hidden="true">?</span>'}
-    <span class="job-text"><span class="job-title">${inlineCode(jobTitle(job))}</span><span class="meta">${esc(job.requestedBy)} · ${job.untracked ? "Outside Pitwall · " : ""}${seen}${inlineCode(line, 160)}</span></span>
+    <span class="job-text"><span class="job-title">${inlineCode(jobTitle(job))}</span><span class="meta">${esc(job.requestedBy)} · ${job.untracked ? "Outside Pitwall · " : ""}${seen ? `${seen} · ` : ""}${inlineCode(line, 160)}</span></span>
     <span class="job-state">${badge(job)}${clockHtml(clock, now)}</span><span class="chevron">${chevron}</span></button>`;
 }
 
 function detail(state: FloorState, job: Job, now: number): string {
   const worker = state.workers.find(w => w.daemon === job.daemon && w.id === job.worker);
   const activity = signal(state, job);
+  const seen = activityHtml(job, activity?.lastAt, now);
   const clock = timing(state, job, now);
   return `<div data-detail="${key(job)}" data-recent-host class="${recentClass(job, activity?.lastAt, now).trim()}" hidden><div class="inspector-head"><button type="button" class="back" data-back>‹ All jobs</button><h2>Job details</h2><span class="job-id">${esc(short(job.id, 24))}</span></div>
     <div class="detail-body"><h3 class="detail-title">${inlineCode(jobTitle(job))}</h3>
     <p class="status-row">${badge(job)}<span>${worker ? workerName(worker) : esc(job.worker)}</span>${clockHtml(clock, now)}<span>Hired by ${esc(job.requestedBy)}</span>${job.untracked ? "<span>Outside Pitwall</span>" : ""}</p>
     ${job.state === "input-required" ? '<div class="question"><strong>Waiting for the hiring agent</strong><p>The worker needs an answer before continuing.</p></div>' : ""}
     <h4>${active(job) ? "Latest activity" : "Result"}</h4><p class="latest">${inlineCode(!active(job) ? job.result?.summary || states[job.state].line : activity?.line || states[job.state].line)}</p>
-    ${activity ? `<p class="detail-meta">Last activity <time datetime="${activity.lastAt.toISOString()}" data-local>${esc(activity.lastAt.toUTCString())}</time>${active(job) ? ` · ${activityHtml(activity.lastAt, now)}` : ""}</p>` : ""}
+    ${activity ? `<p class="detail-meta">Last activity <time datetime="${activity.lastAt.toISOString()}" data-local>${esc(activity.lastAt.toUTCString())}</time>${seen ? ` · ${seen}` : ""}</p>` : seen}
     ${prLink(job)}
     ${renderPrompt(job.task, `floor:${job.daemon}:${job.id}`, "h4")}
     ${renderDetails([["Job", job.id], ["Folder", job.dir], ["Branch", job.result?.branch], ["Session", job.sessionId], ["Handed off from", job.parent]], `floor:${job.daemon}:${job.id}`)}</div>

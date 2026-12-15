@@ -296,10 +296,10 @@ export class ClaudeDriver implements Driver {
         this.#progress?.();
         continue;
       }
-      const content = ToolMessage.safeParse(raw).data?.message.content;
-      if (content) {
-        this.#progress?.();
-        for (const block of content) {
+      const message = ToolMessage.safeParse(raw).data;
+      if (message) {
+        if (message.type === "assistant") this.#progress?.();
+        for (const block of message.message.content) {
           const tool = ToolBlock.safeParse(block).data;
           if (tool?.type === "tool_use") {
             if (tool.name === "Task" || tool.name === "Agent") {

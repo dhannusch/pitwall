@@ -258,6 +258,7 @@ describe("CodexDriver on edited recordings", () => {
       const wait = { type: "collabAgentToolCall", id: "wait", tool: "wait", receiverThreadIds: ["child"] };
       return [
         ...all.slice(0, all.indexOf(start) + 1),
+        { method: "item/completed", params: { ...parent, item: { type: "userMessage", id: "steer" } } },
         { method: "item/started", params: { ...parent, item: { type: "collabAgentToolCall", id: "agent", tool: "spawnAgent" } } },
         { method: "item/agentMessage/delta", params: { ...parent, delta: "partial" } },
         { method: "item/started", params: { threadId: "child", item: { type: "commandExecution", id: "tool" } } },
