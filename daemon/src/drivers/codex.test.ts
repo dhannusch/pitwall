@@ -1,8 +1,9 @@
+import { spawnSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CodexDriver, refusesLogin, threadParams } from "./codex.ts";
 import type { DriverEvent, JobSetup } from "./driver.ts";
 
@@ -37,8 +38,9 @@ function replay(path: string) {
     for (let next = await events.next(); !next.done; next = await events.next()) seen.push(next.value);
     return seen;
   };
-  const start = (task: string, sessionId?: string, setup?: JobSetup) => driver.start({ task, dir, sessionId, mcpServers: [], setup });
-  return { driver, until, ended, rest, start };
+  const progress = vi.fn();
+  const start = (task: string, sessionId?: string, setup?: JobSetup) => driver.start({ task, dir, sessionId, mcpServers: [], setup, progress });
+  return { driver, until, ended, rest, start, progress };
 }
 
 function rewrite(name: string, edit: (lines: Record<string, unknown>[]) => unknown[]) {
@@ -105,6 +107,9 @@ describe("CodexDriver on recorded app-server output", () => {
     await run.start("Create hello.js and test.js, then run node test.js.");
     const seen = await run.until(turnEnd);
 
+    const tools = run.progress.mock.calls.flat();
+    expect(tools.map((tool) => tool.running)).toEqual([true, false, true, false]);
+    expect(tools[0].id).toBe(tools[1].id);
     expect(run.driver.sessionId).toBe("01a22e58-a9b4-7f23-a926-a62bff2837f2");
     expect(lines(seen)).toEqual([
       "message thread 01a22e58-a9b4-7f23-a926-a62bff2837f2 model=gpt-6.1-sol effort=low",
@@ -245,6 +250,37 @@ describe("refusesLogin", () => {
 });
 
 describe("CodexDriver on edited recordings", () => {
+  it("counts parent deltas and child thread work without protecting the agent or ending the parent turn", async () => {
+    const path = rewrite("simple", (all) => {
+      const start = all.find((line) => line.method === "turn/started")!;
+      const { threadId, turn } = start.params as { threadId: string; turn: { id: string } };
+      const parent = { threadId, turnId: turn.id };
+      const wait = { type: "collabAgentToolCall", id: "wait", tool: "wait", receiverThreadIds: ["child"] };
+      return [
+        ...all.slice(0, all.indexOf(start) + 1),
+        { method: "item/started", params: { ...parent, item: { type: "collabAgentToolCall", id: "agent", tool: "spawnAgent" } } },
+        { method: "item/agentMessage/delta", params: { ...parent, delta: "partial" } },
+        { method: "item/started", params: { threadId: "child", item: { type: "commandExecution", id: "tool" } } },
+        { method: "item/started", params: { ...parent, item: wait } },
+        { method: "item/completed", params: { ...parent, item: { type: "subAgentActivity", agentThreadId: "other" } } },
+        { method: "item/agentMessage/delta", params: { threadId: "child", delta: "child" } },
+        { method: "item/completed", params: { ...parent, item: wait } },
+        { method: "turn/completed", params: { threadId: "child", turn: { id: "child-turn", status: "failed" } } },
+        all.find((line) => line.method === "turn/completed"),
+        { exit: 0 },
+      ];
+    });
+    const run = replay(path);
+    await run.start("test");
+    const seen = await run.rest();
+    expect(run.progress.mock.calls).toEqual([
+      [], [], [{ child: "child" }], [{ id: "wait", running: true, waitFor: ["child"] }],
+      [{ child: "other" }], [{ child: "child" }], [{ id: "wait", running: false, waitFor: ["child"] }],
+    ]);
+    expect(seen.filter(turnEnd)).toMatchObject([{ outcome: "completed" }]);
+    expect(seen.some(tool(/./))).toBe(false);
+  });
+
   it("ignores a command exit that arrives after its turn completes", async () => {
     const path = rewrite("simple", (all) => {
       const index = all.findIndex((line) => line.method === "item/completed" && JSON.stringify(line).includes("commandExecution"));
@@ -309,6 +345,34 @@ describe("CodexDriver on edited recordings", () => {
 
 
 describe("unresponsive app-server requests", () => {
+  it.skipIf(process.platform === "win32")("kills a grandchild with no inherited pipes when the leader exits on EOF", async () => {
+    const server = join(dir, "server.mjs");
+    writeFileSync(server, `
+      import { spawn } from "node:child_process";
+      import { writeFileSync } from "node:fs";
+      const child = spawn(process.execPath, ["-e", "setTimeout(() => {}, 30000)"], { stdio: "ignore" });
+      writeFileSync("child.pid", String(child.pid));
+      child.unref();
+      await import(${JSON.stringify(join(fixtures, "replay.ts"))});
+    `);
+    const driver = new CodexDriver({ command: [process.execPath, server, fixture("simple"), dir] });
+    await driver.start({ task: "test", dir, mcpServers: [] });
+    const pid = Number(readFileSync(join(dir, "child.pid"), "utf8"));
+    const alive = () => {
+      // A zombie can remain until the host reaps it, but cannot run or write files.
+      const ps = spawnSync("ps", ["-p", String(pid), "-o", "stat="], { encoding: "utf8" });
+      if (ps.error) throw ps.error;
+      return ps.status === 0 && !ps.stdout.trim().startsWith("Z");
+    };
+    try {
+      expect(alive()).toBe(true);
+      await driver.close();
+      await vi.waitFor(() => expect(alive()).toBe(false));
+    } finally {
+      if (alive()) process.kill(pid, "SIGKILL");
+    }
+  });
+
   it("bounds startup when the installed process does not answer", async () => {
     const stalled = join(dir, "stalled.mjs");
     writeFileSync(stalled, "process.stdin.resume(); process.on('SIGTERM', () => {}); setInterval(() => {}, 1000);\n");

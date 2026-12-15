@@ -48,6 +48,14 @@ describe("allowedDir", () => {
 });
 
 describe("loadConfig", () => {
+  it("accepts a positive stall timeout in seconds", () => {
+    const path = join(dir, "config.json");
+    writeFileSync(path, JSON.stringify({ stallTimeoutSeconds: 120 }));
+    expect(loadConfig(path).stallTimeoutSeconds).toBe(120);
+    writeFileSync(path, JSON.stringify({ stallTimeoutSeconds: 0 }));
+    expect(() => loadConfig(path)).toThrow(expect.objectContaining({ code: "bad_config" }));
+  });
+
   it("has no roots when the file is missing", () => {
     expect(loadConfig(join(dir, "config.json"))).toEqual({ roots: [] });
   });

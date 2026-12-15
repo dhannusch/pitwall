@@ -85,6 +85,9 @@ export type McpToolCallResult = { content: JsonValue[]; structuredContent: JsonV
 
 export type ThreadItem =
   | { type: "agentMessage"; id: string; text: string }
+  // Additional fields from codex-cli 0.177.4 app-server generate-ts.
+  | { type: "collabAgentToolCall"; id: string; tool: string; receiverThreadIds: string[] }
+  | { type: "subAgentActivity"; id: string; agentThreadId: string }
   | { type: "commandExecution"; id: string; command: string; exitCode: number | null }
   | { type: "fileChange"; id: string; changes: FileUpdateChange[] }
   | {
@@ -104,8 +107,6 @@ export type ThreadItem =
         | "plan"
         | "reasoning"
         | "dynamicToolCall"
-        | "collabAgentToolCall"
-        | "subAgentActivity"
         | "webSearch"
         | "imageView"
         | "sleep"

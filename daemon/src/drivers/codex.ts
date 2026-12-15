@@ -141,6 +141,7 @@ export class CodexDriver implements Driver {
   #thread: string | undefined;
   #turn: { id: string; text: string } | undefined;
   #endedTurn: string | undefined;
+  #progress: DriverStart["progress"];
 
   constructor({ command = ["codex"], requestTimeoutMs = 30000, closeGraceMs = CLOSE_GRACE_MS }: CodexDriverOptions = {}) {
     this.#command = command;
@@ -152,11 +153,21 @@ export class CodexDriver implements Driver {
     return this.#thread;
   }
 
-  async start({ task, dir, sessionId, mcpServers, setup }: DriverStart): Promise<void> {
+  async start({ task, dir, sessionId, mcpServers, setup, progress }: DriverStart): Promise<void> {
+    this.#progress = progress;
     this.#dir = dir;
     const [bin = "codex", ...prefix] = this.#command;
     const proc = spawn(bin, [...prefix, "app-server"], { cwd: dir, env: workerEnv(process.env, []), stdio: "pipe", detached: process.platform !== "win32" });
     this.#proc = proc;
+    // EOF can end the leader before either shutdown timer fires. A tool with
+    // independent stdio would otherwise outlive even the process close event.
+    if (process.platform !== "win32" && proc.pid !== undefined) {
+      const group = -proc.pid;
+      proc.once("exit", () => {
+        try { process.kill(group, "SIGKILL"); }
+        catch { /* The process group may already be empty. */ }
+      });
+    }
     this.#exited = new Promise((resolve) => {
       proc.on("error", (error) => resolve(this.#finish(`could not run codex: ${error.message}`)));
       proc.on("close", (code, signal) => resolve(this.#finish(`codex app-server exited (${code ?? signal})`)));
@@ -293,7 +304,14 @@ export class CodexDriver implements Driver {
 
   #onNotification({ method, params }: JsonRpcNotification) {
     const threadId = (params as { threadId?: unknown } | undefined)?.threadId;
-    if (typeof threadId === "string" && this.#thread !== undefined && threadId !== this.#thread) return;
+    // This app-server serves one job. Child threads can show progress, but only
+    // the parent thread can change tool protections, transcript or turn state.
+    const child = typeof threadId === "string" && this.#thread !== undefined && threadId !== this.#thread;
+    if (child) {
+      if (method.startsWith("item/")) this.#progress?.({ child: threadId });
+      return;
+    }
+    if (method.startsWith("item/") && /delta$/i.test(method)) this.#progress?.();
     const handle = this.#notifications[method as keyof ServerNotifications] as ((p: unknown) => void) | undefined;
     handle?.(params);
   }
@@ -314,6 +332,16 @@ export class CodexDriver implements Driver {
 
   #item(table: ItemTable, item: ThreadItem, turnId: string) {
     if (this.#turn?.id !== turnId) return;
+    if (item.type === "subAgentActivity") {
+      if (typeof item.agentThreadId === "string") this.#progress?.({ child: item.agentThreadId });
+      return;
+    }
+    if (item.type === "collabAgentToolCall" && item.tool === "wait") {
+      const waitFor = Array.isArray(item.receiverThreadIds) ? item.receiverThreadIds : [];
+      this.#progress?.({ id: item.id, running: table === itemStarted, waitFor });
+    } else if (["commandExecution", "mcpToolCall", "dynamicToolCall", "sleep"].includes(item.type)) {
+      this.#progress?.({ id: item.id, running: table === itemStarted });
+    } else this.#progress?.();
     const describe = table[item.type] as ((item: ThreadItem, dir: string) => Activity[]) | undefined;
     for (const [kind, line] of describe?.(item, this.#dir) ?? []) this.#activity(kind, line);
   }

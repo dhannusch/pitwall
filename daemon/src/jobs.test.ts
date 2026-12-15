@@ -4,8 +4,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Readable } from "node:stream";
 import { setTimeout as sleep } from "node:timers/promises";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { AgentId, EventId, JobId, WorkerId, type Job, type Worker } from "@pitwall/protocol";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { AgentId, EventId, JobId, WebhookNotice, WorkerId, type Job, type Worker } from "@pitwall/protocol";
 import type { Driver, DriverEvent, DriverStart } from "./drivers/driver.ts";
 import { publishGuidance } from "./guidance.ts";
 import { Jobs, pickWorker, type Tool, type TurnLogin } from "./jobs.ts";
@@ -15,6 +15,7 @@ import { Bridge } from "./bridge/bridge.ts";
 import { answer } from "./daemon.ts";
 import { PitwallError, type RequestOf } from "./cli/wire.ts";
 import { Store } from "./store/store.ts";
+import { StallWatch } from "./stall.ts";
 
 const now = new Date("2026-12-01T12:00:00.000Z");
 const later = new Date("2026-12-01T14:00:00.000Z");
@@ -131,6 +132,7 @@ async function setup() {
 }
 
 async function teardown() {
+  await jobs.close();
   for (const driver of drivers) await driver.close();
   await sleep(20);
   store.close();
@@ -170,6 +172,224 @@ async function started(over: Partial<RequestOf<"run">> = {}): Promise<{ job: Job
   await working(job.id);
   return { job: jobs.get(job.id), driver: lastDriver() };
 }
+
+describe("stall recovery", () => {
+  beforeEach(() => { vi.useFakeTimers({ toFake: ["Date", "performance", "setInterval", "clearInterval"] }); });
+  afterEach(() => { vi.restoreAllMocks(); vi.useRealTimers(); });
+  withJobs();
+
+  const resume = async (attempt: number) => {
+    vi.advanceTimersByTime(600_000);
+    await until(() => drivers.length, (n) => n === attempt + 1, "replacement driver");
+    return lastDriver();
+  };
+
+  it.each(["claude", "codex"] as const)("resumes a silent %s session without closing the job", async (worker) => {
+    const { job, driver } = await started({ worker });
+    vi.advanceTimersByTime(585_000);
+    expect(driver.closed).toBe(false);
+    vi.advanceTimersByTime(15_000);
+    expect(driver.closed).toBe(true);
+    expect(jobs.get(job.id).state).toBe("working");
+    await until(() => drivers.length, (n) => n === 2, "resume");
+    expect(lastDriver().started).toMatchObject({ dir: job.dir, sessionId: job.sessionId, task: expect.stringContaining("stall") });
+    expect(store.listEvents(job.id)).toMatchObject([{ line: expect.stringContaining("no activity for 600s") }]);
+    expect(store.listMessages(job.id)).toMatchObject([{ kind: "note", body: expect.stringContaining("attempt 1") }]);
+    lastDriver().emit({ type: "turn-end", outcome: "completed", text: "finished" });
+    expect((await jobs.settled(job.id)).state).toBe("completed");
+  });
+
+  it("carries steers across both retries once per message ID and clears them on completion", async () => {
+    const { job } = await started();
+    const steer = (text: string) => jobs.reply({ op: "reply", job: job.id, text, messageId: text, agent: "owner", wait: false });
+    vi.advanceTimersByTime(300_000);
+    await steer("STEER-XYZ");
+    await steer("STEER-XYZ");
+    vi.advanceTimersByTime(300_000);
+    await until(() => drivers.length, (n) => n === 2, "first resume");
+    await steer("STEER-XYZ");
+    expect(lastDriver().started?.task?.match(/STEER-XYZ/g)).toHaveLength(1);
+    expect(lastDriver().sent).toEqual([]);
+    await steer("SECOND");
+    const second = await resume(2);
+    expect(second.started?.task).toMatch(/STEER-XYZ\s+SECOND/);
+    expect(store.listMessages(job.id).filter((m) => m.kind === "steer")).toHaveLength(2);
+    second.emit({ type: "turn-end", outcome: "completed", text: "done" });
+    await jobs.settled(job.id);
+    await steer("NEXT");
+    const next = await resume(3);
+    expect(next.started?.task).toContain("NEXT");
+    expect(next.started?.task).not.toMatch(/STEER-XYZ|SECOND/);
+    expect(jobs.lastActivity(job.id)?.line).toContain("attempt 1");
+  });
+
+  it("keeps an in-flight steer when close rejects the send and queues a reply during recovery", async () => {
+    const { job, driver } = await started();
+    let rejectSend = () => {};
+    let finishClose = () => {};
+    const sending = new Promise<void>((_, reject) => { rejectSend = () => reject(new Error("worker exited")); });
+    const closing = new Promise<void>((resolve) => { finishClose = resolve; });
+    const send = vi.spyOn(driver, "send").mockReturnValueOnce(sending);
+    vi.spyOn(driver, "close").mockReturnValueOnce(closing);
+    const steer = (text: string) => jobs.reply({ op: "reply", job: job.id, text, messageId: text, agent: "owner", wait: false });
+    const before = steer("pending");
+    await until(() => send.mock.calls.length, Boolean, "pending send");
+    vi.advanceTimersByTime(600_000);
+    const during = steer("during");
+    rejectSend();
+    finishClose();
+    await Promise.all([before, during]);
+    await steer("pending");
+    await steer("during");
+    expect(lastDriver().started?.task).toContain("pending");
+    expect(lastDriver().started?.task).not.toContain("during");
+    expect(lastDriver().sent).toEqual(["during"]);
+    expect(drivers).toHaveLength(2);
+  });
+
+  it("requires the configured wall-time silence and wake grace even when a tool was open", () => {
+    const watch = new StallWatch();
+    watch.progress({ id: "tool", running: true });
+    const timeout = 45 * 60_000;
+    vi.setSystemTime(Date.now() + 38 * 60_000);
+    expect(watch.reason(timeout)).toBeUndefined();
+    vi.advanceTimersByTime(7 * 60_000);
+    expect(watch.reason(timeout)).toBeUndefined();
+    vi.advanceTimersByTime(30_000);
+    expect(watch.reason(timeout)).toContain("clock jump");
+  });
+
+  it("checks every working job after suspend and spares workers that make progress on wake", async () => {
+    const silent = await started();
+    const active = await started({ worker: "claude" });
+    vi.setSystemTime(Date.now() + 38 * 60_000);
+    vi.advanceTimersByTime(15_000);
+    expect(silent.driver.closed).toBe(false);
+    active.driver.emit({ type: "activity", kind: "message", at: now, line: "back" });
+    await until(() => jobs.lastActivity(active.job.id), Boolean, "activity");
+    vi.advanceTimersByTime(30_000);
+    expect(silent.driver.closed).toBe(true);
+    expect(jobs.lastActivity(silent.job.id)?.line).toContain("clock jump");
+    expect(active.driver.closed).toBe(false);
+    await until(() => drivers.length, (n) => n === 3, "resume");
+  });
+
+  it("recovers a stalled parent despite continuous background child messages and tool activity", async () => {
+    const { job, driver } = await started({ worker: "claude" });
+    const progress = driver.started!.progress!;
+    progress({ id: "wait", running: true, waitFor: ["foreground"] });
+    for (let i = 0; i < 10; i++) {
+      progress({ child: "background" });
+      driver.emit({ type: "activity", child: "background", kind: "tool", line: `step ${i}`, at: now });
+      await until(() => jobs.lastActivity(job.id)?.line, (line) => line === `step ${i}`, "child transcript");
+      vi.advanceTimersByTime(60_000);
+    }
+    expect(driver.closed).toBe(true);
+    await until(() => drivers.length, (n) => n === 2, "parent recovery");
+    expect(lastDriver().started?.sessionId).toBe(job.sessionId);
+  });
+
+  it("credits only the child being awaited and stops credit when the wait ends", async () => {
+    const { driver } = await started();
+    const progress = driver.started!.progress!;
+    progress({ id: "wait", running: true, waitFor: ["child"] });
+    for (let i = 0; i < 3; i++) {
+      vi.advanceTimersByTime(540_000);
+      progress({ child: "child" });
+    }
+    expect(driver.closed).toBe(false);
+    progress({ id: "wait", running: false });
+    vi.advanceTimersByTime(540_000);
+    progress({ child: "child" });
+    vi.advanceTimersByTime(60_000);
+    expect(driver.closed).toBe(true);
+    await until(() => drivers.length, (n) => n === 2, "parent recovery");
+  });
+
+  it("protects parallel tools and input waits and restarts the idle window on progress", async () => {
+    const { driver, job } = await started();
+    const progress = driver.started!.progress!;
+    for (const id of ["a", "b"]) progress({ id, running: true });
+    progress({ id: "a", running: false });
+    vi.advanceTimersByTime(1_200_000);
+    progress({ id: "b", running: false });
+    for (let i = 0; i < 3; i++) {
+      vi.advanceTimersByTime(585_000);
+      progress();
+    }
+    jobs.requireInput(job.id);
+    vi.advanceTimersByTime(3_600_000);
+    jobs.acceptAnswer(job.id);
+    vi.advanceTimersByTime(585_000);
+    expect(driver.closed).toBe(false);
+    expect(drivers).toHaveLength(1);
+  });
+
+  it("limits the silence allowed for a tool that never reports completion", async () => {
+    const { job, driver } = await started();
+    driver.started!.progress!({ id: "long-command", running: true });
+    vi.advanceTimersByTime(3_585_000);
+    expect(driver.closed).toBe(false);
+    vi.advanceTimersByTime(15_000);
+    expect(driver.closed).toBe(true);
+    expect(jobs.lastActivity(job.id)?.line).toContain("no tool activity");
+    await until(() => drivers.length, (n) => n === 2, "resume");
+  });
+
+  it("fails without starting a fresh session if the worker never reported an ID", async () => {
+    vi.spyOn(FakeDriver.prototype, "start").mockImplementationOnce(async () => {});
+    const { job, driver } = await started();
+    vi.advanceTimersByTime(600_000);
+    expect(driver.closed).toBe(true);
+    expect(jobs.get(job.id)).toMatchObject({ state: "failed", result: { summary: expect.stringContaining("no session ID") } });
+    expect(drivers).toHaveLength(1);
+  });
+
+  it("honors a stop while the stalled worker is closing", async () => {
+    const { job, driver } = await started();
+    let finish = () => {};
+    const closing = new Promise<void>((resolve) => { finish = resolve; });
+    vi.spyOn(driver, "close").mockImplementationOnce(() => closing);
+    vi.advanceTimersByTime(600_000);
+    const stopped = jobs.stop(job.id);
+    finish();
+    expect((await stopped).state).toBe("canceled");
+    await sleep(20);
+    expect(drivers).toHaveLength(1);
+  });
+
+  it("fails safely if the old process never confirms exit", async () => {
+    const { job, driver } = await started();
+    vi.spyOn(driver, "close").mockImplementationOnce(async () => { throw new Error("close failed"); });
+    vi.advanceTimersByTime(600_000);
+    expect((await jobs.settled(job.id)).result?.summary).toContain("could not confirm stalled worker exit");
+    expect(drivers).toHaveLength(1);
+  });
+
+  it("fails after two resumes and sends the normal result webhook", async () => {
+    const paths = pitwallPaths({ PITWALL_HOME: root });
+    const send = vi.spyOn(globalThis, "fetch").mockImplementation(async () => new Response("ok"));
+    const bridge = new Bridge(store, paths, jobs, () => {});
+    try {
+      const { job } = await started();
+      await resume(1);
+      const last = await resume(2);
+      vi.advanceTimersByTime(600_000);
+      expect(last.closed).toBe(true);
+      expect(drivers).toHaveLength(3);
+      expect(jobs.get(job.id)).toMatchObject({ state: "failed", result: { summary: expect.stringContaining("limit of 2") } });
+      const result = store.listMessages(job.id).at(-1)!;
+      expect(result.kind).toBe("result");
+      writeFileSync(join(root, "agents.json"), JSON.stringify({ grok: { url: "http://127.0.0.1:9999/wake", secret: crypto.randomUUID() } }));
+      await vi.advanceTimersByTimeAsync(500);
+      const [url, request] = send.mock.calls.at(-1)!;
+      expect(url).toBe("http://127.0.0.1:9999/wake");
+      expect(WebhookNotice.parse(JSON.parse(String(request?.body)))).toMatchObject({
+        id: result.id, kind: "result", job: job.id, agent: "grok",
+      });
+    } finally { await bridge.close(); }
+  });
+});
 
 describe("run", () => {
   withJobs();
@@ -326,7 +546,8 @@ describe("driver events", () => {
     driver.emit({ type: "turn-end", outcome: "completed", text: "done" });
     await jobs.settled(job.id);
     driver.emit({ type: "activity", at: now, kind: "usage", line: "tokens total=10" });
-    await until(() => store.listEvents(job.id), (e) => e.length === 1, "usage event");
+    driver.emit({ type: "activity", at: now, kind: "message", child: "background", line: "late child output" });
+    await until(() => store.listEvents(job.id), (e) => e.length === 2, "usage and child events");
     expect(jobs.get(job.id).state).toBe("completed");
     driver.emit({ type: "activity", at: now, kind: "message", line: "also doing the steer" });
     await working(job.id);

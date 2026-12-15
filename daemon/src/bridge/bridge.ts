@@ -77,6 +77,7 @@ export class Bridge {
         if (call.kind === "ask") this.jobs.requireInput(job.id);
       });
     }
+    // The bridge is shared with subagents. Only driver events identify whose tool call this is.
     if (call.kind === "note") return { message_id: id };
     const question = this.question(id)!;
     if (question.state === "answered" || question.state === "resuming") return { answer: question.answer };

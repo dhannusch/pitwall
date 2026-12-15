@@ -288,6 +288,14 @@ Each worker gets a per-job MCP server with two tools: `ask({question})` and `not
 
 The tool waits 120 seconds by default. Set `askTimeoutSeconds` in `$PITWALL_HOME/config.json` to a positive number up to 540. On expiry, it tells the worker to end its turn. The job stays `input-required`. A later `reply` waits for that turn to end, then resumes the same session with the answer. A daemon restart preserves the pending question. `stop` closes the job and prevents a late resume.
 
+### Stalled workers
+
+Every 15 seconds the daemon checks its own working jobs. Set `stallTimeoutSeconds` in `$PITWALL_HOME/config.json` to a positive whole number of seconds. The default is 600. Worker messages, partial output and tool progress reset the timer. Usage reports alone do not. Only the parent worker’s own commands and tools normally get an hour of silence. Waiting for a subagent uses the regular timeout. A subagent’s progress counts only while the parent explicitly waits for that subagent. Jobs waiting for input are exempt.
+
+When wall time gains at least a minute on the monotonic clock, the daemon counts the gap toward the configured timeout, even during a tool call. Once the timeout is reached, the worker gets another 30 seconds to show progress.
+
+Pitwall records a note, closes the worker and resumes its session in the same job and folder. The resume prompt includes steers from the unfinished turn. A worker may have seen them before it stalled. Check for partial work before repeating any external action. After two automatic resumes in one turn, another stall fails the job and sends the usual result. A missing session ID or an unconfirmed process exit also fails the job. Manual `stop` remains final.
+
 ## Webhooks
 
 Register a webhook on the worker computer under the installation's `PITWALL_HOME`.
@@ -443,7 +451,7 @@ Codex runs in its `workspace-write` sandbox, which keeps every `.git` folder rea
 
 | Path | Contents |
 | --- | --- |
-| `config.json` | The `roots` allowlist, managed by `allow` and `disallow`. Optional `askTimeoutSeconds` and `generateTitles`. |
+| `config.json` | The `roots` allowlist, managed by `allow` and `disallow`. Optional `askTimeoutSeconds`, `stallTimeoutSeconds` and `generateTitles`. |
 | `titles/` | The empty folder title generation runs in. |
 | `store.db` | Jobs, workers, messages, events, pending questions, webhook delivery state and title attempts, in SQLite. |
 | `agents.json` | Optional webhook endpoints and signing secrets per hiring agent. |

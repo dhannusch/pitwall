@@ -20,8 +20,14 @@ export type JobSetup = {
   mcpServers: readonly McpServer[];
 };
 
+export type DriverProgress =
+  | { child: string }
+  | { id: string; running: boolean; waitFor?: readonly string[] };
+
 export type DriverStart = {
   task: string;
+  /** Live progress that need not create a transcript row, including streaming deltas and tool boundaries. */
+  progress?: (update?: DriverProgress) => void;
   dir: string;
   sessionId?: string;
   /** Every MCP server for the run: the bridge's and the loadout's. */
@@ -32,7 +38,7 @@ export type DriverStart = {
 export type TurnOutcome = Extract<JobState, "completed" | "canceled" | "failed">;
 
 export type DriverEvent =
-  | ({ type: "activity" } & Pick<Event, "at" | "kind" | "line">)
+  | ({ type: "activity"; child?: string } & Pick<Event, "at" | "kind" | "line">)
   | { type: "limits"; limits: Worker["limits"] }
   /** `loginRefused` marks a turn that failed because the tool refused its own login. */
   | { type: "turn-end"; outcome: TurnOutcome; text: string; loginRefused?: true };

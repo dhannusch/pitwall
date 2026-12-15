@@ -34,8 +34,13 @@ export function expandHome(path: string): string {
   return path === "~" || path.startsWith("~/") ? join(homedir(), path.slice(1)) : path;
 }
 
-const ConfigFile = z.object({ roots: z.array(z.string().min(1)).default([]), askTimeoutSeconds: z.number().positive().max(540).optional(), generateTitles: z.boolean().optional() });
-export type Config = { roots: string[]; askTimeoutSeconds?: number; generateTitles?: boolean };
+const ConfigFile = z.object({
+  roots: z.array(z.string().min(1)).default([]),
+  askTimeoutSeconds: z.number().positive().max(540).optional(),
+  generateTitles: z.boolean().optional(),
+  stallTimeoutSeconds: z.number().int().positive().optional(),
+});
+export type Config = z.output<typeof ConfigFile>;
 
 /** Reads `config.json`. A missing file means no roots, so every `--dir` is refused until one is added with `pitwall allow`. */
 export function loadConfig(path: string): Config {
@@ -48,7 +53,7 @@ export function loadConfig(path: string): Config {
   }
   const parsed = ConfigFile.safeParse(raw);
   if (!parsed.success) throw new PitwallError("bad_config", `${path}: ${z.prettifyError(parsed.error)}`);
-  return { roots: parsed.data.roots.map((root) => resolve(expandHome(root))), ...(parsed.data.askTimeoutSeconds === undefined ? {} : { askTimeoutSeconds: parsed.data.askTimeoutSeconds }), ...(parsed.data.generateTitles === undefined ? {} : { generateTitles: parsed.data.generateTitles }) };
+  return { ...parsed.data, roots: parsed.data.roots.map((root) => resolve(expandHome(root))) };
 }
 
 /** The real path of `dir` when it is one of `roots` or inside one. Symlinks are resolved on both sides first. */

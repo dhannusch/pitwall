@@ -140,6 +140,7 @@ describe("claudeArgs", () => {
 
   it("keeps user settings out and checks permissions when the loadout sets nothing", () => {
     const args = claudeArgs([], undefined);
+    expect(args).toContain("--include-partial-messages");
     expect(flag(args, "--setting-sources")).toBe("project,local");
     expect(flag(args, "--permission-mode")).toBe("dontAsk");
     expect(flag(claudeArgs([], "resume", { mcpServers: [] }), "--permission-mode")).toBe("dontAsk");
@@ -193,12 +194,34 @@ describe("ClaudeDriver", () => {
     } finally {vi.unstubAllEnvs();await driver.close()}
   });
 
+  it("counts partial blocks and subagent activity without recording chunks or protecting agents as tools", async () => {
+    const driver = new ClaudeDriver({ bin });
+    const { events, done } = drain(driver);
+    const progress = vi.fn();
+    await driver.start({ ...start, task: "partial", progress });
+    await driver.close();
+    await done;
+    expect(progress.mock.calls).toEqual([
+      [], [], [], [{ id: "agent", running: true, waitFor: ["agent"] }],
+      [{ child: "agent" }], [{ child: "task" }], [{ child: "task" }],
+      [], [{ id: "agent", running: false }],
+    ]);
+    expect(lines(events, "message")).toEqual(["child output"]);
+    expect(events).toContainEqual(expect.objectContaining({ kind: "message", child: "agent" }));
+    expect(events).toContainEqual(expect.objectContaining({ kind: "tool", child: "task" }));
+    expect(lines(events, "tool")).toHaveLength(3);
+  });
+
   it("captures the session and ends events with no failure when closed after a turn", async () => {
     const driver = new ClaudeDriver({ bin });
     const { events, done } = drain(driver);
-    await driver.start({ ...start, task: "simple" });
+    const progress = vi.fn();
+    await driver.start({ ...start, task: "simple", progress });
     await driver.close();
     await done;
+    const id = "toolu_014cymVNtSnFiDPWGa2THDZx";
+    expect(progress).toHaveBeenCalledWith({ id, running: true });
+    expect(progress).toHaveBeenCalledWith({ id, running: false });
     expect(driver.sessionId).toBe("f5224107-4bb6-4463-920e-cc05b3774216");
     expect(turnEnds(events).map((e) => e.outcome)).toEqual(["completed"]);
   });

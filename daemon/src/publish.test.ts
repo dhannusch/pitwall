@@ -99,8 +99,7 @@ beforeEach(() => {
 });
 
 afterEach(async () => {
-  for (const driver of drivers) await driver.close();
-  await sleep(20);
+  await jobs.close();
   store.close();
   rmSync(root, { recursive: true, force: true });
 });
