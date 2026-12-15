@@ -14,10 +14,14 @@
   },
   "dependencies": {
     "@pitwall/protocol": "*",
+    "ws": "^8.23.1",
     "zod": "^4.6.7"
   },
   "license": "MIT",
   "engines": {
     "node": ">=22.18"
+  },
+  "devDependencies": {
+    "@types/ws": "^8.5.10"
   }
 }
