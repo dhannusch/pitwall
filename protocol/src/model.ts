@@ -76,6 +76,8 @@ export const Job = z.object({
   dir: z.string(),
   sessionId: z.string().optional(),
   state: JobState,
+  /** Last worker progress in Unix milliseconds, present once a working job goes quiet. */
+  silentSinceMs: z.int().nonnegative().optional(),
   result: JobResult.optional(),
   untracked: z.boolean().optional(),
   dismissed: z.literal(true).optional(),

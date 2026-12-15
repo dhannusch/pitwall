@@ -1,11 +1,14 @@
 import type { DriverProgress } from "./drivers/driver.ts";
 
+const SILENT_MS = 120_000;
+const PROBE_MS = 90_000;
 const stamp = () => ({ wall: Date.now(), mono: performance.now() });
 
 /** A single process's silence, measured from receipt rather than timestamps supplied by the worker. */
 export class StallWatch {
   #parent = stamp();
   #awaitedChild: ReturnType<typeof stamp> | undefined;
+  #probe: number | undefined;
   #wake: number | undefined;
   readonly #tools = new Set<string>();
   readonly #waits = new Map<string, readonly string[]>();
@@ -25,8 +28,19 @@ export class StallWatch {
         this.#tools.delete(update.id);
       }
     }
+    this.#probe = undefined;
     this.#wake = undefined;
   };
+
+  get silentSinceMs(): number | undefined {
+    const last = this.#awaitedChild ?? this.#parent;
+    return performance.now() - last.mono >= SILENT_MS ? last.wall : undefined;
+  }
+
+  // Arm before sending so progress during the write counts. More steers cannot defer recovery.
+  probe(): void {
+    if (this.silentSinceMs !== undefined) this.#probe ??= performance.now();
+  }
 
   endTurn(): void {
     this.#tools.clear();
@@ -44,6 +58,9 @@ export class StallWatch {
       this.#wake ??= now;
       if (now - this.#wake < 30_000) return;
       return `no activity for ${Math.floor(wall / 1000)}s across a clock jump`;
+    }
+    if (this.#probe !== undefined && now - this.#probe >= PROBE_MS) {
+      return `no activity for ${Math.floor((now - this.#probe) / 1000)}s after a steer`;
     }
     // A missing tool result must not exempt a hung process forever. Count only awake time here.
     if (this.#tools.size) {

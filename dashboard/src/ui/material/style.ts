@@ -103,6 +103,7 @@ button:disabled{opacity:.55;cursor:default;filter:none;transform:none}
 /* Status lights, keycap chips and pills */
 .led{display:inline-block;flex:none;width:8px;height:8px;border-radius:50%;background:var(--led,var(--muted));box-shadow:0 0 0 3px var(--halo,var(--key))}
 .tone-ok{--led:var(--ok);--halo:var(--ok-halo)}
+.activity.tone-warn{color:var(--warn)}
 .tone-warn{--led:var(--warn);--halo:var(--warn-halo)}
 .tone-miss{--led:var(--miss);--halo:var(--miss-halo)}
 .tone-pend,.tone-busy{--led:var(--pend);--halo:var(--pend-halo)}

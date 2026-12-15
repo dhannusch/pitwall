@@ -204,7 +204,7 @@ describe("ClaudeDriver", () => {
     expect(progress.mock.calls).toEqual([
       [], [], [], [{ id: "agent", running: true, waitFor: ["agent"] }],
       [{ child: "agent" }], [{ child: "task" }], [{ child: "task" }],
-      [], [{ id: "agent", running: false }],
+      [{ id: "agent", running: false }],
     ]);
     expect(lines(events, "message")).toEqual(["child output"]);
     expect(events).toContainEqual(expect.objectContaining({ kind: "message", child: "agent" }));

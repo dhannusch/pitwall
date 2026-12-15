@@ -331,7 +331,8 @@ export class CodexDriver implements Driver {
   }
 
   #item(table: ItemTable, item: ThreadItem, turnId: string) {
-    if (this.#turn?.id !== turnId) return;
+    // A local echo of a steer says nothing about the model connection.
+    if (this.#turn?.id !== turnId || item.type === "userMessage") return;
     if (item.type === "subAgentActivity") {
       if (typeof item.agentThreadId === "string") this.#progress?.({ child: item.agentThreadId });
       return;

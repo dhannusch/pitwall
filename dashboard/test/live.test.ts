@@ -1,3 +1,5 @@
+import { renderJob } from "../src/ui/job/render.ts";
+import { JobView } from "../src/ui/job/model.ts";
 import { describe, expect, it } from "vitest";
 import { ago, createLive, elapsed, freshness, liveScript, LOST_AFTER_MS, type LiveHost, type LiveState, type Refresh } from "../src/ui/material/live.ts";
 import { renderFloor } from "../src/ui/floor/render.ts";
@@ -186,6 +188,21 @@ describe("job clocks", () => {
     expect(html).toContain(`data-since="${now - 312_000}" data-now="${now}">5m 12s</span>`);
     expect(html).toContain(`<span class="activity" data-last="${now - 10_000}" data-now="${now}">active 10s ago</span>`);
     expect(html).toMatch(/<button type="button" class="job recent" data-recent-host/);
+  });
+
+  it("shows worker silence despite a recent steer or an empty transcript", () => {
+    const floor = state(true, 0);
+    const job = floor.jobs[0]!;
+    job.silentSinceMs = now - 125_000;
+    const expected = `Silent for <span data-since="${job.silentSinceMs}" data-now="${now}">2m 5s</span>`;
+    const html = renderFloor(floor, now);
+    expect(html.split(expected)).toHaveLength(3); // row and inspector
+    expect(html).not.toContain("job recent");
+    expect(html).not.toContain("active just now");
+    const view = JobView.parse({ job, daemon: floor.daemons[0], worker: null, events: [], messages: [] });
+    expect(renderJob(view, now)).toContain(expected);
+    job.state = "input-required";
+    expect(renderFloor(floor, now)).not.toContain("Silent for");
   });
 
   it("only pulse a Working job with recent activity, and stop ticking when the computer is offline", () => {

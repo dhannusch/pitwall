@@ -428,7 +428,8 @@ export class Jobs {
 
   acceptAnswer(id: string): void {
     const job = this.get(id);
-    if (job.state !== "input-required" && job.state !== "working") throw closed(job);
+    if (job.state === "working") return;
+    if (job.state !== "input-required") throw closed(job);
     this.#update(job.id, { move: "answer" });
     this.#runs.get(job.id)?.watch.progress();
   }
@@ -491,7 +492,8 @@ export class Jobs {
     if (plan === undefined) throw closed(job);
     const note: Message = { id: MessageId.parse(messageId ?? randomUUID()), job: job.id, from: { agent: AgentId.parse(agent) }, kind: plan.kind, body: text, at: this.#now() };
     this.#store.appendMessage(note);
-    if (plan.move) this.#update(job.id, { move: plan.move });
+    if (plan.move === "answer") this.acceptAnswer(job.id);
+    else if (plan.move) this.#update(job.id, { move: plan.move });
     await this.#deliver(job.id, text);
     return this.get(id);
   }
@@ -639,7 +641,12 @@ export class Jobs {
       const job = this.get(id);
       if (job.state !== "working" || job.untracked) continue;
       const reason = run.watch.reason(seconds * 1000);
-      if (!reason) continue;
+      if (!reason) {
+        // Update the dashboard only at the edges. Partial output need not enter the transcript.
+        const silentSinceMs = run.watch.silentSinceMs;
+        if (job.silentSinceMs !== silentSinceMs) this.#store.updateJob(id, { silentSinceMs });
+        continue;
+      }
 
       const session = run.instance?.sessionId ?? job.sessionId;
       const failure = !session ? "no session ID to resume"
@@ -670,6 +677,7 @@ export class Jobs {
         const driver = await run.driver;
         if (this.#runs.get(id) !== run) throw closed(this.get(id));
         this.#runNext(id, run, "busy");
+        if (this.get(id).state === "working") run.watch.probe();
         await driver.send(text);
         return;
       } catch (error) {
@@ -690,6 +698,7 @@ export class Jobs {
   #launch(job: Job, task: string, sessionId: string | undefined, continuation?: {
     pending: string[]; recoveries: number; closing?: Promise<boolean>;
   }): void {
+    if (job.silentSinceMs !== undefined) this.#store.updateJob(job.id, { silentSinceMs: undefined });
     const closing = continuation?.closing;
     const run = new Run(async (self) => {
       // Both drivers escalate to SIGKILL after ten seconds. Fail safely if exit still isn't confirmed.
