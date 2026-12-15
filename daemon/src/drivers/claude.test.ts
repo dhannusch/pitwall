@@ -196,9 +196,13 @@ describe("ClaudeDriver", () => {
   it("captures the session and ends events with no failure when closed after a turn", async () => {
     const driver = new ClaudeDriver({ bin });
     const { events, done } = drain(driver);
-    await driver.start({ ...start, task: "simple" });
+    const progress = vi.fn();
+    await driver.start({ ...start, task: "simple", progress });
     await driver.close();
     await done;
+    const id = "toolu_014cymVNtSnFiDPWGa2THDZx";
+    expect(progress).toHaveBeenCalledWith({ id, running: true });
+    expect(progress).toHaveBeenCalledWith({ id, running: false });
     expect(driver.sessionId).toBe("f5224107-4bb6-4463-920e-cc05b3774216");
     expect(turnEnds(events).map((e) => e.outcome)).toEqual(["completed"]);
   });

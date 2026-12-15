@@ -77,6 +77,7 @@ export class Bridge {
         if (call.kind === "ask") this.jobs.requireInput(job.id);
       });
     }
+    if (!old) this.jobs.workerProgress(job.id);
     if (call.kind === "note") return { message_id: id };
     const question = this.question(id)!;
     if (question.state === "answered" || question.state === "resuming") return { answer: question.answer };

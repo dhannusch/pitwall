@@ -1,7 +1,6 @@
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { createInterface } from "node:readline";
-import { setTimeout as sleep } from "node:timers/promises";
 import { z } from "zod";
 import type { Event, WorkerLimit } from "@pitwall/protocol";
 import type { Driver, DriverEvent, DriverStart, JobSetup, McpServer, TurnOutcome } from "./driver.ts";
@@ -137,6 +136,15 @@ const RefusedLogin = z.object({ type: z.literal("assistant"), error: z.literal("
 /** Claude Code refused its own login on this line, so the turn that ends next never reached a model. */
 export const refusesLogin = (raw: unknown): boolean => RefusedLogin.safeParse(raw).success;
 
+const ToolMessage = z.object({
+  type: z.enum(["assistant", "user"]),
+  message: z.object({ content: z.array(z.unknown()) }),
+});
+const ToolBlock = z.discriminatedUnion("type", [
+  z.object({ type: z.literal("tool_use"), id: z.string() }),
+  z.object({ type: z.literal("tool_result"), tool_use_id: z.string() }),
+]);
+
 const SessionLine = z.object({ session_id: z.string().min(1) });
 
 function parseJson(line: string): unknown {
@@ -182,6 +190,7 @@ export class ClaudeDriver implements Driver {
   #run: Run | undefined;
   #started: (run: Run) => void = () => {};
   #sessionId: string | undefined;
+  #progress: DriverStart["progress"];
   #busy = false;
   #stderr = "";
 
@@ -195,8 +204,9 @@ export class ClaudeDriver implements Driver {
     return this.#sessionId;
   }
 
-  async start({ task, dir, sessionId, mcpServers, setup }: DriverStart): Promise<void> {
+  async start({ task, dir, sessionId, mcpServers, setup, progress }: DriverStart): Promise<void> {
     if (this.#run) throw new Error("claude driver already started");
+    this.#progress = progress;
     const proc = spawn(this.#bin, claudeArgs(mcpServers, sessionId, setup), {
       cwd: dir,
       env: { ...workerEnv(process.env, this.#savedLogin() ? [] : ["CLAUDE_CODE_OAUTH_TOKEN"]), MCP_TOOL_TIMEOUT: mcpToolTimeoutMs },
@@ -234,9 +244,11 @@ export class ClaudeDriver implements Driver {
     if (!this.#run) return;
     const { proc, exit } = this.#run;
     proc.stdin.end();
-    const exited = await Promise.race([exit.then(() => true), sleep(closeGraceMs, false)]);
-    if (!exited) proc.kill("SIGTERM");
+    const term = setTimeout(() => proc.kill("SIGTERM"), closeGraceMs);
+    const force = setTimeout(() => proc.kill("SIGKILL"), closeGraceMs * 2);
     await exit;
+    clearTimeout(term);
+    clearTimeout(force);
   }
 
   #write(message: object): Promise<void> {
@@ -253,6 +265,15 @@ export class ClaudeDriver implements Driver {
     for await (const line of createInterface({ input: proc.stdout, crlfDelay: Infinity })) {
       const raw = parseJson(line);
       this.#sessionId = SessionLine.safeParse(raw).data?.session_id ?? this.#sessionId;
+      const content = ToolMessage.safeParse(raw).data?.message.content;
+      if (content) {
+        this.#progress?.();
+        for (const block of content) {
+          const tool = ToolBlock.safeParse(block).data;
+          if (tool?.type === "tool_use") this.#progress?.({ id: tool.id, running: true });
+          if (tool?.type === "tool_result") this.#progress?.({ id: tool.tool_use_id, running: false });
+        }
+      }
       refused ||= refusesLogin(raw);
       for (const event of parseClaudeLine(raw, new Date())) {
         if (event.type !== "turn-end") {

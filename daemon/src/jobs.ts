@@ -27,6 +27,7 @@ import { allowedDir, type Config } from "./config.ts";
 import { joinInstructions, publishGuidance } from "./guidance.ts";
 import { PitwallError, type RequestOf } from "./cli/wire.ts";
 import type { McpServer, Driver, DriverEvent, JobSetup, TurnOutcome } from "./drivers/driver.ts";
+import { StallWatch } from "./stall.ts";
 import { pruneFolder, requireRunFolder } from "./prune.ts";
 import type { ConnectorCaller, JobChange, Store } from "./store/store.ts";
 import { applyMove, IllegalMove, type JobMove } from "./store/transitions.ts";
@@ -339,6 +340,7 @@ export type JobsOptions = {
 };
 
 const IDLE_CLOSE_MS = 60_000;
+const MAX_RECOVERIES = 2;
 const STOP_GRACE_MS = 2_000;
 
 const replyPlans: Partial<Record<JobState, { kind: Message["kind"]; move?: JobMove }>> = {
@@ -352,6 +354,10 @@ const replyPlans: Partial<Record<JobState, { kind: Message["kind"]; move?: JobMo
 class Run {
   readonly driver: Promise<Driver>;
   instance: Driver | undefined;
+  readonly watch = new StallWatch();
+  recoveries = 0;
+  stopping = false;
+  waitingForExit = false;
   active = true;
   idle: NodeJS.Timeout | undefined;
   constructor(start: (run: Run) => Promise<Driver>) {
@@ -372,6 +378,7 @@ export class Jobs {
   readonly #now: () => Date;
   readonly #idleCloseMs: number;
   readonly #log: (line: string) => void;
+  readonly #watchdog: NodeJS.Timeout;
   readonly #runs = new Map<JobId, Run>();
   readonly #closing = new Map<JobId, number>();
   readonly #maintenance = new Map<Tool, Promise<void>>();
@@ -391,10 +398,15 @@ export class Jobs {
     this.#now = now;
     this.#idleCloseMs = idleCloseMs;
     this.#log = log;
+    this.#watchdog = setInterval(() => {
+      try { this.#checkStalls(); }
+      catch (error) { this.#log(`stall check failed: ${message(error)}`); }
+    }, 15_000).unref();
   }
 
   /** Closes child processes before the daemon closes its store. Unfinished jobs reconcile on restart. */
   async close(): Promise<void> {
+    clearInterval(this.#watchdog);
     await Promise.all([...this.#runs].map(([id, run]) => this.#retire(id, run)));
   }
 
@@ -415,6 +427,7 @@ export class Jobs {
     const job = this.get(id);
     if (job.state !== "input-required" && job.state !== "working") throw closed(job);
     this.#update(job.id, { move: "answer" });
+    this.workerProgress(job.id);
   }
 
   async answerInput(id: string, text?: string): Promise<Job> {
@@ -485,6 +498,12 @@ export class Jobs {
     const job = this.get(id);
     if (job.untracked) return job.dismissed ? job : this.#store.updateJob(job.id, { dismissed: true });
     const run = this.#runs.get(job.id);
+    if (run) run.stopping = true;
+    if (run && !run.instance && job.state === "working") {
+      this.#update(job.id, { move: "cancel" });
+      void this.#retire(job.id, run);
+      return this.get(id);
+    }
     const driver = run && runningStates.includes(job.state)
       ? run.instance ?? await Promise.race([run.driver.catch(() => undefined), sleep(STOP_GRACE_MS).then(() => undefined)])
       : undefined;
@@ -607,34 +626,86 @@ export class Jobs {
     }
   }
 
+  workerProgress(id: JobId): void {
+    this.#runs.get(id)?.watch.progress();
+  }
+
+  #checkStalls(): void {
+    if (!this.#runs.size) return;
+    let seconds = 600;
+    try { seconds = this.#config().stallTimeoutSeconds ?? seconds; }
+    catch (error) { this.#log(`using default stall timeout: ${message(error)}`); }
+    for (const [id, run] of [...this.#runs]) {
+      if (!run.active || run.stopping || run.waitingForExit) continue;
+      const job = this.get(id);
+      if (job.state !== "working" || job.untracked) continue;
+      const reason = run.watch.reason(seconds * 1000);
+      if (!reason) continue;
+
+      const session = run.instance?.sessionId ?? job.sessionId;
+      const failure = !session ? "no session ID to resume"
+        : run.recoveries >= MAX_RECOVERIES ? `limit of ${MAX_RECOVERIES} automatic resumes reached` : undefined;
+      const action = failure ?? `resuming session (attempt ${run.recoveries + 1} of ${MAX_RECOVERIES})`;
+      const body = `Worker stalled: ${reason}. ${action}.`;
+      const at = this.#now();
+      this.#store.appendEvent({ id: EventId.parse(randomUUID()), job: id, at, kind: "message", line: body });
+      if (failure) {
+        this.#failRun(id, run, body);
+        continue;
+      }
+      this.#store.appendMessage({ id: MessageId.parse(randomUUID()), job: id, from: { worker: id }, kind: "note", body, at });
+      // Replace ownership synchronously. Late output cannot settle the new run, and replies
+      // wait on its driver while the old process closes. The job stays working throughout.
+      const closing = this.#retire(id, run);
+      const task = "Pitwall resumed this session after a stall. Check work already done before continuing the original task.";
+      this.#launch(job, task, session, run.recoveries + 1, closing);
+    }
+  }
+
   async #deliver(id: JobId, text: string): Promise<void> {
     const run = this.#runs.get(id);
     if (run) {
       try {
         const driver = await run.driver;
+        if (this.#runs.get(id) !== run) throw closed(this.get(id));
         this.#runNext(id, run, "busy");
         await driver.send(text);
         return;
       } catch (error) {
+        if (this.#runs.get(id) !== run) throw error;
         this.#log(`job ${id}: send failed, resuming the session instead: ${message(error)}`);
         this.#retire(id, run);
       }
     }
     const job = this.get(id);
     if (job.sessionId === undefined || !runningStates.includes(job.state)) throw closed(job);
-    this.#launch(job, text, job.sessionId);
+    this.#launch(job, text, job.sessionId, run?.recoveries);
   }
 
-  #launch(job: Job, task: string, sessionId: string | undefined): void {
-    const run = new Run((self) => this.#start(self, job, task, sessionId));
-    this.#runs.set(job.id, run);
-    run.driver.catch((error) => {
-      try {
-        this.#input(job.id, run, undefined, { type: "start-failed", reason: `could not start the worker: ${message(error)}` });
-      } catch (failure) {
-        this.#log(`job ${job.id}: ${failure instanceof Error ? failure.stack : String(failure)}`);
+  #launch(job: Job, task: string, sessionId: string | undefined, recoveries = 0, closing?: Promise<boolean>): void {
+    const run = new Run(async (self) => {
+      // Both drivers escalate to SIGKILL after ten seconds. Fail safely if exit still isn't confirmed.
+      if (closing) {
+        self.waitingForExit = true;
+        const exited = await Promise.race([closing, sleep(15_000, false, { ref: false })]);
+        if (!exited) throw new Error("could not confirm stalled worker exit");
+        self.waitingForExit = false;
+        self.watch.progress();
       }
+      if (self.stopping) throw new Error("job stopped during recovery");
+      return this.#start(self, job, task, sessionId);
     });
+    run.recoveries = recoveries;
+    this.#runs.set(job.id, run);
+    run.driver.catch((error) => this.#failRun(job.id, run, `could not start the worker: ${message(error)}`));
+  }
+
+  #failRun(id: JobId, run: Run, reason: string): void {
+    try {
+      this.#input(id, run, run.instance, { type: "start-failed", reason });
+    } catch (failure) {
+      this.#log(`job ${id}: ${failure instanceof Error ? failure.stack : String(failure)}`);
+    }
   }
 
   async #start(run: Run, job: Job, task: string, sessionId: string | undefined): Promise<Driver> {
@@ -648,7 +719,7 @@ export class Jobs {
     if (this.#runs.get(job.id) !== run) throw new Error("job retired before driver start");
     run.instance = driver;
     void this.#consume(job.id, run, driver);
-    await driver.start({ task, dir: job.dir, sessionId, mcpServers: [...this.#mcpServers(job), ...setup.mcpServers], setup });
+    await driver.start({ task, progress: run.watch.progress, dir: job.dir, sessionId, mcpServers: [...this.#mcpServers(job), ...setup.mcpServers], setup });
     this.#input(job.id, run, driver, { type: "started" });
     return driver;
   }
@@ -656,11 +727,15 @@ export class Jobs {
   async #consume(id: JobId, run: Run, driver: Driver): Promise<void> {
     try {
       for await (const event of driver.events) {
+        if (this.#runs.get(id) !== run) continue;
+        if (event.type === "turn-end") run.watch.endTurn();
+        else if (event.type === "activity" && event.kind !== "usage") run.watch.progress();
         this.#input(id, run, driver, event.type === "turn-end" ? { ...event, changes: await this.#changes(id) } : event);
       }
-      this.#input(id, run, driver, { type: "exited", changes: await this.#changes(id) });
+      if (this.#runs.get(id) === run) this.#input(id, run, driver, { type: "exited", changes: await this.#changes(id) });
     } catch (error) {
       this.#log(`job ${id}: ${error instanceof Error ? error.stack : String(error)}`);
+      this.#failRun(id, run, "The worker event stream failed.");
     } finally {
       clearTimeout(run.idle);
       if (this.#runs.get(id) === run) this.#runs.delete(id);
@@ -673,6 +748,7 @@ export class Jobs {
     if (this.#runs.get(id) !== run) return;
     const job = this.#store.getJob(id);
     if (!job) return;
+    if (input.type === "started") run.watch.progress();
     const tool = this.#toolOf(job);
     this.#apply(id, run, tool, reduce(job, input, { now: this.#now(), newId: randomUUID, sessionId: driver?.sessionId, tool }));
   }
@@ -701,6 +777,8 @@ export class Jobs {
 
   #runNext(id: JobId, run: Run, next: RunNext): void {
     clearTimeout(run.idle);
+    if (next === "idle") run.recoveries = 0;
+    if (!run.active && next === "busy") run.watch.progress();
     run.active = next === "busy";
     this.#changed.emit(id);
     run.idle = undefined;
@@ -708,13 +786,16 @@ export class Jobs {
     if (next === "done") this.#retire(id, run);
   }
 
-  #retire(id: JobId, run: Run): Promise<void> {
+  #retire(id: JobId, run: Run): Promise<boolean> {
     clearTimeout(run.idle);
     if (this.#runs.get(id) === run) this.#runs.delete(id);
     this.#closing.set(id, (this.#closing.get(id) ?? 0) + 1);
     this.#changed.emit(id);
     const closing = run.instance ? run.instance.close() : run.driver.then((driver) => driver.close(), () => undefined);
-    return closing.catch((error) => this.#log(`job ${id}: close failed: ${message(error)}`)).finally(() => {
+    return closing.then(() => true, (error) => {
+      this.#log(`job ${id}: close failed: ${message(error)}`);
+      return false;
+    }).finally(() => {
       const count = this.#closing.get(id) ?? 1;
       if (count === 1) this.#closing.delete(id);
       else this.#closing.set(id, count - 1);

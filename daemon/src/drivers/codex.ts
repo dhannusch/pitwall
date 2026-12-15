@@ -141,6 +141,7 @@ export class CodexDriver implements Driver {
   #thread: string | undefined;
   #turn: { id: string; text: string } | undefined;
   #endedTurn: string | undefined;
+  #progress: DriverStart["progress"];
 
   constructor({ command = ["codex"], requestTimeoutMs = 30000, closeGraceMs = CLOSE_GRACE_MS }: CodexDriverOptions = {}) {
     this.#command = command;
@@ -152,7 +153,8 @@ export class CodexDriver implements Driver {
     return this.#thread;
   }
 
-  async start({ task, dir, sessionId, mcpServers, setup }: DriverStart): Promise<void> {
+  async start({ task, dir, sessionId, mcpServers, setup, progress }: DriverStart): Promise<void> {
+    this.#progress = progress;
     this.#dir = dir;
     const [bin = "codex", ...prefix] = this.#command;
     const proc = spawn(bin, [...prefix, "app-server"], { cwd: dir, env: workerEnv(process.env, []), stdio: "pipe", detached: process.platform !== "win32" });
@@ -294,6 +296,7 @@ export class CodexDriver implements Driver {
   #onNotification({ method, params }: JsonRpcNotification) {
     const threadId = (params as { threadId?: unknown } | undefined)?.threadId;
     if (typeof threadId === "string" && this.#thread !== undefined && threadId !== this.#thread) return;
+    if (method.startsWith("item/") && /delta$/i.test(method)) this.#progress?.();
     const handle = this.#notifications[method as keyof ServerNotifications] as ((p: unknown) => void) | undefined;
     handle?.(params);
   }
@@ -314,6 +317,9 @@ export class CodexDriver implements Driver {
 
   #item(table: ItemTable, item: ThreadItem, turnId: string) {
     if (this.#turn?.id !== turnId) return;
+    if (["commandExecution", "mcpToolCall", "dynamicToolCall", "collabAgentToolCall", "sleep"].includes(item.type)) {
+      this.#progress?.({ id: item.id, running: table === itemStarted });
+    } else this.#progress?.();
     const describe = table[item.type] as ((item: ThreadItem, dir: string) => Activity[]) | undefined;
     for (const [kind, line] of describe?.(item, this.#dir) ?? []) this.#activity(kind, line);
   }

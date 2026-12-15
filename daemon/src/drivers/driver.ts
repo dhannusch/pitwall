@@ -22,6 +22,8 @@ export type JobSetup = {
 
 export type DriverStart = {
   task: string;
+  /** Live progress that need not create a transcript row, including streaming deltas and tool boundaries. */
+  progress?: (tool?: { id: string; running: boolean }) => void;
   dir: string;
   sessionId?: string;
   /** Every MCP server for the run: the bridge's and the loadout's. */

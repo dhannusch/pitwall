@@ -2,7 +2,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CodexDriver, refusesLogin, threadParams } from "./codex.ts";
 import type { DriverEvent, JobSetup } from "./driver.ts";
 
@@ -37,8 +37,9 @@ function replay(path: string) {
     for (let next = await events.next(); !next.done; next = await events.next()) seen.push(next.value);
     return seen;
   };
-  const start = (task: string, sessionId?: string, setup?: JobSetup) => driver.start({ task, dir, sessionId, mcpServers: [], setup });
-  return { driver, until, ended, rest, start };
+  const progress = vi.fn();
+  const start = (task: string, sessionId?: string, setup?: JobSetup) => driver.start({ task, dir, sessionId, mcpServers: [], setup, progress });
+  return { driver, until, ended, rest, start, progress };
 }
 
 function rewrite(name: string, edit: (lines: Record<string, unknown>[]) => unknown[]) {
@@ -105,6 +106,9 @@ describe("CodexDriver on recorded app-server output", () => {
     await run.start("Create hello.js and test.js, then run node test.js.");
     const seen = await run.until(turnEnd);
 
+    const tools = run.progress.mock.calls.flat();
+    expect(tools.map((tool) => tool.running)).toEqual([true, false, true, false]);
+    expect(tools[0].id).toBe(tools[1].id);
     expect(run.driver.sessionId).toBe("01a22e58-a9b4-7f23-a926-a62bff2837f2");
     expect(lines(seen)).toEqual([
       "message thread 01a22e58-a9b4-7f23-a926-a62bff2837f2 model=gpt-6.1-sol effort=low",

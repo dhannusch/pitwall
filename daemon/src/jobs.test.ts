@@ -4,8 +4,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Readable } from "node:stream";
 import { setTimeout as sleep } from "node:timers/promises";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { AgentId, EventId, JobId, WorkerId, type Job, type Worker } from "@pitwall/protocol";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { AgentId, EventId, JobId, WebhookNotice, WorkerId, type Job, type Worker } from "@pitwall/protocol";
 import type { Driver, DriverEvent, DriverStart } from "./drivers/driver.ts";
 import { publishGuidance } from "./guidance.ts";
 import { Jobs, pickWorker, type Tool, type TurnLogin } from "./jobs.ts";
@@ -131,6 +131,7 @@ async function setup() {
 }
 
 async function teardown() {
+  await jobs.close();
   for (const driver of drivers) await driver.close();
   await sleep(20);
   store.close();
@@ -170,6 +171,132 @@ async function started(over: Partial<RequestOf<"run">> = {}): Promise<{ job: Job
   await working(job.id);
   return { job: jobs.get(job.id), driver: lastDriver() };
 }
+
+describe("stall recovery", () => {
+  beforeEach(() => { vi.useFakeTimers({ toFake: ["Date", "performance", "setInterval", "clearInterval"] }); });
+  afterEach(() => { vi.restoreAllMocks(); vi.useRealTimers(); });
+  withJobs();
+
+  const resume = async (attempt: number) => {
+    vi.advanceTimersByTime(600_000);
+    await until(() => drivers.length, (n) => n === attempt + 1, "replacement driver");
+    return lastDriver();
+  };
+
+  it.each(["claude", "codex"] as const)("resumes a silent %s session without closing the job", async (worker) => {
+    const { job, driver } = await started({ worker });
+    vi.advanceTimersByTime(585_000);
+    expect(driver.closed).toBe(false);
+    vi.advanceTimersByTime(15_000);
+    expect(driver.closed).toBe(true);
+    expect(jobs.get(job.id).state).toBe("working");
+    await until(() => drivers.length, (n) => n === 2, "resume");
+    expect(lastDriver().started).toMatchObject({ dir: job.dir, sessionId: job.sessionId, task: expect.stringContaining("stall") });
+    expect(store.listEvents(job.id)).toMatchObject([{ line: expect.stringContaining("no activity for 600s") }]);
+    expect(store.listMessages(job.id)).toMatchObject([{ kind: "note", body: expect.stringContaining("attempt 1") }]);
+    lastDriver().emit({ type: "turn-end", outcome: "completed", text: "finished" });
+    expect((await jobs.settled(job.id)).state).toBe("completed");
+  });
+
+  it("checks every working job after suspend and spares workers that make progress on wake", async () => {
+    const silent = await started();
+    const active = await started({ worker: "claude" });
+    vi.setSystemTime(Date.now() + 38 * 60_000);
+    vi.advanceTimersByTime(15_000);
+    expect(silent.driver.closed).toBe(false);
+    active.driver.emit({ type: "activity", kind: "message", at: now, line: "back" });
+    await until(() => jobs.lastActivity(active.job.id), Boolean, "activity");
+    vi.advanceTimersByTime(30_000);
+    expect(silent.driver.closed).toBe(true);
+    expect(jobs.lastActivity(silent.job.id)?.line).toContain("clock jump");
+    expect(active.driver.closed).toBe(false);
+    await until(() => drivers.length, (n) => n === 3, "resume");
+  });
+
+  it("protects parallel tools and input waits and restarts the idle window on progress", async () => {
+    const { driver, job } = await started();
+    const progress = driver.started!.progress!;
+    for (const id of ["a", "b"]) progress({ id, running: true });
+    progress({ id: "a", running: false });
+    vi.advanceTimersByTime(1_200_000);
+    progress({ id: "b", running: false });
+    for (let i = 0; i < 3; i++) {
+      vi.advanceTimersByTime(585_000);
+      progress();
+    }
+    jobs.requireInput(job.id);
+    vi.advanceTimersByTime(3_600_000);
+    jobs.acceptAnswer(job.id);
+    vi.advanceTimersByTime(585_000);
+    expect(driver.closed).toBe(false);
+    expect(drivers).toHaveLength(1);
+  });
+
+  it("limits the silence allowed for a tool that never reports completion", async () => {
+    const { job, driver } = await started();
+    driver.started!.progress!({ id: "long-command", running: true });
+    vi.advanceTimersByTime(3_585_000);
+    expect(driver.closed).toBe(false);
+    vi.advanceTimersByTime(15_000);
+    expect(driver.closed).toBe(true);
+    expect(jobs.lastActivity(job.id)?.line).toContain("no tool activity");
+    await until(() => drivers.length, (n) => n === 2, "resume");
+  });
+
+  it("fails without starting a fresh session if the worker never reported an ID", async () => {
+    vi.spyOn(FakeDriver.prototype, "start").mockImplementationOnce(async () => {});
+    const { job, driver } = await started();
+    vi.advanceTimersByTime(600_000);
+    expect(driver.closed).toBe(true);
+    expect(jobs.get(job.id)).toMatchObject({ state: "failed", result: { summary: expect.stringContaining("no session ID") } });
+    expect(drivers).toHaveLength(1);
+  });
+
+  it("honors a stop while the stalled worker is closing", async () => {
+    const { job, driver } = await started();
+    let finish = () => {};
+    const closing = new Promise<void>((resolve) => { finish = resolve; });
+    vi.spyOn(driver, "close").mockImplementationOnce(() => closing);
+    vi.advanceTimersByTime(600_000);
+    const stopped = jobs.stop(job.id);
+    finish();
+    expect((await stopped).state).toBe("canceled");
+    await sleep(20);
+    expect(drivers).toHaveLength(1);
+  });
+
+  it("fails safely if the old process never confirms exit", async () => {
+    const { job, driver } = await started();
+    vi.spyOn(driver, "close").mockImplementationOnce(async () => { throw new Error("close failed"); });
+    vi.advanceTimersByTime(600_000);
+    expect((await jobs.settled(job.id)).result?.summary).toContain("could not confirm stalled worker exit");
+    expect(drivers).toHaveLength(1);
+  });
+
+  it("fails after two resumes and sends the normal result webhook", async () => {
+    const paths = pitwallPaths({ PITWALL_HOME: root });
+    const send = vi.spyOn(globalThis, "fetch").mockImplementation(async () => new Response("ok"));
+    const bridge = new Bridge(store, paths, jobs, () => {});
+    try {
+      const { job } = await started();
+      await resume(1);
+      const last = await resume(2);
+      vi.advanceTimersByTime(600_000);
+      expect(last.closed).toBe(true);
+      expect(drivers).toHaveLength(3);
+      expect(jobs.get(job.id)).toMatchObject({ state: "failed", result: { summary: expect.stringContaining("limit of 2") } });
+      const result = store.listMessages(job.id).at(-1)!;
+      expect(result.kind).toBe("result");
+      writeFileSync(join(root, "agents.json"), JSON.stringify({ grok: { url: "http://127.0.0.1:9999/wake", secret: crypto.randomUUID() } }));
+      await vi.advanceTimersByTimeAsync(500);
+      const [url, request] = send.mock.calls.at(-1)!;
+      expect(url).toBe("http://127.0.0.1:9999/wake");
+      expect(WebhookNotice.parse(JSON.parse(String(request?.body)))).toMatchObject({
+        id: result.id, kind: "result", job: job.id, agent: "grok",
+      });
+    } finally { await bridge.close(); }
+  });
+});
 
 describe("run", () => {
   withJobs();
