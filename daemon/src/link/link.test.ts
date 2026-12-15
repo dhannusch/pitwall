@@ -1,5 +1,6 @@
 import { createServer } from "node:http";
 import { once } from "node:events";
+import { WebSocketServer, type WebSocket } from "ws";
 import { DaemonId } from "@pitwall/protocol";
 import { openLinkDb, writeCredentials } from "./db.ts";
 import { pair } from "./pair.ts";
@@ -21,6 +22,77 @@ describe("backoffMs", () => {
   it("spreads retries anywhere below the cap", () => {
     expect(backoffMs(3, () => 0)).toBe(0);
     expect(backoffMs(3, () => 0.25)).toBe(1000);
+  });
+});
+
+describe("link heartbeat", () => {
+  async function connected(cleanup: (fn: () => void) => void) {
+    const server = new WebSocketServer({ host: "127.0.0.1", port: 0 });
+    await once(server, "listening");
+    const dashboardUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+    const home = mkdtempSync(join(tmpdir(), "pitwall-heartbeat-"));
+    const store = Store.open(join(home, "store.db"));
+    const db = openLinkDb(home);
+    writeCredentials(db, { dashboardUrl, daemonId: DaemonId.parse(crypto.randomUUID()), key: "test-key" });
+    db.close();
+
+    vi.useFakeTimers({ toFake: ["Date", "performance", "setInterval", "clearInterval", "setTimeout", "clearTimeout"] });
+    const link = startLink({ store, home, dashboardUrl });
+    cleanup(() => {
+      link.close();
+      for (const client of server.clients) client.terminate();
+      server.close();
+      vi.useRealTimers();
+      store.close();
+      rmSync(home, { recursive: true, force: true });
+    });
+    const accept = async () => {
+      const [peer] = await once(server, "connection") as [WebSocket];
+      peer.send(JSON.stringify({ type: "ack", upTo: 0 }));
+      const [hello] = await once(peer, "message");
+      expect(JSON.parse(hello.toString())).toMatchObject({ type: "hello", seq: 1 });
+      return peer;
+    };
+    const peer = await accept();
+    return { peer, link, accept };
+  }
+
+  it("terminates an unresponsive socket and replays the unacked hello on a fresh one", async ({ onTestFinished }) => {
+    const { peer, accept } = await connected(onTestFinished);
+    const ping = once(peer, "message");
+    vi.advanceTimersByTime(10_000);
+    expect((await ping)[0].toString()).toBe("ping");
+    const closed = once(peer, "close");
+    const replacement = accept();
+    vi.advanceTimersByTime(10_500);
+    expect((await closed)[0]).toBe(1006);
+    await replacement;
+  });
+
+  it("reconnects on the first watchdog tick after a wall clock jump", async ({ onTestFinished }) => {
+    const { accept } = await connected(onTestFinished);
+    const replacement = accept();
+    vi.setSystemTime(Date.now() + 22 * 60_000);
+    vi.advanceTimersByTime(1500);
+    await replacement;
+  });
+
+  it("keeps the same connection through idle pongs and regular acknowledgments", async ({ onTestFinished }) => {
+    const { peer, link } = await connected(onTestFinished);
+    const ping = once(peer, "message");
+    vi.advanceTimersByTime(10_000);
+    expect((await ping)[0].toString()).toBe("ping");
+    peer.send("pong");
+    peer.send(JSON.stringify({ type: "ack", upTo: 1 }));
+    await link.acked(1);
+    for (let i = 0; i < 5; i++) {
+      vi.advanceTimersByTime(8000);
+      const received = once(peer, "message");
+      const seq = link.enqueue({ type: "loadout.request", request: crypto.randomUUID() });
+      expect(JSON.parse((await received)[0].toString())).toMatchObject({ seq });
+      peer.send(JSON.stringify({ type: "ack", upTo: seq }));
+      await link.acked(seq);
+    }
   });
 });
 

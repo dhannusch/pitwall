@@ -1,5 +1,6 @@
 import { dashboardOrigin } from "./origin.ts";
 import { readFileSync } from "node:fs";
+import WebSocket from "ws";
 import { z } from "zod";
 import { DAEMON_KEY_HEADER, DAEMON_KEY_REVOKED, DISMISS_UNTRACKED_FEATURE, PUBLISH_FEATURE, parseDashboardMessage, type DashboardMessage } from "@pitwall/protocol";
 import type { CommandHandler } from "../stream.ts";
@@ -25,7 +26,8 @@ export class NotPaired extends Error {
 
 const CONNECT_TIMEOUT_MS = 10_000;
 const PING_AFTER_MS = 10_000;
-const DEAD_AFTER_MS = 25_000;
+const PONG_TIMEOUT_MS = 10_000;
+const CLOCK_JUMP_MS = 10_000;
 const IN_FLIGHT = 256;
 
 /** Full jitter: a random wait up to a cap that doubles with each failed attempt, to at most 10 s. */
@@ -72,8 +74,7 @@ export function startLink({ store, home, dashboardUrl, followStore = false, onEr
   let rejected: Error | undefined;
   let waiters: { seq: number; resolve: () => void; reject: (error: Error) => void }[] = [];
 
-  // Node's WebSocket hides the HTTP status of a failed upgrade. Only stop on
-  // an explicit rejection, so a network outage still gets normal retries.
+  // Confirm a failed upgrade with the dashboard before asking the owner to pair again.
   async function keyRejected() {
     try {
       const response = await fetch(`${origin}/link`, {
@@ -85,9 +86,9 @@ export function startLink({ store, home, dashboardUrl, followStore = false, onEr
     }
   }
 
-  async function disconnected(code?: number) {
+  async function disconnected(code: number, checkKey: boolean) {
     if (closed) return;
-    if (code === DAEMON_KEY_REVOKED || (code === undefined && await keyRejected())) {
+    if (code === DAEMON_KEY_REVOKED || (checkKey && await keyRejected())) {
       if (closed) return;
       rejected = new Error(`Dashboard key rejected. Re-pair this computer with pitwall pair ${origin} and approve the new code.`);
       clearInterval(sync);
@@ -108,9 +109,12 @@ export function startLink({ store, home, dashboardUrl, followStore = false, onEr
   }
 
   function connect() {
-    const ws = new WebSocket(url, { headers });
+    const ws = new WebSocket(url, { headers, perMessageDeflate: false });
     const commands = new AbortController();
-    let heardAt = Date.now();
+    let wall = Date.now();
+    let mono = performance.now();
+    let lastResponse = mono;
+    let pingAt: number | undefined;
     let sentUpTo: number | undefined;
 
     const flush = () => {
@@ -124,18 +128,35 @@ export function startLink({ store, home, dashboardUrl, followStore = false, onEr
     };
 
     const watchdog = setInterval(() => {
-      const silence = Date.now() - heardAt;
-      if (silence > (sentUpTo === undefined ? CONNECT_TIMEOUT_MS : DEAD_AFTER_MS)) drop();
-      else if (silence > PING_AFTER_MS && ws.readyState === WebSocket.OPEN) ws.send("ping");
+      const now = performance.now();
+      const wallNow = Date.now();
+      // Sleep can pause the monotonic clock or advance both clocks together.
+      // Sample independently of messages queued before the pause.
+      const elapsed = now - mono;
+      const skew = wallNow - wall - elapsed;
+      wall = wallNow;
+      mono = now;
+      if (Math.abs(skew) >= CLOCK_JUMP_MS || elapsed >= CLOCK_JUMP_MS) return drop();
+
+      if (sentUpTo === undefined) {
+        if (now - lastResponse >= CONNECT_TIMEOUT_MS) drop();
+      } else if (pingAt !== undefined) {
+        if (now - pingAt >= PONG_TIMEOUT_MS) drop();
+      } else if (now - lastResponse >= PING_AFTER_MS && ws.readyState === WebSocket.OPEN) {
+        // The Durable Object auto-responds even while hibernating.
+        pingAt = now;
+        ws.send("ping");
+      }
     }, 1000);
 
-    const drop = (code?: number) => {
+    const drop = (code = 1006, checkKey = false) => {
       if (socket !== self) return;
       socket = undefined;
       commands.abort();
       clearInterval(watchdog);
-      ws.close();
-      void disconnected(code);
+      // A close handshake can itself get stuck behind unsent data.
+      ws.terminate();
+      void disconnected(code, checkKey);
     };
 
     const self = { flush, drop };
@@ -143,7 +164,11 @@ export function startLink({ store, home, dashboardUrl, followStore = false, onEr
 
     ws.onmessage = ({ data }) => {
       if (socket !== self) return;
-      heardAt = Date.now();
+      if (data === "pong" && pingAt !== undefined) {
+        pingAt = undefined;
+        lastResponse = performance.now();
+        return;
+      }
       const message = parseFrame(data);
       if (message && message.type !== "ack") {
         const send = (frame: Parameters<Parameters<CommandHandler>[1]>[0]) => {
@@ -155,13 +180,14 @@ export function startLink({ store, home, dashboardUrl, followStore = false, onEr
         return;
       }
       if (message?.type !== "ack") return;
+      lastResponse = performance.now();
       onAck(message.upTo);
       if (sentUpTo === undefined) attempt = 0;
       sentUpTo = Math.max(sentUpTo ?? 0, ackedUpTo);
       flush();
     };
-    ws.onclose = ({ code }) => drop(code === 1006 ? undefined : code);
-    ws.onerror = () => drop();
+    ws.onclose = ({ code }) => drop(code);
+    ws.onerror = () => drop(1006, sentUpTo === undefined);
   }
 
   outbox.enqueue({ type: "hello", daemonId: credentials.daemonId, version, workers: store.listWorkers(), capabilities: ["claude-browser-login"], features: [PUBLISH_FEATURE, DISMISS_UNTRACKED_FEATURE] });
