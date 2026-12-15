@@ -290,7 +290,7 @@ The tool waits 120 seconds by default. Set `askTimeoutSeconds` in `$PITWALL_HOME
 
 ### Stalled workers
 
-Every 15 seconds the daemon checks its own working jobs. Set `stallTimeoutSeconds` in `$PITWALL_HOME/config.json` to a positive whole number of seconds. The default is 600. Worker messages, partial output, subagent activity and tool progress reset the timer. Usage reports alone do not. A running command or tool normally gets at least an hour of silence. Waiting for a subagent uses the regular timeout. Jobs waiting for input are exempt.
+Every 15 seconds the daemon checks its own working jobs. Set `stallTimeoutSeconds` in `$PITWALL_HOME/config.json` to a positive whole number of seconds. The default is 600. Worker messages, partial output and tool progress reset the timer. Usage reports alone do not. Only the parent worker’s own commands and tools normally get an hour of silence. Waiting for a subagent uses the regular timeout. A subagent’s progress counts only while the parent explicitly waits for that subagent. Jobs waiting for input are exempt.
 
 When wall time gains at least a minute on the monotonic clock, the daemon counts the gap toward the configured timeout, even during a tool call. Once the timeout is reached, the worker gets another 30 seconds to show progress.
 

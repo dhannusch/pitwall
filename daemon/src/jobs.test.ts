@@ -274,6 +274,38 @@ describe("stall recovery", () => {
     await until(() => drivers.length, (n) => n === 3, "resume");
   });
 
+  it("recovers a stalled parent despite continuous background child messages and tool activity", async () => {
+    const { job, driver } = await started({ worker: "claude" });
+    const progress = driver.started!.progress!;
+    progress({ id: "wait", running: true, waitFor: ["foreground"] });
+    for (let i = 0; i < 10; i++) {
+      progress({ child: "background" });
+      driver.emit({ type: "activity", child: "background", kind: "tool", line: `step ${i}`, at: now });
+      await until(() => jobs.lastActivity(job.id)?.line, (line) => line === `step ${i}`, "child transcript");
+      vi.advanceTimersByTime(60_000);
+    }
+    expect(driver.closed).toBe(true);
+    await until(() => drivers.length, (n) => n === 2, "parent recovery");
+    expect(lastDriver().started?.sessionId).toBe(job.sessionId);
+  });
+
+  it("credits only the child being awaited and stops credit when the wait ends", async () => {
+    const { driver } = await started();
+    const progress = driver.started!.progress!;
+    progress({ id: "wait", running: true, waitFor: ["child"] });
+    for (let i = 0; i < 3; i++) {
+      vi.advanceTimersByTime(540_000);
+      progress({ child: "child" });
+    }
+    expect(driver.closed).toBe(false);
+    progress({ id: "wait", running: false });
+    vi.advanceTimersByTime(540_000);
+    progress({ child: "child" });
+    vi.advanceTimersByTime(60_000);
+    expect(driver.closed).toBe(true);
+    await until(() => drivers.length, (n) => n === 2, "parent recovery");
+  });
+
   it("protects parallel tools and input waits and restarts the idle window on progress", async () => {
     const { driver, job } = await started();
     const progress = driver.started!.progress!;
@@ -514,7 +546,8 @@ describe("driver events", () => {
     driver.emit({ type: "turn-end", outcome: "completed", text: "done" });
     await jobs.settled(job.id);
     driver.emit({ type: "activity", at: now, kind: "usage", line: "tokens total=10" });
-    await until(() => store.listEvents(job.id), (e) => e.length === 1, "usage event");
+    driver.emit({ type: "activity", at: now, kind: "message", child: "background", line: "late child output" });
+    await until(() => store.listEvents(job.id), (e) => e.length === 2, "usage and child events");
     expect(jobs.get(job.id).state).toBe("completed");
     driver.emit({ type: "activity", at: now, kind: "message", line: "also doing the steer" });
     await working(job.id);

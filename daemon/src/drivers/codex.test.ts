@@ -1,3 +1,4 @@
+import { spawnSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -254,12 +255,16 @@ describe("CodexDriver on edited recordings", () => {
       const start = all.find((line) => line.method === "turn/started")!;
       const { threadId, turn } = start.params as { threadId: string; turn: { id: string } };
       const parent = { threadId, turnId: turn.id };
+      const wait = { type: "collabAgentToolCall", id: "wait", tool: "wait", receiverThreadIds: ["child"] };
       return [
         ...all.slice(0, all.indexOf(start) + 1),
-        { method: "item/started", params: { ...parent, item: { type: "collabAgentToolCall", id: "agent" } } },
+        { method: "item/started", params: { ...parent, item: { type: "collabAgentToolCall", id: "agent", tool: "spawnAgent" } } },
         { method: "item/agentMessage/delta", params: { ...parent, delta: "partial" } },
         { method: "item/started", params: { threadId: "child", item: { type: "commandExecution", id: "tool" } } },
+        { method: "item/started", params: { ...parent, item: wait } },
+        { method: "item/completed", params: { ...parent, item: { type: "subAgentActivity", agentThreadId: "other" } } },
         { method: "item/agentMessage/delta", params: { threadId: "child", delta: "child" } },
+        { method: "item/completed", params: { ...parent, item: wait } },
         { method: "turn/completed", params: { threadId: "child", turn: { id: "child-turn", status: "failed" } } },
         all.find((line) => line.method === "turn/completed"),
         { exit: 0 },
@@ -268,7 +273,10 @@ describe("CodexDriver on edited recordings", () => {
     const run = replay(path);
     await run.start("test");
     const seen = await run.rest();
-    expect(run.progress.mock.calls).toEqual([[], [], [], []]);
+    expect(run.progress.mock.calls).toEqual([
+      [], [], [{ child: "child" }], [{ id: "wait", running: true, waitFor: ["child"] }],
+      [{ child: "other" }], [{ child: "child" }], [{ id: "wait", running: false, waitFor: ["child"] }],
+    ]);
     expect(seen.filter(turnEnd)).toMatchObject([{ outcome: "completed" }]);
     expect(seen.some(tool(/./))).toBe(false);
   });
@@ -337,6 +345,34 @@ describe("CodexDriver on edited recordings", () => {
 
 
 describe("unresponsive app-server requests", () => {
+  it.skipIf(process.platform === "win32")("kills a grandchild with no inherited pipes when the leader exits on EOF", async () => {
+    const server = join(dir, "server.mjs");
+    writeFileSync(server, `
+      import { spawn } from "node:child_process";
+      import { writeFileSync } from "node:fs";
+      const child = spawn(process.execPath, ["-e", "setTimeout(() => {}, 30000)"], { stdio: "ignore" });
+      writeFileSync("child.pid", String(child.pid));
+      child.unref();
+      await import(${JSON.stringify(join(fixtures, "replay.ts"))});
+    `);
+    const driver = new CodexDriver({ command: [process.execPath, server, fixture("simple"), dir] });
+    await driver.start({ task: "test", dir, mcpServers: [] });
+    const pid = Number(readFileSync(join(dir, "child.pid"), "utf8"));
+    const alive = () => {
+      // A zombie can remain until the host reaps it, but cannot run or write files.
+      const ps = spawnSync("ps", ["-p", String(pid), "-o", "stat="], { encoding: "utf8" });
+      if (ps.error) throw ps.error;
+      return ps.status === 0 && !ps.stdout.trim().startsWith("Z");
+    };
+    try {
+      expect(alive()).toBe(true);
+      await driver.close();
+      await vi.waitFor(() => expect(alive()).toBe(false));
+    } finally {
+      if (alive()) process.kill(pid, "SIGKILL");
+    }
+  });
+
   it("bounds startup when the installed process does not answer", async () => {
     const stalled = join(dir, "stalled.mjs");
     writeFileSync(stalled, "process.stdin.resume(); process.on('SIGTERM', () => {}); setInterval(() => {}, 1000);\n");

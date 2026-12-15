@@ -201,9 +201,15 @@ describe("ClaudeDriver", () => {
     await driver.start({ ...start, task: "partial", progress });
     await driver.close();
     await done;
-    expect(progress.mock.calls).toEqual([[], [], [], []]);
+    expect(progress.mock.calls).toEqual([
+      [], [], [], [{ id: "agent", running: true, waitFor: ["agent"] }],
+      [{ child: "agent" }], [{ child: "task" }], [{ child: "task" }],
+      [], [{ id: "agent", running: false }],
+    ]);
     expect(lines(events, "message")).toEqual(["child output"]);
-    expect(lines(events, "tool")).toHaveLength(2);
+    expect(events).toContainEqual(expect.objectContaining({ kind: "message", child: "agent" }));
+    expect(events).toContainEqual(expect.objectContaining({ kind: "tool", child: "task" }));
+    expect(lines(events, "tool")).toHaveLength(3);
   });
 
   it("captures the session and ends events with no failure when closed after a turn", async () => {

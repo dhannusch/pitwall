@@ -136,12 +136,16 @@ const RefusedLogin = z.object({ type: z.literal("assistant"), error: z.literal("
 /** Claude Code refused its own login on this line, so the turn that ends next never reached a model. */
 export const refusesLogin = (raw: unknown): boolean => RefusedLogin.safeParse(raw).success;
 
+const ChildLine = z.object({ parent_tool_use_id: z.string().min(1) });
 const ToolMessage = z.object({
   type: z.enum(["assistant", "user"]),
   message: z.object({ content: z.array(z.unknown()) }),
 });
 const ToolBlock = z.discriminatedUnion("type", [
-  z.object({ type: z.literal("tool_use"), id: z.string(), name: z.string() }),
+  z.object({
+    type: z.literal("tool_use"), id: z.string(), name: z.string(),
+    input: z.object({ run_in_background: z.boolean().optional() }).optional(),
+  }),
   z.object({ type: z.literal("tool_result"), tool_use_id: z.string() }),
 ]);
 
@@ -274,6 +278,18 @@ export class ClaudeDriver implements Driver {
     let refused = false;
     for await (const line of createInterface({ input: proc.stdout, crlfDelay: Infinity })) {
       const raw = parseJson(line);
+      const child = ChildLine.safeParse(raw).data?.parent_tool_use_id;
+      if (child) {
+        // Child tools, results and partial blocks belong to the child. Retain its
+        // transcript without letting it change the parent session or finish its turn.
+        if (ToolMessage.safeParse(raw).success || Head.safeParse(raw).data?.type === "stream_event") {
+          this.#progress?.({ child });
+        }
+        for (const event of parseClaudeLine(raw, new Date())) {
+          if (event.type === "activity") yield { ...event, child };
+        }
+        continue;
+      }
       this.#sessionId = SessionLine.safeParse(raw).data?.session_id ?? this.#sessionId;
       // Partial chunks are liveness signals only. Full assistant blocks own the transcript.
       if (Head.safeParse(raw).data?.type === "stream_event") {
@@ -285,8 +301,12 @@ export class ClaudeDriver implements Driver {
         this.#progress?.();
         for (const block of content) {
           const tool = ToolBlock.safeParse(block).data;
-          if (tool?.type === "tool_use" && tool.name !== "Task" && tool.name !== "Agent") {
-            this.#progress?.({ id: tool.id, running: true });
+          if (tool?.type === "tool_use") {
+            if (tool.name === "Task" || tool.name === "Agent") {
+              if (!tool.input?.run_in_background) this.#progress?.({ id: tool.id, running: true, waitFor: [tool.id] });
+            } else {
+              this.#progress?.({ id: tool.id, running: true });
+            }
           }
           if (tool?.type === "tool_result") this.#progress?.({ id: tool.tool_use_id, running: false });
         }

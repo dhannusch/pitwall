@@ -283,9 +283,9 @@ const rules: { [T in JobInput["type"]]: Rule<Extract<JobInput, { type: T }>> } =
     return [...failed, { kind: "run", next: "done" }];
   },
 
-  activity: (job, { at, kind, line }, ctx) => [
+  activity: (job, { at, kind, line, child }, ctx) => [
     // A reply that reaches Claude as a turn ends runs as Claude's next turn, after the job completed.
-    ...(job.state === "completed" && kind !== "usage"
+    ...(job.state === "completed" && child === undefined && kind !== "usage"
       ? [{ kind: "job", change: { move: "resume" } } as const, { kind: "run", next: "busy" } as const]
       : []),
     { kind: "event", event: { id: EventId.parse(ctx.newId()), job: job.id, at, kind, line } },
@@ -430,7 +430,7 @@ export class Jobs {
     const job = this.get(id);
     if (job.state !== "input-required" && job.state !== "working") throw closed(job);
     this.#update(job.id, { move: "answer" });
-    this.workerProgress(job.id);
+    this.#runs.get(job.id)?.watch.progress();
   }
 
   async answerInput(id: string, text?: string): Promise<Job> {
@@ -629,10 +629,6 @@ export class Jobs {
     }
   }
 
-  workerProgress(id: JobId): void {
-    this.#runs.get(id)?.watch.progress();
-  }
-
   #checkStalls(): void {
     if (!this.#runs.size) return;
     let seconds = 600;
@@ -699,7 +695,11 @@ export class Jobs {
       // Both drivers escalate to SIGKILL after ten seconds. Fail safely if exit still isn't confirmed.
       if (closing) {
         self.waitingForExit = true;
-        const exited = await Promise.race([closing, sleep(15_000, false, { ref: false })]);
+        let timer: NodeJS.Timeout | undefined;
+        const timeout = new Promise<false>((resolve) => {
+          timer = setTimeout(() => resolve(false), 15_000).unref();
+        });
+        const exited = await Promise.race([closing, timeout]).finally(() => clearTimeout(timer));
         if (!exited) throw new Error("could not confirm stalled worker exit");
         self.waitingForExit = false;
         self.watch.progress();
@@ -744,7 +744,7 @@ export class Jobs {
         if (event.type === "turn-end") {
           run.pending = [];
           run.watch.endTurn();
-        } else if (event.type === "activity" && event.kind !== "usage") run.watch.progress();
+        } else if (event.type === "activity" && event.child === undefined && event.kind !== "usage") run.watch.progress();
         this.#input(id, run, driver, event.type === "turn-end" ? { ...event, changes: await this.#changes(id) } : event);
       }
       if (this.#runs.get(id) === run) this.#input(id, run, driver, { type: "exited", changes: await this.#changes(id) });

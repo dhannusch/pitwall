@@ -1,27 +1,44 @@
+import type { DriverProgress } from "./drivers/driver.ts";
+
+const stamp = () => ({ wall: Date.now(), mono: performance.now() });
+
 /** A single process's silence, measured from receipt rather than timestamps supplied by the worker. */
 export class StallWatch {
-  #wall = Date.now();
-  #mono = performance.now();
+  #parent = stamp();
+  #awaitedChild: ReturnType<typeof stamp> | undefined;
   #wake: number | undefined;
   readonly #tools = new Set<string>();
+  readonly #waits = new Map<string, readonly string[]>();
 
-  progress = (tool?: { id: string; running: boolean }): void => {
-    this.#wall = Date.now();
-    this.#mono = performance.now();
+  progress = (update?: DriverProgress): void => {
+    if (update && "child" in update) {
+      if (![...this.#waits.values()].some((ids) => ids.includes(update.child))) return;
+      this.#awaitedChild = stamp();
+    } else {
+      this.#parent = stamp();
+      this.#awaitedChild = undefined;
+      if (update?.running) {
+        if (update.waitFor) this.#waits.set(update.id, update.waitFor);
+        else this.#tools.add(update.id);
+      } else if (update) {
+        this.#waits.delete(update.id);
+        this.#tools.delete(update.id);
+      }
+    }
     this.#wake = undefined;
-    if (tool?.running) this.#tools.add(tool.id);
-    else if (tool) this.#tools.delete(tool.id);
   };
 
   endTurn(): void {
     this.#tools.clear();
+    this.#waits.clear();
     this.progress();
   }
 
   reason(idleMs: number): string | undefined {
     const now = performance.now();
-    const elapsed = now - this.#mono;
-    const wall = Date.now() - this.#wall;
+    const last = this.#awaitedChild ?? this.#parent;
+    const elapsed = now - last.mono;
+    const wall = Date.now() - last.wall;
     // Some platforms pause the monotonic clock during sleep. Give queued output time to arrive.
     if (wall >= idleMs && wall - elapsed >= 60_000) {
       this.#wake ??= now;
