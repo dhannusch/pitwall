@@ -21,6 +21,11 @@ const inputSchema = (schema: z.ZodObject, op: string) => {
   return z.toJSONSchema(z.object(shape),{target:'draft-7'});
 };
 const pollingToolUi = {resourceUri:appUri,visibility:['model','app']};
+function jobCardMeta(op: RemoteRequest['op']) {
+  if(op==='status')return {_meta:{ui:pollingToolUi}};
+  if(['run','reply','stop'].includes(op))return {_meta:{ui:{resourceUri:appUri}}};
+  return {};
+}
 const hasScope = (grant: Grant, scope: string) => grant.scope.split(' ').includes(scope);
 const Packet = z.object({jsonrpc:z.literal('2.0'),id:z.union([z.string().max(200),z.number().finite()]).optional(),method:z.string().max(100),params:z.record(z.string(),z.unknown()).optional()});
 const Call = z.object({name:z.string(),arguments:z.record(z.string(),z.unknown()).default({})});
@@ -88,7 +93,7 @@ export class Mcp {
         description:descriptions[op],
         inputSchema:inputSchema(schema,op),
         annotations:{readOnlyHint:!mutation(op),destructiveHint:['stop','disallow'].includes(op),idempotentHint:true,openWorldHint:true},
-        _meta:{ui:op==='status'?pollingToolUi:{resourceUri:appUri}},
+        ...jobCardMeta(op),
       }));
       tools.push({
         name:'pitwall_request_status',
