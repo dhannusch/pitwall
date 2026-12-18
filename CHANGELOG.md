@@ -2,15 +2,25 @@
 
 ## Unreleased
 
+## [0.2.4](https://github.com/dhannusch/pitwall/releases/tag/v0.2.4) - 2026-12-18
+
 ### Added
 
 - Let owners revoke a computer’s key in Settings and pair it again with a new key.
-- Limit pairing requests per source address and in total. The owner can create a single-use pairing invite on the Pair page, which uses reserved slots. Set it as `PITWALL_PAIR_INVITE` when running `pitwall pair` or `pitwall init`.
-- The Pair page lists waiting pairing requests. Cancel one or all of them to free their slots.
+- Let owners create single-use invites and cancel pending requests on the Pair page.
+- Detect stalled workers and try to resume the same job with pending messages. Show how long a worker has been silent in job status.
 
 ### Changed
 
-- Keep sign-in link secrets out of URL paths. Links now carry the secret after `#`. The sign-in page removes it from history and sends it in a same-origin POST. Older path links show a page that asks for a new link.
+- Keep sign-in link secrets out of URL paths. Request a new link if you have an older one.
+- Rate-limit public pairing requests and reserve slots for invites.
+- Update dependencies, including a security fix in `ws`.
+
+### Fixed
+
+- Check for progress when you steer a silent worker so a new message doesn’t hide a stall.
+- Reconnect the dashboard link faster after the computer wakes from sleep.
+- Offer the MCP job card only for job tools so other results no longer open empty cards.
 
 ## [0.2.3](https://github.com/dhannusch/pitwall/releases/tag/v0.2.3) - 2026-12-13
 
