@@ -14,7 +14,7 @@
   },
   "dependencies": {
     "@pitwall/protocol": "*",
-    "ws": "^8.23.1",
+    "ws": "^8.23.2",
     "zod": "^4.6.7"
   },
   "license": "MIT",
@@ -22,6 +22,6 @@
     "node": ">=22.18"
   },
   "devDependencies": {
-    "@types/ws": "^8.5.10"
+    "@types/ws": "^8.18.2"
   }
 }
