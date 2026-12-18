@@ -274,7 +274,8 @@ describe('MCP job card', () => {
   beforeAll(async () => {
     jobUrl = origin + '/job?job=job-live';
     const {daemonId} = await pairDaemon(origin, cookie);
-    const auth = await connect(daemonId);
+    const grant = await authorize(daemonId, 'pitwall:read pitwall:jobs pitwall:folders', true);
+    const auth = z.object({access_token: z.string()}).parse(await (await exchange(grant.client, grant.code)).json());
     const response = await (await rpc(auth.access_token, 'resources/read', {uri})).json();
     const content = z.object({mimeType: z.string(), text: z.string(), _meta: z.unknown()});
     [resource] = z.object({result: z.object({contents: z.tuple([content])})}).parse(response).result.contents;
@@ -322,6 +323,20 @@ describe('MCP job card', () => {
       _meta: {ui},
       inputSchema: {required: ['request_id']},
     });
+  });
+
+  it('attaches the job card to run, reply and stop without polling visibility', () => {
+    for (const name of ['pitwall_run', 'pitwall_reply', 'pitwall_stop']) {
+      expect(tools.find(tool => tool.name === name)).toHaveProperty('_meta.ui', {resourceUri: uri});
+    }
+  });
+
+  it('omits the job card from non-job tools', () => {
+    for (const op of ['usage', 'roots', 'inbox', 'thread', 'allow', 'disallow']) {
+      const tool = tools.find(tool => tool.name === 'pitwall_' + op);
+      expect(tool, op).toBeDefined();
+      expect(tool, op).not.toHaveProperty('_meta.ui');
+    }
   });
 
   function showSummary(summary: string) {
