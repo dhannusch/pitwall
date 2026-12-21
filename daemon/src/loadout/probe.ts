@@ -15,7 +15,6 @@ const exec = promisify(execFile);
 export const unknownProbe: ToolProbe = { version: null, model: null, effort: null, models: [] };
 
 const capital = (value: string) => value.charAt(0).toUpperCase() + value.slice(1);
-const firstPart = (text: string) => text.split(" · ")[0]!.trim();
 
 export async function version(bin: string, signal: AbortSignal): Promise<string | null> {
   try {
@@ -57,7 +56,13 @@ const ClaudeModels = z.object({
   type: z.literal("control_response"),
   response: z.object({
     response: z.object({
-      models: z.array(z.object({ value: z.string(), displayName: z.string().optional(), description: z.string().optional(), supportedEffortLevels: z.array(z.string()).optional() })),
+      models: z.array(z.object({
+        value: z.string(),
+        displayName: z.string().trim().optional(),
+        description: z.string().optional(),
+        resolvedModel: z.string().trim().nullish(),
+        supportedEffortLevels: z.array(z.string()).optional(),
+      })),
     }),
   }),
 });
@@ -71,16 +76,21 @@ export async function probeClaude(signal: AbortSignal, bin = "claude"): Promise<
       (line) => ClaudeModels.safeParse(line).data?.response.response.models, signal),
   ]);
   const fallback = models?.find((m) => m.value === "default");
+  const resolved = fallback?.resolvedModel;
+  const match = resolved ? models?.find((m) => m.value !== "default" && (m.resolvedModel === resolved || m.value === resolved)) : undefined;
+  const description = fallback?.description ?? "";
+  const [name, tagline] = description.split(" · ");
+  const defaultName = (tagline !== undefined && name?.trim()) || match?.displayName || description.trim() || resolved;
   const efforts = (levels: readonly string[] | undefined) => (levels ?? []).filter((e) => EffortName.safeParse(e).success).slice(0, 8);
   return {
     version: v,
-    model: fallback?.description ? { value: firstPart(fallback.description), from: "Claude Code default" } : null,
+    model: defaultName ? { value: defaultName.slice(0, 100), from: "Claude Code default" } : null,
     // Claude Code sends no effort when none is set, which is the API's high effort.
     effort: fallback?.supportedEffortLevels?.length ? { value: "High", from: "Claude Code default" } : null,
     models: (models ?? [])
       .filter((m) => m.value !== "default" && ModelName.safeParse(m.value).success)
       .slice(0, 32)
-      .map((m) => ({ id: m.value, label: (m.description ? firstPart(m.description) : m.displayName ?? m.value).slice(0, 120), efforts: efforts(m.supportedEffortLevels) })),
+      .map((m) => ({ id: m.value, label: (m.displayName || m.value).slice(0, 120), efforts: efforts(m.supportedEffortLevels) })),
   };
 }
 
