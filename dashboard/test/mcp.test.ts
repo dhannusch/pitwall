@@ -76,6 +76,57 @@ describe('OAuth connector boundary',()=>{
 });
 
 describe('MCP command routing',()=>{
+  it('warns on job tools, preserves explicit choices and refreshes usage on polling', async () => {
+    const {daemonId, key} = await pairDaemon(origin, cookie);
+    const link = await openLink(origin, key);
+    await link.next();
+    try {
+      const {access_token} = await connect(daemonId);
+      let seq = 0;
+      const resetsAt = new Date(Date.now() + 3600000).toISOString();
+      async function update(tool: string, usedPercent?: number) {
+        link.send({type:'worker.update', seq:++seq, worker:{
+          id:tool, tool, plan:'test', login:'ok', limits:[{window:'5h', usedPercent, resetsAt}],
+        }});
+        await link.next();
+      }
+      await update('codex', 90);
+      await update('claude');
+      const runId = crypto.randomUUID();
+      const calls = [
+        {op:'run', task:'tiny', worker:'codex', request_id:runId},
+        {op:'status'}, {op:'reply', job:'job-live', text:'yes', request_id:crypto.randomUUID()},
+        {op:'inbox'}, {op:'thread', job:'job-live'}, {op:'usage'},
+      ];
+      for (const {op, ...args} of calls) {
+        const pending = rpc(access_token, 'tools/call', {name:'pitwall_'+op, arguments:args});
+        const sent = await link.next() as {request:string};
+        expect(sent).toMatchObject({command:{op, ...(op === 'run' ? {worker:'codex'} : {})}});
+        const result = {ok:true, result:{job_id:'job-live'}};
+        link.send({type:'remote.result', seq:++seq, request:sent.request, result});
+        await link.next();
+        const response = await (await pending).json() as {result:{structuredContent:unknown, content:{text:string}[]}};
+        const {structuredContent, content} = response.result;
+        expect(structuredContent).toHaveProperty('result', result);
+        if (op === 'usage') {
+          expect(structuredContent).not.toHaveProperty('usage_warning');
+          continue;
+        }
+        expect(structuredContent).toMatchObject({usage_warning:{
+          auto:'claude', windows:[{worker:'codex', window:'5h', used_percent:90, threshold:90, resets_at:resetsAt}],
+        }});
+        expect(content[0]!.text).toContain('codex 5h 90%');
+        if (op === 'run') expect(content[0]!.text).toMatch(/^High usage on requested worker codex\. Prefer claude/);
+      }
+      await update('codex', 79);
+      const poll = await rpc(access_token, 'tools/call', {name:'pitwall_request_status', arguments:{request_id:runId}});
+      const response = await poll.json();
+      expect(response).toHaveProperty('result.structuredContent.result.result.job_id', 'job-live');
+      expect(response).not.toHaveProperty('result.structuredContent.usage_warning');
+    } finally {
+      await link.close();
+    }
+  });
   it('ends pending calls and connector access only for the revoked computer', async () => {
     const {daemonId, key} = await pairDaemon(origin, cookie);
     const link = await openLink(origin, key);

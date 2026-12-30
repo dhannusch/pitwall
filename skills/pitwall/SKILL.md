@@ -55,6 +55,10 @@ Start with `usage` and `roots` on the selected installation. Use a stable, disti
 agent ID for this bot on all connector job tools. All bots on the same computer
 share its capacity and the owner's plan limits. Respect its current limits.
 
+When a reply or wake-up carries `usage_warning`, prefer another worker or
+`worker: "auto"`. At 100%, do not start new jobs on that worker until reset,
+even if `auto` would pick it.
+
 Use the exposed MCP tools when connected. For CLI commands, use `pitwall --help`
 and the local skill. Save the job ID and dashboard link when submitting work.
 Answer questions with `reply`. If a wait times out, the job keeps running. Use a

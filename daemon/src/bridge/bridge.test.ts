@@ -132,7 +132,7 @@ describe("worker bridge", () => {
   });
 
   it("retries signed webhook notices with the same id after an HTTP failure", async () => {
-    const received: { id: string; valid: boolean; hubValid: boolean }[] = [];
+    const received: { notice: WebhookNotice; valid: boolean; hubValid: boolean }[] = [];
     const secret = "fixture-webhook-secret-123456";
     const server = createServer(async (req, res) => {
       const chunks: Buffer[] = [];
@@ -141,7 +141,7 @@ describe("worker bridge", () => {
       const body = bytes.toString("utf8");
       const hub = createHmac("sha256", secret).update(bytes).digest("hex");
       received.push({
-        id: WebhookNotice.parse(JSON.parse(body)).id,
+        notice: WebhookNotice.parse(JSON.parse(body)),
         valid: verifyWebhook(secret, String(req.headers["x-pitwall-timestamp"]), body, String(req.headers["x-pitwall-signature"])),
         hubValid: req.headers["x-hub-signature-256"] === `sha256=${hub}`,
       });
@@ -151,9 +151,16 @@ describe("worker bridge", () => {
     try {
       const address = server.address() as { port: number };
       writeFileSync(join(home, "agents.json"), JSON.stringify({ grok: { url: `http://127.0.0.1:${address.port}/wake`, secret } }));
+      const claude = store.listWorkers().find(w => w.tool === "claude")!;
+      store.upsertWorker({ ...claude, login: "ok", limits: [
+        { window: "week", usedPercent: 100, resetsAt: new Date(Date.now() + 3600000) },
+      ] });
       await bridge.call(call("note", "ready"), new AbortController().signal);
       await until(() => received.length >= 2);
-      expect(received[0]!.id).toBe(received[1]!.id);
+      expect(received[0]!.notice).toEqual(received[1]!.notice);
+      expect(received[0]!.notice.usage_warning).toMatchObject({
+        windows: [{ worker: "claude", window: "week", threshold: 100 }],
+      });
       expect(received.every((r) => r.valid && r.hubValid)).toBe(true);
       expect(store.listMessages(jobs.get(id).id)).toHaveLength(1);
     } finally { await new Promise<void>((resolve) => server.close(() => resolve())); }

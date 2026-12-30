@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { REMOTE_RETENTION_MS, RemoteRequestStatus, RemoteRequest, RemoteResult, type RemoteResult as Result } from "@pitwall/protocol";
+import { usageWarning, Worker, REMOTE_RETENTION_MS, RemoteRequestStatus, RemoteRequest, RemoteResult, type RemoteResult as Result } from "@pitwall/protocol";
 import { bearer, json } from "../util.ts";
 import { app, appUri } from "./card.ts";
 import { OAuth, type Grant } from "./oauth.ts";
@@ -145,16 +145,25 @@ export class Mcp {
     return reply(this.result(grant,requestId,url.origin,"agent" in parsedCommand.data ? parsedCommand.data.agent : undefined));
   }
   result(grant:Grant,id:string,origin:string,agent?:string):unknown {
-    const row=this.oauth.one<{result:string|null;daemon:string}>(
-      `SELECT result,daemon FROM mcp_requests WHERE id = ? AND grant_id = ? AND created > ?
+    const row=this.oauth.one<{result:string|null;daemon:string;op:string;worker:string|null}>(
+      `SELECT result,daemon,command ->> '$.op' AS op,command ->> '$.worker' AS worker FROM mcp_requests WHERE id = ? AND grant_id = ? AND created > ?
        AND coalesce(command ->> '$.agent',agent) = ?`, id,grant.id,Date.now() - REMOTE_RETENTION_MS,agent ?? 'connector:'+grant.id);
     if(!row)return {isError:true,content:[{type:'text',text:'Request not found.'}]};
     const result=row.result?RemoteResult.parse(JSON.parse(row.result)):null;
     const value=result?.ok?result.result:null;
     const job=typeof value==='object'&&value!==null&&'job_id' in value&&typeof value.job_id==='string'?value.job_id:undefined;
     const link=job?origin+'/job?'+new URLSearchParams({daemon:row.daemon,job}):undefined;
-    const structuredContent={request_id:id,agent,status:result?'done':'pending',...(result?{result}:{}),...(link?{url:link}:{})};
-    return {isError:result?.ok===false,structuredContent,content:[{type:'text',text:JSON.stringify(structuredContent)+(link?'\nOpen job: '+link:'')}]};
+    const response={request_id:id,agent,status:result?'done':'pending',...(result?{result}:{}),...(link?{url:link}:{})};
+    // Read current usage even for pending calls and cached mutation receipts.
+    const warning = ['run','status','reply','stop','inbox','thread'].includes(row.op)
+      ? usageWarning(
+          this.options.sql.exec<{data:string}>('SELECT data FROM workers WHERE daemon = ?', row.daemon)
+            .toArray().map(({data}) => Worker.parse(JSON.parse(data))),
+          new Date(), row.op === 'run' ? row.worker ?? undefined : undefined)
+      : undefined;
+    const structuredContent = warning ? {...response, usage_warning: warning} : response;
+    const text = (warning ? warning.message + '\n' : '') + JSON.stringify(response) + (link ? '\nOpen job: ' + link : '');
+    return {isError:result?.ok===false, structuredContent, content:[{type:'text', text}]};
   }
   async body(request:Request):Promise<unknown|Response> {
     const reader=request.body?.getReader();if(!reader)return null;const parts:Uint8Array[]=[];let size=0;
