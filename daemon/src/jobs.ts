@@ -9,6 +9,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { promisify } from "node:util";
 import { z } from "zod";
 import {
+  rankedWorkers,
   AgentId,
   EventId,
   JobId,
@@ -44,41 +45,10 @@ const message = (error: unknown) =>
 
 // ---- Picking a worker for `--worker auto`
 
-/** A worker whose known 5-hour used percent is at or above this counts as full. */
-const FULL_PERCENT = 80;
-
-// Codex wins ties because each Codex run reports its used percent, which refreshes the reading this rule depends on.
-const tieOrder: readonly Tool[] = ["codex", "claude"];
-
-// Tier 0 has known room, tier 1 is unknown (Claude reports no used percent), tier 2 is full.
-type Room = { tier: 0 | 1 | 2; used: number };
-
-function usedPercent(worker: Worker, window: WorkerLimit["window"], now: Date): number | undefined {
-  const limit = worker.limits.find((l) => l.window === window);
-  if (limit?.usedPercent === undefined) return undefined;
-  return limit.resetsAt > now ? limit.usedPercent : 0;
-}
-
-function roomOf(worker: Worker, now: Date): Room {
-  if ((usedPercent(worker, "week", now) ?? 0) >= 100) return { tier: 2, used: 100 };
-  const used = usedPercent(worker, "5h", now);
-  if (used === undefined) return { tier: 1, used: 0 };
-  return { tier: used < FULL_PERCENT ? 0 : 2, used };
-}
-
-/**
- * The worker `--worker auto` hires. Workers without a working login are skipped. The rest rank by
- * their 5-hour window: known room under FULL_PERCENT first, least used first, then workers with no
- * used percent, then full ones. A reading whose reset time has passed counts as 0% used, and a
- * weekly window at 100% counts as full.
- */
 export function pickWorker(workers: readonly Worker[], now: Date): WorkerId {
-  const [best] = workers
-    .filter((worker) => worker.login === "ok")
-    .map((worker) => ({ worker, room: roomOf(worker, now), tie: tieOrder.indexOf(worker.tool) }))
-    .sort((a, b) => a.room.tier - b.room.tier || a.room.used - b.room.used || a.tie - b.tie);
+  const [best] = rankedWorkers(workers, now);
   if (!best) throw new PitwallError("no_worker", "no worker has a working login");
-  return best.worker.id;
+  return best.id;
 }
 
 // ---- Job folders

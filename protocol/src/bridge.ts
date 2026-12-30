@@ -1,3 +1,4 @@
+import { UsageWarning } from "./usage.ts";
 import { z } from "zod";
 import { AgentId, JobId, MessageId } from "./model.ts";
 
@@ -22,6 +23,7 @@ export type AgentHooks = z.infer<typeof AgentHooks>;
 
 export const WebhookNotice = z.object({
   event: z.literal("pitwall.message"),
+  usage_warning: UsageWarning.optional(),
   id: MessageId,
   job: JobId,
   agent: AgentId,

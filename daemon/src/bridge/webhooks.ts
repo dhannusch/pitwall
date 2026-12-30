@@ -1,7 +1,7 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { AgentHooks, WebhookNotice } from "@pitwall/protocol";
+import { AgentHooks, usageWarning, WebhookNotice } from "@pitwall/protocol";
 import { z } from "zod";
 import type { Store } from "../store/store.ts";
 
@@ -64,7 +64,8 @@ export function startWebhooks(store: Store, home: string, log: (line: string) =>
       });
       if (!pending) return;
       const { row, hook } = pending;
-      const body = JSON.stringify(WebhookNotice.parse(JSON.parse(row.payload)));
+      const notice = WebhookNotice.parse(JSON.parse(row.payload));
+      const body = JSON.stringify({ ...notice, usage_warning: usageWarning(store.listWorkers(), new Date()) });
       const timestamp = String(Math.floor(Date.now() / 1000));
       let delivered = false;
       try {
