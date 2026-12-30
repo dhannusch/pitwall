@@ -125,6 +125,10 @@ test('packed npm artifact starts its own daemon outside the source tree', { time
   }
 });
 
+test('the release build leaves the npm publisher in the source checkout', async () => {
+  await assert.rejects(readFile(join(out, 'publish-npm.mjs')), { code: 'ENOENT' });
+});
+
 test('publishing retries verify integrity and never hide registry failures', async () => {
   const temp = await mkdtemp(join(tmpdir(), 'pw-publish-check-'));
   try {

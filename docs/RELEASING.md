@@ -39,9 +39,11 @@ It runs one tiny Codex scratch turn through the installed package and a fresh lo
 
 Update `scripts/release-config.json` through a reviewed PR. Create the matching `v<version>` tag on a commit that is already on `main`. Do not move an existing release tag.
 
-Run the **Release** workflow manually from `main`, supplying the tag. The workflow passes an absolute artifact path to the publisher, including for older immutable tags; npm can otherwise interpret a relative tarball path as a GitHub repository. Leave `publish` false to verify and produce test artifacts without publishing. With `publish` true, the publishing job waits for approval in the protected `release` environment, publishes the exact tested tarball to npm with provenance, and creates a **draft** GitHub release with the Worker, installer, manifest and notices.
+Run the **Release** workflow manually from `main`, supplying the tag. The read-only build checks the tag and its ancestry on `main`. It records the commit and the CLI tarball’s SHA-256 digest as job outputs. Leave `publish` false to stop after verification.
 
-An already published npm version is accepted only if its integrity matches the tested tarball. Different bytes require a new version. A rerun may update the same draft's artifacts, but refuses to overwrite a published GitHub release. Review and explicitly publish the draft when ready. The `latest/download` installation URL is unavailable until then.
+With `publish` true, the npm job waits for approval in the protected `release` environment. It checks out the verified commit and runs its `scripts/publish-npm.mjs` with the absolute artifact path. Only this job gets OIDC access for npm provenance. After it succeeds, a separate job with repository write access creates the **draft** GitHub release. Both jobs verify the downloaded tarball against the build digest before proceeding.
+
+An already published npm version is accepted only if its integrity matches the tested tarball. Different bytes require a new version. A rerun may update the same draft's artifacts, but refuses to overwrite a published GitHub release. Review the draft and publish it with `make_latest` set to `true` when ready. The `latest/download` installation URL is unavailable until then.
 
 Keep npm and GitHub release visibility in mind: a successfully published npm package is public even while the GitHub release is still a draft. Owner approval must cover both before the publishing job runs.
 

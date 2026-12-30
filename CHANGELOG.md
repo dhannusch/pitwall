@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Changed
+
+- Publish from checked-in release scripts and verify package digests.
+
 ## [0.2.4](https://github.com/dhannusch/pitwall/releases/tag/v0.2.4) - 2026-12-18
 
 ### Added
