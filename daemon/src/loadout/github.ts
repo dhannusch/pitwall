@@ -1,5 +1,5 @@
 import { posix } from "node:path";
-import { SkillSource, type LoadoutSkill } from "@pitwall/protocol";
+import { SkillSource, type GithubSkill } from "@pitwall/protocol";
 import { PackageError, buildPackage, type SkillPackage } from "./package.ts";
 import { readTarGz } from "./tar.ts";
 
@@ -83,7 +83,7 @@ export async function downloadPackage(fetch: Fetch, source: SkillSource): Promis
 }
 
 /** Resolves a folder URL to a pinned commit and checks the package there, without writing anything. */
-export async function resolveSkill(fetch: Fetch, url: string): Promise<LoadoutSkill> {
+export async function resolveSkill(fetch: Fetch, url: string): Promise<GithubSkill> {
   const { repo, rest } = parseFolderUrl(url);
   const advert = await get(fetch, `https://github.com/${repo}.git/info/refs?service=git-upload-pack`, "the branches");
   const { commit, path } = pickRef(rest, parseRefs(await advert.text()));

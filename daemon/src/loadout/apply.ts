@@ -17,7 +17,9 @@ const tables = `
 
 export const tools = ["claude", "codex"] as const satisfies readonly Tool[];
 export const instructionFiles: Record<Tool, string> = { claude: "claude/CLAUDE.md", codex: "codex/AGENTS.md" };
-export const packageDir = (skill: LoadoutSkill) => `skills/${skill.name}-${skill.source.commit.slice(0, 7)}-${skill.digest.slice(0, 8)}`;
+export const packageDir = (skill: LoadoutSkill) => "commit" in skill.source
+  ? `skills/${skill.name}-${skill.source.commit.slice(0, 7)}-${skill.digest.slice(0, 8)}`
+  : `skills/${skill.name}-authored-${skill.digest}`;
 
 /** What the owner asked for, which edited items to overwrite, and the newest revision fully applied. */
 export type Desired = { loadout: Loadout; restore: ItemKey[]; applied: number };

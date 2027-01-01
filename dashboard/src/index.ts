@@ -315,7 +315,7 @@ async function loadoutApi(request: Request, url: URL, owner: DurableObjectStub<O
     const parsed = SaveRequest.safeParse(body.raw);
     if (!parsed.success) return json({ error: firstIssue(parsed.error) }, 400);
     const { daemon, base, loadout, restore } = parsed.data;
-    const saved = await owner.saveLoadout(daemon, base, loadout, restore);
+    const saved = await owner.saveDraft(daemon, base, loadout, restore);
     return saved.status === 200 ? json({ revision: saved.revision }) : json({ error: saved.error }, saved.status);
   }
   if (path === "/api/loadout/resolve") {

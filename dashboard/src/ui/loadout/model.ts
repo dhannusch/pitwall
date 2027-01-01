@@ -1,7 +1,7 @@
 import { z } from "zod";
 import {
   ItemKey,
-  Loadout,
+  LoadoutSummary as Loadout,
   LoadoutMcpServer,
   LoadoutStatus,
   MAX_INSTRUCTIONS,
@@ -11,7 +11,7 @@ import {
   type CodexPermissions,
   type ItemState,
   type ItemStatus,
-  type LoadoutSkill,
+  type SkillSummary as LoadoutSkill,
   type ToolProbe,
 } from "@pitwall/protocol";
 import { diffSummary, lineDiff, type DiffLine } from "./diff.ts";
@@ -209,7 +209,9 @@ const effortLabels: Record<string, string> = { minimal: "Minimal", low: "Low", m
 export const effortLabel = (effort: string) => effortLabels[effort] ?? effort.charAt(0).toUpperCase() + effort.slice(1);
 
 const sameSkill = (a: LoadoutSkill, b: LoadoutSkill) =>
-  a.digest === b.digest && a.source.commit === b.source.commit && a.source.repo === b.source.repo && a.source.path === b.source.path;
+  a.digest === b.digest && ("commit" in a.source && "commit" in b.source
+    ? a.source.commit === b.source.commit && a.source.repo === b.source.repo && a.source.path === b.source.path
+    : "grant" in a.source && "grant" in b.source && a.source.grant === b.source.grant && a.source.agent === b.source.agent);
 const sameServer = (a: LoadoutMcpServer, b: LoadoutMcpServer) =>
   a.command === b.command && a.args.length === b.args.length && a.args.every((arg, i) => arg === b.args[i]);
 const changeOf = (inSaved: boolean, inDraft: boolean, same: boolean): Change =>
@@ -384,11 +386,12 @@ export function viewLoadout(input: LoadoutInput): LoadoutView {
     const skill = (now ?? was)!;
     const key: ItemKey = `skill:${name}`;
     const item: FileItem = { key, inSaved: was !== undefined, inDraft: now !== undefined, same: !was || !now || sameSkill(was, now),
-      planned: (tool) => (now ? `pinned ${now.source.commit.slice(0, 7)}` : facts.reported(key, tool)?.path ?? name) };
+      planned: (tool) => (now ? `pinned ${"commit" in now.source ? now.source.commit.slice(0, 7) : now.digest.slice(0, 12)}` : facts.reported(key, tool)?.path ?? name) };
     const cells = { claude: fileCell("claude", item, facts), codex: fileCell("codex", item, facts) };
     const change = fileChange(item, facts);
     return {
-      key, name, mono: true, meta: `${skill.source.repo}@${skill.source.commit.slice(0, 7)}`, about: skill.description || "No description.",
+      key, name, mono: true, meta: "repo" in skill.source ? `${skill.source.repo}@${skill.source.commit.slice(0, 7)}`
+        : `${skill.source.agent} · created ${skill.source.created} · ${skill.digest.slice(0, 12)}`, about: skill.description || "No description.",
       cells, change, actions: rowActions(key, `skill ${name}`, change, { op: "remove-skill", name }), pickers: [], editor: null,
       drift: tools.flatMap((tool): Drift[] => cells[tool].kind !== "edited" ? [] : [{
         tool, file: cells[tool].detail, note: "was changed on this computer. Jobs use it as it is until you restore the pinned package.",

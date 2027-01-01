@@ -3,7 +3,7 @@ import { Mcp } from "./mcp/index.ts";
 import { PushStore } from "./push/store.ts";
 import { z } from "zod";
 import { DurableObject } from "cloudflare:workers";
-import { DAEMON_KEY_HEADER, DAEMON_KEY_REVOKED, DISMISS_UNTRACKED_FEATURE, Job, JobId, LoadoutStatus, LoginEnvelope, PUBLISH_FEATURE, PublishError, PushRegistration, emptyLoadout, parseDaemonMessage, parseTranscriptFrame, type GithubLogin, type LoginFlow, type LoginTarget, type DashboardMessage, type ItemKey, type JobPr, type Loadout, type Resolution, type ToolUpdateAction, type Worker } from "@pitwall/protocol";
+import { AUTHORED_SKILLS_FEATURE, DAEMON_KEY_HEADER, DAEMON_KEY_REVOKED, DISMISS_UNTRACKED_FEATURE, Job, JobId, LoadoutStatus, LoginEnvelope, PUBLISH_FEATURE, PublishError, PushRegistration, emptyLoadout, parseDaemonMessage, parseTranscriptFrame, type GithubLogin, type LoginFlow, type LoginTarget, type DashboardMessage, type ItemKey, type JobPr, type Loadout, type LoadoutSummary, type Resolution, type ToolUpdateAction, type Worker } from "@pitwall/protocol";
 import { safeEqual, bearer, json, normalizeCode, randomCode, randomToken, sha256Hex } from "./util.ts";
 
 export interface Env {
@@ -879,6 +879,21 @@ export class Owner extends DurableObject<Env> {
       .map((d) => ({ id: d.id, name: d.name, connected: this.#online(d.id, d.last_seen_at) }));
   }
 
+  saveDraft(daemon: string, base: number, body: Omit<LoadoutSummary, "revision">, restore: ItemKey[]): LoadoutSave {
+    const saved = this.#savedLoadout(daemon)?.loadout;
+    const skills: Loadout["skills"] = [];
+    for (const skill of body.skills) {
+      if ("repo" in skill.source) {
+        skills.push({...skill, source:skill.source});
+        continue;
+      }
+      const pin = saved?.skills.find(s => s.name === skill.name && s.digest === skill.digest && "content" in s.source);
+      if (!pin) return { status: 409, error: "Skill changed. Reload Loadout." };
+      skills.push(pin);
+    }
+    return this.saveLoadout(daemon, base, {...body, skills}, restore);
+  }
+
   /**
    * Saves the next revision only when the page saw the current one and the computer is online,
    * so a stale page never overwrites a newer save and a save is never left undelivered.
@@ -889,6 +904,9 @@ export class Owner extends DurableObject<Env> {
     if (base !== current) return { status: 409, error: "This loadout was saved from another page. Showing the latest." };
     const link = this.#link(daemon);
     if (!link) return { status: 503, error: "This computer is offline. Save again when it reconnects." };
+    if (body.skills.some(skill => "content" in skill.source) && !this.#can(daemon, AUTHORED_SKILLS_FEATURE)) {
+      return { status: 409, error: "Update Pitwall on this computer to install connector-written skills." };
+    }
     const saved: SavedLoadout = { loadout: { ...body, revision: base + 1 }, restore, savedAt: Date.now() };
     this.#sql.exec(
       "INSERT INTO loadouts (daemon, data, restore, saved_at) VALUES (?, ?, ?, ?) ON CONFLICT DO UPDATE SET data = excluded.data, restore = excluded.restore, saved_at = excluded.saved_at",

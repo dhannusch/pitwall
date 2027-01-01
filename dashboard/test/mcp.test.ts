@@ -80,6 +80,8 @@ describe('OAuth connector boundary',()=>{
 
 describe('Loadout skills over MCP', () => {
   const scope = 'pitwall:read pitwall:loadout';
+  const content = '---\nname: pdf\ndescription: Read PDFs\n---\nFollow the private checklist.';
+  const authored = {name:'pdf', content, agent:'bot', files:[{path:'refs/list.txt',content:'private extra file'}]};
   const url = 'https://github.com/acme/skills/tree/main/skills/pdf';
   const skill = {
     name:'pdf', description:'Read PDFs', digest:'a'.repeat(64), files:3, bytes:1000,
@@ -104,8 +106,8 @@ describe('Loadout skills over MCP', () => {
     const writer = await connect(daemonId, scope, true);
     const allowed = await tools(writer.access_token);
     expect(await (await fetch(origin+'/connectors',{headers:{cookie}})).text()).toContain('Change the skills workers get');
-    for (const name of ['pitwall_add_skill','pitwall_remove_skill']) {
-      const args = name === 'pitwall_add_skill' ? {url} : {name:'pdf'};
+    for (const name of ['pitwall_add_skill','pitwall_create_skill','pitwall_remove_skill']) {
+      const args = name === 'pitwall_add_skill' ? {url} : name === 'pitwall_create_skill' ? authored : {name:'pdf'};
       expect(names).not.toContain(name);
       expect(allowed).toContain(name);
       expect((await rpc(reader.access_token, 'tools/call', {name,arguments:{...args,request_id:crypto.randomUUID()}})).status).toBe(403);
@@ -114,6 +116,78 @@ describe('Loadout skills over MCP', () => {
     expect(await call(writer.access_token, 'pitwall_add_skill', {
       url:'https://example.com/skills',request_id:crypto.randomUUID(),
     })).toMatchObject({error:{code:-32602}});
+  });
+
+  it('creates, updates, restores and removes authored skills without retaining files in receipts', async () => {
+    const {daemonId, key} = await pairDaemon(origin, cookie);
+    const {access_token:token} = await connect(daemonId, scope, true);
+    const link = await openLink(origin,key);
+    await link.next();
+    const create = (overrides:object = {}, access = token) => call(access, 'pitwall_create_skill', {
+      ...authored, request_id:crypto.randomUUID(), ...overrides,
+    });
+    try {
+      expect(JSON.stringify(await create())).toContain('Update Pitwall');
+      link.send({type:'hello',seq:1,daemonId,version:'1',workers:[],features:['authored-skills']});
+      expect(await link.next()).toMatchObject({type:'ack'});
+      const request_id = crypto.randomUUID();
+      const receipt = await create({request_id});
+      expect(receipt).toMatchObject({result:{structuredContent:{agent:'bot',result:{ok:true,result:{revision:1,
+        skill:{name:'pdf',files:2,digest:expect.stringMatching(/^[a-f0-9]{64}$/),source:{agent:'bot',created:expect.any(String)}}}}}}});
+      expect(await link.next()).toMatchObject({type:'loadout.apply',loadout:{revision:1,skills:[{source:{content,files:authored.files}}]}});
+      expect(await create({request_id})).toEqual(receipt);
+      expect(await create({request_id,content:content+'changed'})).toHaveProperty('error.code',-32602);
+      expect(JSON.stringify(await create())).toContain('replace:true');
+      expect(JSON.stringify(await create({replace:true,agent:'other'}))).toContain('different_source');
+      const other = await connect(daemonId, scope, true);
+      expect(JSON.stringify(await create({replace:true}, other.access_token))).toContain('different_source');
+      const update = {replace:true,content:content+' updated',request_id:crypto.randomUUID()};
+      const updated = await create(update);
+      expect(await create(update)).toEqual(updated);
+      expect(await link.next()).toMatchObject({loadout:{revision:2,skills:[{source:{content:update.content}}]}});
+      const page = await (await fetch(origin+'/loadout?daemon='+daemonId,{headers:{cookie}})).text();
+      expect(page).toContain('bot · created');
+      expect(page).not.toContain('private checklist');
+      const list = await call(token,'pitwall_skills') as {result:{structuredContent:{result:{result:{skills:unknown[]}}}}};
+      const save = await fetch(origin+'/api/loadout/save',{method:'POST',headers:{cookie,origin,'content-type':'application/json'},
+        body:JSON.stringify({daemon:daemonId,base:2,restore:[],loadout:{instructions:'New rule',mcpServers:[],skills:list.result.structuredContent.result.result.skills}})});
+      expect(save.status).toBe(200);
+      expect(await link.next()).toMatchObject({loadout:{revision:3,skills:[{source:{content:update.content}}]}});
+      const history = await (await fetch(origin+'/connectors',{headers:{cookie}})).text();
+      expect(history).toContain('Test connector (bot) updated <strong>pdf</strong>');
+      const restore = /name="restore" value="([^"]+)"/.exec(history)![1]!;
+      expect((await form('/connectors',{restore},{cookie,origin})).status).toBe(303);
+      expect(await link.next()).toMatchObject({loadout:{revision:4,instructions:'New rule',skills:[{source:{content}}]}});
+      expect((await form('/connectors',{restore},{cookie,origin})).status).toBe(409);
+      await call(token,'pitwall_remove_skill',{agent:'bot',name:'pdf',request_id:crypto.randomUUID()});
+      expect(await link.next()).toMatchObject({loadout:{revision:5,skills:[]}});
+      const removed = await (await fetch(origin+'/connectors',{headers:{cookie}})).text();
+      const undo = /name="restore" value="([^"]+)"/.exec(removed)![1]!;
+      expect((await form('/connectors',{restore:undo},{cookie,origin})).status).toBe(303);
+      expect(await link.next()).toMatchObject({loadout:{revision:6,skills:[{source:{content}}]}});
+      const db = await ownerStorage(dashboard);
+      const rows = await db.exec<{command:string;result:string}>('SELECT command,result FROM mcp_requests WHERE daemon = ?',daemonId);
+      expect(JSON.stringify(rows)).not.toContain('private');
+    } finally { await link.close(); }
+  });
+
+  it('rejects invalid authored packages before recording a command', async () => {
+    const {daemonId} = await pairDaemon(origin, cookie);
+    const {access_token:token} = await connect(daemonId, scope, true);
+    const file = (path:string, content='ok') => ({path,content});
+    for (const invalid of [
+      {name:'../pdf'}, {name:'PDF'}, {name:'other'}, {content:'no header'}, {content:content+'\0'},
+      {content:content+'\npassword=example'}, {content:content+'\nPITWALL_ADMIN_KEY=example'}, {content:content+'é'.repeat(8200)},
+      ...['/etc/passwd','a/../b','a\\b','C:/x','./file','skill.md','SKILL.md/x'].map(path=>({files:[file(path)]})),
+      {content:'---\nname: pdf\n---\nNo description'}, {name:'bad--name', content:content.replace('pdf','bad--name')},
+      {files:[file('one'),file('ONE')]}, {files:Array.from({length:9},(_,i)=>file('f'+i))},
+      {files:[{...file('link'),kind:'symlink'}]}, {files:[file('a'),file('a/b')]},
+      {files:[file('a','Bearer '+'x'.repeat(32))]}, {files:[file('a','x'.repeat(16384)),file('b','y'.repeat(16384))]},
+    ]) {
+      expect(await call(token,'pitwall_create_skill',{...authored,...invalid,request_id:crypto.randomUUID()})).toHaveProperty('error.code',-32602);
+    }
+    const db = await ownerStorage(dashboard);
+    expect(await db.exec('SELECT id FROM mcp_requests WHERE daemon = ?',daemonId)).toEqual([]);
   });
 
   it('pins once, lists the saved skill, rejects duplicates and removes by name', async () => {
@@ -145,6 +219,7 @@ describe('Loadout skills over MCP', () => {
       expect(await (await fetch(page,{headers:{cookie}})).text()).toContain('Read PDFs');
       expect(await call(token,'pitwall_skills')).toMatchObject({result:{structuredContent:{result:{result:{skills:[skill]}}}}});
 
+      expect(JSON.stringify(await call(token,'pitwall_create_skill',{...authored,replace:true,request_id:crypto.randomUUID()}))).toContain('different_source');
       const duplicate = call(token,'pitwall_add_skill',{url,request_id:crypto.randomUUID()});
       const second = await link.next() as {request:string};
       link.send({type:'loadout.resolved',seq:3,request:second.request,result:{ok:true,skill}});

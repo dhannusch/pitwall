@@ -1,4 +1,5 @@
-import { LoadoutSkill, REMOTE_RETENTION_MS } from "@pitwall/protocol";
+import type { Owner } from "../owner.ts";
+import { type Loadout, MAX_SKILLS, SkillSummary, LoadoutSkill, REMOTE_RETENTION_MS } from "@pitwall/protocol";
 import { z } from "zod";
 import { json, randomToken, sha256Hex } from "../util.ts";
 import { page } from "../ui/material/shell.ts";
@@ -18,7 +19,10 @@ const permissions = new Map([
 ]);
 const error = (name: string, description: string, status = 400) => json({ error: name, error_description: description }, status);
 export type Grant = { id: string; client: string; daemon: string; scope: string; resource: string; revoked: number };
-type Options = { sql: SqlStorage; session: (request: Request) => Promise<string | null>; computers: () => { id: string; name: string; connected: boolean }[] };
+type Options = {
+  loadout: (daemon: string) => Loadout;
+  saveLoadout: Owner["saveLoadout"];
+  sql: SqlStorage; session: (request: Request) => Promise<string | null>; computers: () => { id: string; name: string; connected: boolean }[] };
 const schema = `
 CREATE TABLE IF NOT EXISTS mcp_registration_limits (key TEXT PRIMARY KEY, start INTEGER NOT NULL, count INTEGER NOT NULL) STRICT;
 CREATE TABLE IF NOT EXISTS mcp_clients (id TEXT PRIMARY KEY, data TEXT NOT NULL, created INTEGER NOT NULL) STRICT;
@@ -173,32 +177,58 @@ export class OAuth {
   }
   private skillChanges(): string {
     const changes = this.sql.exec<{
-      daemon:string; client:string; agent:string; op:string; revision:number; skill:string;
-    }>(`SELECT r.daemon, c.data ->> '$.client_name' AS client, coalesce(r.command ->> '$.agent', r.agent) AS agent,
+      daemon:string; client:string; agent:string; op:string; revision:number; skill:string; created:number; previous:string|null;
+    }>(`SELECT r.daemon, r.created, p.delivery AS previous, c.data ->> '$.client_name' AS client, coalesce(r.command ->> '$.agent', r.agent) AS agent,
               r.command ->> '$.op' AS op, r.result ->> '$.result.revision' AS revision, r.result ->> '$.result.skill' AS skill
          FROM mcp_requests r JOIN mcp_grants g ON g.id = r.grant_id JOIN mcp_clients c ON c.id = g.client
-         WHERE r.created > ? AND r.command ->> '$.op' IN ('add_skill', 'remove_skill') AND r.result ->> '$.ok' = 1
+         LEFT JOIN loadout_previous p ON p.delivery = r.delivery
+         WHERE r.created > ? AND r.command ->> '$.op' IN ('add_skill', 'create_skill', 'remove_skill') AND r.result ->> '$.ok' = 1
          ORDER BY r.created DESC LIMIT 25`, Date.now() - REMOTE_RETENTION_MS).toArray();
     if (!changes.length) return '';
     const computers = this.options.computers();
     const rows = changes.map(change => {
-      const {name, source} = LoadoutSkill.parse(JSON.parse(change.skill));
+      const {name, source, digest} = SkillSummary.parse(JSON.parse(change.skill));
       const computer = computers.find(d => d.id === change.daemon)?.name ?? change.daemon;
-      const folder = `https://github.com/${source.repo}/tree/${source.commit}/${source.path.split('/').map(encodeURIComponent).join('/')}`;
-      return `<li style="margin-top:16px">${esc(change.client)} (${esc(change.agent)}) ${change.op === 'add_skill' ? 'added' : 'removed'} <strong>${esc(name)}</strong>
+      const folder = "repo" in source ? `https://github.com/${source.repo}/tree/${source.commit}/${source.path.split('/').map(encodeURIComponent).join('/')}` : `SHA-256 ${digest}`;
+      const action = change.op === "remove_skill" ? "removed" : change.op === "add_skill" ? "added" : change.previous ? "updated" : "created";
+      const restore = change.previous ? `<form method="post"><button name="restore" value="${esc(change.previous)}">Restore previous version</button></form>` : "";
+      return `<li style="margin-top:16px">${esc(change.client)} (${esc(change.agent)}) ${action} <strong>${esc(name)}</strong>
         on ${esc(computer)} · <a href="/loadout?daemon=${encodeURIComponent(change.daemon)}">Loadout</a> revision ${esc(change.revision)}
-        <br><code>${esc(folder)}</code></li>`;
+        · ${new Date(change.created).toISOString()}<br><code>${esc(folder)}</code>${restore}</li>`;
     });
     return `<section class="well" style="padding:24px;margin-top:20px;overflow-wrap:anywhere"><h2>Recent skill changes</h2>
-      <p>Up to 25 changes from the last seven days. To restore a removed skill, paste its pinned URL into Add skill in Loadout.</p>
+      <p>Up to 25 changes from the last seven days. To restore a GitHub skill, paste its pinned URL into Add skill in Loadout.</p>
       <ul>${rows.join('')}</ul></section>`;
   }
+  private restoreSkill(delivery: string): Response {
+    const row = this.one<{daemon:string; skill:string; op:string; after:string}>(`
+      SELECT daemon, skill, command ->> '$.op' AS op, result ->> '$.result.skill' AS after
+      FROM loadout_previous JOIN mcp_requests USING (delivery)
+      WHERE delivery = ? AND created > ?`, delivery, Date.now() - REMOTE_RETENTION_MS);
+    if (!row) return error("invalid_request", "Version expired.", 404);
+    const previous = LoadoutSkill.parse(JSON.parse(row.skill));
+    const {revision, ...body} = this.options.loadout(row.daemon);
+    const current = body.skills.find(s => s.name === previous.name);
+    const after = SkillSummary.parse(JSON.parse(row.after));
+    const unchanged = row.op === "remove_skill" ? !current :
+      current && current.digest === after.digest && "grant" in current.source && "grant" in after.source &&
+      current.source.grant === after.source.grant && current.source.updated === after.source.updated;
+    if (!unchanged) return error("invalid_request", "This skill has changed since this action.", 409);
+    const skills = current ? body.skills.map(s => s === current ? previous : s) : [...body.skills, previous];
+    if (skills.length > MAX_SKILLS) return error("invalid_request", "Loadout is full.", 409);
+    const saved = this.options.saveLoadout(row.daemon, revision, {...body, skills}, []);
+    if (saved.status !== 200) return error("invalid_request", saved.error, saved.status);
+    return new Response(null, {status:303, headers:{location:"/loadout?daemon=" + encodeURIComponent(row.daemon)}});
+  }
+
   async connections(request: Request): Promise<Response> {
     const session = await this.options.session(request);
     if (!session) return page({title:'Sign in',status:401,body:'<h1>Sign in to manage connectors</h1>'});
     if (request.method === 'POST') {
       if (request.headers.get('origin') !== new URL(request.url).origin) return error('invalid_request','Bad origin.',403);
       const raw = await this.body(request); if (raw instanceof Response) return raw;
+      const restore = z.object({restore:z.uuid()}).safeParse(raw);
+      if (restore.success) return this.restoreSkill(restore.data.restore);
       const parsed = z.object({grant:z.uuid()}).safeParse(raw);
       if (!parsed.success) return error('invalid_request','Invalid connection.');
       this.sql.exec('UPDATE mcp_grants SET revoked = 1 WHERE id = ?',parsed.data.grant);

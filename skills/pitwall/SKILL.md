@@ -51,18 +51,26 @@ worker computer to bring the daemon up, then retry the connector.
 
 ## Manage worker skills
 
-When the owner asks to add or remove a skill for Pitwall, check the computer's
+When the owner asks to create, update, add or remove a skill for Pitwall, check the computer's
 saved skills with `pitwall_skills` (`pitwall:read`). Changes require the owner
 to grant **Change the skills workers get** (`pitwall:loadout`).
 
+- To turn work into a reusable skill, call `pitwall_create_skill`. Pass a
+  lowercase, hyphen-separated `name` and the full `SKILL.md` as `content`.
+  Start with `---`, matching `name:`, a one-line `description:` and `---` on
+  separate lines. Write general steps and checks. Leave out secrets.
+  Optional `files` takes up to eight `{path, content}` entries with relative
+  paths. Use text only, up to 16 KiB per file and 32 KiB total.
+  To update your own skill, send the full package with `replace: true`
+  from the same connection and agent.
 - Call `pitwall_add_skill` with the public GitHub folder `url` containing
   `SKILL.md`. Ask for the URL if the intended source is unclear.
-- Call `pitwall_remove_skill` with the listed `name`. Keep the pinned source
-  from the result so the owner can add it back.
+- Call `pitwall_remove_skill` with the listed `name`. Keep the pinned GitHub
+  URL or point the owner to **Settings → Connectors** to restore a skill.
 
 Pass your stable `agent` and a fresh UUID `request_id` for each change. Reuse
 both for retries and poll `pitwall_request_status` if pending. Share the
-Loadout link and pinned commit. Changes apply to new Claude and Codex jobs
+Loadout link and digest or pinned commit. Changes apply to new Claude and Codex jobs
 on that computer. Running and resumed jobs keep their setup.
 
 ## Hire and follow workers

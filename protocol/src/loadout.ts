@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { ToolUpdates } from "./tool-updates.ts";
+import { AuthoredBy, AuthoredFiles, validSkill } from "./authored.ts";
 import { Tool } from "./tool.ts";
 
 export { Tool };
@@ -29,7 +30,7 @@ export const SkillSource = z.object({
 });
 export type SkillSource = z.infer<typeof SkillSource>;
 
-export const LoadoutSkill = z.object({
+export const GithubSkill = z.object({
   name: SkillName,
   description: z.string().max(1024),
   source: SkillSource,
@@ -38,6 +39,11 @@ export const LoadoutSkill = z.object({
   files: z.int().min(1),
   bytes: z.int().nonnegative(),
 });
+export type GithubSkill = z.infer<typeof GithubSkill>;
+export const SkillSummary = GithubSkill.extend({ source: z.union([SkillSource, AuthoredBy]) });
+export type SkillSummary = z.infer<typeof SkillSummary>;
+export const LoadoutSkill = GithubSkill.extend({ source: z.union([SkillSource, AuthoredBy.extend(AuthoredFiles.shape)]) })
+  .refine(skill => "repo" in skill.source || validSkill(skill.name, skill.source));
 export type LoadoutSkill = z.infer<typeof LoadoutSkill>;
 
 /** A local MCP server: an executable and its arguments. No shell string and no secrets. */
@@ -66,11 +72,14 @@ const defaultProfiles = LoadoutDefaults.parse({ codex: { permissions: "workspace
 export const MAX_SKILLS = 24;
 export const MAX_INSTRUCTIONS = 32_000;
 
+const skills = <T extends z.ZodType<{ name: string }>>(skill: T) =>
+  z.array(skill).max(MAX_SKILLS).refine(unique((s: {name:string}) => s.name), "Skill names must differ.");
+
 /** What the owner saved for one computer. The dashboard raises `revision` on every save. */
 export const Loadout = z.object({
   revision: z.int().nonnegative(),
   instructions: z.string().max(MAX_INSTRUCTIONS),
-  skills: z.array(LoadoutSkill).max(MAX_SKILLS).refine(unique((s: LoadoutSkill) => s.name), "Skill names must differ."),
+  skills: skills(LoadoutSkill),
   mcpServers: z
     .array(LoadoutMcpServer)
     .max(16)
@@ -78,6 +87,10 @@ export const Loadout = z.object({
   defaults: LoadoutDefaults.prefault(defaultProfiles),
 });
 export type Loadout = z.infer<typeof Loadout>;
+
+/** Browser drafts carry pins only. Authored files stay in the saved revision. */
+export const LoadoutSummary = Loadout.extend({ skills: skills(SkillSummary) });
+export type LoadoutSummary = z.infer<typeof LoadoutSummary>;
 
 export const emptyLoadout: Loadout = {
   revision: 0,
@@ -138,7 +151,7 @@ export const LoadoutStatus = z.object({
 export type LoadoutStatus = z.infer<typeof LoadoutStatus>;
 
 export const Resolution = z.discriminatedUnion("ok", [
-  z.object({ ok: z.literal(true), skill: LoadoutSkill }),
+  z.object({ ok: z.literal(true), skill: GithubSkill }),
   z.object({ ok: z.literal(false), error: z.string().max(500) }),
 ]);
 export type Resolution = z.infer<typeof Resolution>;
