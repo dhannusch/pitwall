@@ -13,6 +13,7 @@ import { ClaudeDriver } from "./drivers/claude.ts";
 import { CodexDriver } from "./drivers/codex.ts";
 import type { Driver } from "./drivers/driver.ts";
 import { Jobs, type DriverFactory, type Tool } from "./jobs.ts";
+import { createLog, logProcessErrors } from "./log.ts";
 import { pairedDashboard, startLink, type Link } from "./link/index.ts";
 import { defaultRoots, startTailer } from "./tailer/tailer.ts";
 import { Bridge, messageView } from "./bridge/bridge.ts";
@@ -205,7 +206,9 @@ export function startServices(paths: Paths, store: Store, log: (line: string) =>
  * Runs the daemon until SIGTERM or SIGINT. Returns at once when another daemon holds the lock,
  * so starting twice converges to one daemon.
  */
-export async function runDaemon(paths: Paths, log = (line: string) => console.log(`${new Date().toISOString()} ${line}`)): Promise<void> {
+export async function runDaemon(paths: Paths): Promise<void> {
+  const log = createLog();
+  logProcessErrors(log);
   delete process.env.CLAUDE_CODE_OAUTH_TOKEN;
   mkdirSync(paths.home, { recursive: true, mode: 0o700 });
   mkdirSync(paths.jobs, { recursive: true });

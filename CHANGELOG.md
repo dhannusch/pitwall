@@ -7,6 +7,8 @@
 - Drop remote MCP command text from the dashboard once the computer returns a result. Retries still return the saved result.
 - Publish from checked-in release scripts and verify package digests.
 - Update `ws` in the dashboard development tools to 8.23.4.
+- Apply log masking in one place for everything the daemon logs, and mask credentials inside URLs.
+- Extend masking to basic authorization headers and to assignments such as `DB_PASSWORD=` and `access_token:`.
 
 ## [0.2.4](https://github.com/dhannusch/pitwall/releases/tag/v0.2.4) - 2026-12-18
 

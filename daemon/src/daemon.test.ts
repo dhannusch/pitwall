@@ -130,6 +130,38 @@ describe("the daemon", () => {
     expect(log.match(/listening/g)).toHaveLength(1);
   });
 
+  it("masks uncaught errors, warnings and failed starts in its output", { timeout: 20_000 }, async () => {
+    const secrets = ["fake-url-pass", "fake-pass", "FakeOnly".repeat(5)];
+    const text = `https://fake-user:${secrets[0]}@example.test password=${secrets[1]}\nBearer ${secrets[2]}`;
+    const preload = join(home, "preload.mjs");
+    const launch = async (body: string) => {
+      writeFileSync(preload, `const text = ${JSON.stringify(text)};\n${body}`);
+      const [bin, ...rest] = node();
+      const child = spawn(bin, ["--import", preload, ...rest, "daemon"], { env: env(), stdio: ["ignore", "pipe", "pipe"] });
+      let out = "";
+      for (const stream of [child.stdout, child.stderr]) stream.setEncoding("utf8").on("data", (chunk: string) => (out += chunk));
+      const code = await new Promise<number | null>((resolve) => child.once("close", resolve));
+      for (const secret of secrets) expect(out).not.toContain(secret);
+      return { code, out };
+    };
+    // Waits for the pid file, which the daemon writes once it is running.
+    const crashed = await launch(`import { existsSync } from "node:fs";
+      const timer = setInterval(() => {
+        if (!existsSync(${JSON.stringify(join(home, "daemon.pid"))})) return;
+        clearInterval(timer);
+        process.emitWarning(text);
+        setImmediate(() => { void Promise.reject(new Error(text)); });
+      }, 20);`);
+    expect(crashed.code).toBe(1);
+    expect(crashed.out).toContain("warning: Warning: https://[masked URL credentials]@example.test password=[masked secret]\nBearer [masked bearer token]");
+    expect(crashed.out).toContain("uncaught exception: Error: https://[masked URL credentials]@example.test");
+
+    const failed = await launch(`import fs from "node:fs"; import { syncBuiltinESMExports } from "node:module";
+      fs.mkdirSync = () => { throw new Error(text); }; syncBuiltinESMExports();`);
+    expect(failed.code).toBe(1);
+    expect(JSON.parse(failed.out)).toEqual({ error: { code: "internal", message: "https://[masked URL credentials]@example.test password=[masked secret]\nBearer [masked bearer token]" } });
+  });
+
   it("reports the GitHub login in usage after the daemon checks gh", { timeout: 20_000 }, async () => {
     writeFileSync(join(home, "gh"), '#!/bin/sh\nprintf "%s\\n" "fixture-account"\nexit 0\n', { mode: 0o700 });
     const server = daemon();
