@@ -27,5 +27,10 @@
     "vitest": "^5.1.2"
   },
   "license": "MIT",
-  "description": "A self-hosted control plane for Claude Code and Codex workers."
+  "description": "A self-hosted control plane for Claude Code and Codex workers.",
+  "overrides": {
+    "miniflare": {
+      "ws": "^8.23.4"
+    }
+  }
 }

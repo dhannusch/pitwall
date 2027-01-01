@@ -5,6 +5,7 @@
 ### Changed
 
 - Publish from checked-in release scripts and verify package digests.
+- Update `ws` in the dashboard development tools to 8.23.4.
 
 ## [0.2.4](https://github.com/dhannusch/pitwall/releases/tag/v0.2.4) - 2026-12-18
 
