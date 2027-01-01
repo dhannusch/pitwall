@@ -1,12 +1,13 @@
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
+import { skillFiles } from "@pitwall/protocol";
 import type { DashboardMessage, ItemStatus, JobState, LoadoutSkill, LoadoutStatus, Resolution, Tool, ToolProbe } from "@pitwall/protocol";
 import type { JobSetup } from "../drivers/driver.ts";
 import type { Store } from "../store/store.ts";
 import { Applier } from "./apply.ts";
 import { downloadPackage, resolveSkill, type Fetch } from "./github.ts";
-import { PackageError, type PackageFile } from "./package.ts";
+import { packageDigest, PackageError, type PackageFile } from "./package.ts";
 import { probeTools, unknownProbe, type Probe } from "./probe.ts";
 import type { ToolUpdateService } from "../tool-updates/service.ts";
 import { pinSetup, readSetup } from "./setup.ts";
@@ -30,8 +31,13 @@ const CLOSE_GRACE_MS = 2_000;
 // A job in these states can still run, so the packages it links to stay.
 const holding: readonly JobState[] = ["submitted", "working", "input-required", "completed"];
 
-/** Downloads a skill at its pinned commit and refuses it unless it is the package the owner saw. */
+/** Verify both sources against the saved digest before staging files. */
 async function fetchVerified(fetch: Fetch, skill: LoadoutSkill): Promise<PackageFile[]> {
+  if ("content" in skill.source) {
+    const files: PackageFile[] = skillFiles(skill.source).map(({ path, content }) => ({ path, kind: "file", data: Buffer.from(content) }));
+    if (packageDigest(files) !== skill.digest) throw new PackageError("Skill digest mismatch.");
+    return files;
+  }
   const pkg = await downloadPackage(fetch, skill.source);
   if (pkg.digest !== skill.digest || pkg.name !== skill.name) {
     throw new PackageError(`The package at ${skill.source.commit.slice(0, 7)} is not the one shown when it was added.`);

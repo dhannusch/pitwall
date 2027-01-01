@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { AuthoredFiles, validSkill } from "./authored.ts";
 import { SkillName } from "./loadout.ts";
 import { AgentId } from "./model.ts";
 import { JobTitle } from "./title.ts";
@@ -18,6 +19,9 @@ export const SkillRequest = z.discriminatedUnion("op", [
     url: z.url().max(500).regex(/^https:\/\/github\.com\/[^?#\s]+$/i, "Use a public GitHub folder URL."),
     agent,
   }),
+  AuthoredFiles.extend({
+    op: z.literal("create_skill"), name: SkillName, agent, replace: z.boolean().default(false),
+  }).refine(input => validSkill(input.name, input)),
   z.object({ op: z.literal("remove_skill"), name: SkillName, agent }),
 ]);
 

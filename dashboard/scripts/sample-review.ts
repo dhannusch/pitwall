@@ -118,7 +118,9 @@ const describedSkills: Record<string, string> = { "release-checks": "Checks a re
 type OnDisk = { state: ItemState; path: string; version: string; text?: string };
 const tools = ["claude", "codex"] as const;
 const instructionPaths = { claude: "~/.pitwall/loadout/claude/CLAUDE.md", codex: "~/.pitwall/loadout/codex/AGENTS.md" };
-const packagePath = (skill: LoadoutSkill) => `~/.pitwall/loadout/skills/${skill.name}-${skill.source.commit.slice(0, 7)}-${skill.digest.slice(0, 8)}`;
+const packagePath = (skill: LoadoutSkill) => "commit" in skill.source
+  ? `~/.pitwall/loadout/skills/${skill.name}-${skill.source.commit.slice(0, 7)}-${skill.digest.slice(0, 8)}`
+  : `~/.pitwall/loadout/skills/${skill.name}-authored-${skill.digest}`;
 
 /** Answers loadout.apply and loadout.resolve the way the daemon does, without touching any file. */
 function fakeLoadoutDaemon(send: (frame: Record<string, unknown>) => void) {

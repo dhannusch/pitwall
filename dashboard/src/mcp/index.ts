@@ -1,15 +1,17 @@
 import { z } from "zod";
-import type { Owner } from "../owner.ts";
-import { MAX_SKILLS, SkillRequest, type Loadout, type LoadoutSkill, type Resolution, type DashboardMessage, usageWarning, Worker, REMOTE_RETENTION_MS, RemoteRequestStatus, RemoteRequest, RemoteResult, type RemoteResult as Result } from "@pitwall/protocol";
-import { bearer, json, randomToken } from "../util.ts";
+import { authoredDigest, skillBytes, skillDescription, SkillSummary, MAX_SKILLS, SkillRequest, type Loadout, type LoadoutSkill, type Resolution, type DashboardMessage, usageWarning, Worker, REMOTE_RETENTION_MS, RemoteRequestStatus, RemoteRequest, RemoteResult, type RemoteResult as Result } from "@pitwall/protocol";
+import { bearer, json, randomToken, sha256Hex } from "../util.ts";
 import { app, appUri } from "./card.ts";
 import { OAuth, type Grant } from "./oauth.ts";
 
 const Command = z.discriminatedUnion("op", [...RemoteRequest.options, ...SkillRequest.options]);
 type Command = z.infer<typeof Command>;
+// A create receipt deliberately has no files to replay.
+const StoredCommand = z.union([z.object({op:z.literal("create_skill")}), Command]);
 const protocols = ['2025-11-25','2025-06-18','2025-03-26'];
 const descriptions: Record<Command['op'],string> = {
   skills:'List saved Loadout skills and their pinned sources for this computer.',
+  create_skill:'Write a Loadout skill for new jobs. Pass name, SKILL.md content, optional text files (16 KiB each, 32 KiB total), agent and stable request_id. Use replace:true only to update your own skill.',
   add_skill:'Add a public GitHub folder to Loadout for new jobs. Requires Loadout permission and a stable request_id.',
   remove_skill:'Remove a Loadout skill by name for new jobs. Requires Loadout permission and a stable request_id.',
   run:'Start a worker job on the approved computer. Return immediately, then poll status. Use a new request_id UUID for each new job and reuse it for retries. Pass a short title of 3 to 8 words, such as "Fix flaky login test", so the owner can scan their job list. Without one, Pitwall generates a title or uses the task\'s first sentence.',
@@ -22,7 +24,7 @@ const scopeFor = (op: Command['op']) => {
   switch (op) {
     case 'run': case 'reply': case 'stop': return 'pitwall:jobs';
     case 'allow': case 'disallow': return 'pitwall:folders';
-    case 'add_skill': case 'remove_skill': return 'pitwall:loadout';
+    case 'add_skill': case 'create_skill': case 'remove_skill': return 'pitwall:loadout';
     default: return 'pitwall:read';
   }
 };
@@ -45,6 +47,7 @@ const Call = z.object({name:z.string(),arguments:z.record(z.string(),z.unknown()
 const Args = z.object({request_id:z.uuid().optional()});
 const schema = `CREATE TABLE IF NOT EXISTS mcp_requests (id TEXT PRIMARY KEY, grant_id TEXT NOT NULL, daemon TEXT NOT NULL, agent TEXT NOT NULL, command TEXT NOT NULL, result TEXT, created INTEGER NOT NULL, delivery TEXT NOT NULL, fingerprint TEXT, loadout_base INTEGER) STRICT;
 CREATE TABLE IF NOT EXISTS mcp_fingerprint_key (id INTEGER PRIMARY KEY, secret TEXT NOT NULL) STRICT;
+CREATE TABLE IF NOT EXISTS loadout_previous (delivery TEXT PRIMARY KEY, skill TEXT NOT NULL) STRICT;
 CREATE INDEX IF NOT EXISTS mcp_created ON mcp_requests(created);`;
 
 // Polling uses the agent for access and the operation and worker for usage warnings.
@@ -54,8 +57,6 @@ const encoder = new TextEncoder();
 type Options = ConstructorParameters<typeof OAuth>[0] & {
   schedule: () => Promise<void>;
   send: (daemon: string, message: DashboardMessage) => boolean;
-  loadout: (daemon: string) => Loadout;
-  saveLoadout: Owner['saveLoadout'];
 };
 const failure = (code: string, message: string): Result => ({ok:false, error:{code,message}});
 export class Mcp {
@@ -106,7 +107,9 @@ export class Mcp {
     }
   }
   cleanup(): void {
-    this.options.sql.exec("DELETE FROM mcp_requests WHERE created <= ?", Date.now() - REMOTE_RETENTION_MS);
+    const cutoff = Date.now() - REMOTE_RETENTION_MS;
+    this.options.sql.exec("DELETE FROM loadout_previous WHERE delivery IN (SELECT delivery FROM mcp_requests WHERE created <= ?)", cutoff);
+    this.options.sql.exec("DELETE FROM mcp_requests WHERE created <= ?", cutoff);
   }
   nextExpiry(): number | undefined {
     const row = this.oauth.one<{created:number}>("SELECT created FROM mcp_requests ORDER BY created LIMIT 1");
@@ -131,15 +134,15 @@ export class Mcp {
     const pending = this.options.sql.exec<{id:string;agent:string;command:string}>(
       'SELECT r.delivery AS id,r.agent,r.command FROM mcp_requests r JOIN mcp_grants g ON g.id = r.grant_id WHERE r.daemon = ? AND r.result IS NULL AND g.revoked = 0',daemon);
     for (const row of pending.toArray()) {
-      this.dispatch(daemon, row.id, row.agent, Command.parse(JSON.parse(row.command)));
+      this.dispatch(daemon, row.id, row.agent, StoredCommand.parse(JSON.parse(row.command)));
     }
   }
 
-  private dispatch(daemon: string, request: string, agent: string, command: Command): void {
+  private dispatch(daemon: string, request: string, agent: string, command: z.infer<typeof StoredCommand>): void {
     switch (command.op) {
       case 'skills': {
         const {revision, skills} = this.options.loadout(daemon);
-        return this.finish(daemon, request, {ok:true, result:{revision, skills}});
+        return this.finish(daemon, request, {ok:true, result:{revision, skills:skills.map(skill => SkillSummary.parse(skill))}});
       }
       case 'remove_skill': {
         const loadout = this.options.loadout(daemon);
@@ -148,8 +151,11 @@ export class Mcp {
           return this.finish(daemon, request, failure('skill_not_found', 'No Loadout skill named ' + command.name + '.'));
         }
         const skills = loadout.skills.filter(skill => skill.name !== command.name);
-        return this.save(daemon, request, {...loadout, skills}, removed);
+        return this.save(daemon, request, {...loadout, skills}, removed, removed);
       }
+      case 'create_skill':
+        // Authored skills finish synchronously with insertion. They never need redelivery.
+        return this.finish(daemon, request, failure('interrupted', 'Retry with a new request_id.'));
       case 'add_skill':
         this.options.send(daemon, {type:'loadout.resolve', seq:1, request, url:command.url});
         return;
@@ -175,10 +181,44 @@ export class Mcp {
     this.save(daemon, request, {...loadout, skills:[...loadout.skills, result.skill]}, result.skill);
   }
 
-  private save(daemon: string, request: string, {revision, ...body}: Loadout, skill: LoadoutSkill): void {
+  private create(grant: Grant, request: string, command: Extract<Command, {op:"create_skill"}>, digest: string): void {
+    const {daemon} = grant;
+    const loadout = this.options.loadout(daemon);
+    const {name, content, files, replace} = command;
+    const agent = command.agent ?? 'connector:' + grant.id;
+    const previous = loadout.skills.find(skill => skill.name === name);
+    if (previous && !replace) {
+      return this.finish(daemon, request, failure('duplicate_skill', 'Name in use. To update your own skill use replace:true and a new request_id.'));
+    }
+    if (replace && !previous) {
+      return this.finish(daemon, request, failure('skill_not_found', 'No skill to replace. Omit replace to create it.'));
+    }
+    const now = new Date().toISOString();
+    let created = now;
+    if (previous) {
+      const source = previous.source;
+      if (!("grant" in source) || source.grant !== grant.id || source.agent !== agent) {
+        return this.finish(daemon, request, failure('different_source', 'Only the original connector and agent can replace this skill.'));
+      }
+      created = source.created;
+    } else if (loadout.skills.length >= MAX_SKILLS) {
+      return this.finish(daemon, request, failure('loadout_full', 'Remove a skill first.'));
+    }
+    const skill: LoadoutSkill = {
+      name, description:skillDescription(name, content)!, digest, files:1 + (files?.length ?? 0), bytes:skillBytes(command),
+      source:{grant:grant.id, agent, created, updated:now, content, files},
+    };
+    const skills = previous ? loadout.skills.map(s => s === previous ? skill : s) : [...loadout.skills, skill];
+    this.save(daemon, request, {...loadout, skills}, skill, previous);
+  }
+
+  private save(daemon: string, request: string, {revision, ...body}: Loadout, skill: LoadoutSkill, previous?: LoadoutSkill): void {
     const saved = this.options.saveLoadout(daemon, revision, body, []);
+    if (saved.status === 200 && previous && "content" in previous.source) {
+      this.options.sql.exec("INSERT INTO loadout_previous VALUES (?, ?)", request, JSON.stringify(previous));
+    }
     this.finish(daemon, request, saved.status === 200
-      ? {ok:true, result:{revision:saved.revision, skill}}
+      ? {ok:true, result:{revision:saved.revision, skill:SkillSummary.parse(skill)}}
       : failure(saved.status === 409 ? 'revision_conflict' : 'save_failed', saved.error));
   }
   async fetch(request:Request):Promise<Response> {
@@ -208,7 +248,7 @@ export class Mcp {
         name:'pitwall_'+op,
         description:descriptions[op],
         inputSchema:inputSchema(schema,op),
-        annotations:{readOnlyHint:!mutation(op),destructiveHint:['stop','disallow','remove_skill'].includes(op),idempotentHint:true,openWorldHint:true},
+        annotations:{readOnlyHint:!mutation(op),destructiveHint:['stop','disallow','create_skill','remove_skill'].includes(op),idempotentHint:true,openWorldHint:true},
         ...jobCardMeta(op),
       }));
       tools.push({
@@ -235,11 +275,15 @@ export class Mcp {
     if(!call.name.startsWith('pitwall_'))return fail(-32602,'Unknown tool');
     const op=call.name.replace(/^pitwall_/,'') as Command['op'];
     const parsedCommand=Command.safeParse({ ...call.arguments,op });
-    if(!parsedCommand.success)return fail(-32602,'Unknown tool or invalid arguments');
+    if (!parsedCommand.success) return fail(-32602, op === 'create_skill'
+      ? 'Use a lowercase hyphenated name and matching SKILL.md frontmatter with a one-line description. Supply only secret-free text and unique relative file paths (8 extras, 16 KiB each, 32 KiB total).'
+      : 'Unknown tool or invalid arguments');
     if(!hasScope(grant,scopeFor(op)))return json({error:'Additional connector permission is required.'},403,{'www-authenticate':`Bearer error="insufficient_scope", scope="${scopeFor(op)}", resource_metadata="${url.origin}/.well-known/oauth-protected-resource/mcp"`});
     if(mutation(op)&&!args.data.request_id)return fail(-32602,'A stable request_id UUID is required for mutations');
     const requestId=args.data.request_id??crypto.randomUUID();
-    const command=JSON.stringify(parsedCommand.data);
+    const input = parsedCommand.data;
+    const command = JSON.stringify(input);
+    const digest = input.op === "create_skill" ? await authoredDigest(input, sha256Hex) : undefined;
     const fingerprint = await this.#fingerprint(requestId, command);
     if (!this.oauth.grant(grant.id)) return fail(-32001,'Connector access revoked');
     const existing=this.oauth.one<{grant_id:string;fingerprint:string}>('SELECT grant_id,fingerprint FROM mcp_requests WHERE id = ?',requestId);
@@ -253,8 +297,12 @@ export class Mcp {
       const loadout = op === 'add_skill' ? this.options.loadout(grant.daemon) : null;
       this.options.sql.exec(
         'INSERT INTO mcp_requests (id,grant_id,daemon,agent,command,created,delivery,fingerprint,loadout_base) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
-        requestId, grant.id, grant.daemon, agent, command, Date.now(), delivery, fingerprint, loadout?.revision ?? null);
-      if (loadout && loadout.skills.length >= MAX_SKILLS) {
+        requestId, grant.id, grant.daemon, agent,
+        input.op === "create_skill" ? JSON.stringify({op, agent:input.agent}) : command,
+        Date.now(), delivery, fingerprint, loadout?.revision ?? null);
+      if (input.op === "create_skill") {
+        this.create(grant, delivery, input, digest!);
+      } else if (loadout && loadout.skills.length >= MAX_SKILLS) {
         this.finish(grant.daemon, delivery, failure('loadout_full', `Loadout is full. Remove a skill first (limit ${MAX_SKILLS}).`));
       } else {
         this.dispatch(grant.daemon, delivery, agent, parsedCommand.data);
@@ -277,7 +325,7 @@ export class Mcp {
     const result=row.result?RemoteResult.parse(JSON.parse(row.result)):null;
     const value=result?.ok?result.result:null;
     const job=typeof value==='object'&&value!==null&&'job_id' in value&&typeof value.job_id==='string'?value.job_id:undefined;
-    const skillTool = ['skills','add_skill','remove_skill'].includes(row.op);
+    const skillTool = ['skills','add_skill','create_skill','remove_skill'].includes(row.op);
     const link=skillTool ? origin+'/loadout?'+new URLSearchParams({daemon:row.daemon}) : job?origin+'/job?'+new URLSearchParams({daemon:row.daemon,job}):undefined;
     const response={request_id:id,agent,status:result?'done':'pending',...(result?{result}:{}),...(link?{url:link}:{})};
     // Read current usage even for pending calls and cached mutation receipts.
@@ -295,6 +343,6 @@ export class Mcp {
     const reader=request.body?.getReader();if(!reader)return null;const parts:Uint8Array[]=[];let size=0;
     while(true){const part=await reader.read();if(part.done)break;size+=part.value.byteLength;if(size>128_000){await reader.cancel();return json({error:'Request too large'},413)}parts.push(part.value)}
     const bytes=new Uint8Array(size);let offset=0;for(const part of parts){bytes.set(part,offset);offset+=part.length}
-    try{return JSON.parse(new TextDecoder().decode(bytes))}catch{return json({jsonrpc:'2.0',id:null,error:{code:-32700,message:'Parse error'}},400)}
+    try{return JSON.parse(new TextDecoder("utf-8", {fatal:true}).decode(bytes))}catch{return json({jsonrpc:'2.0',id:null,error:{code:-32700,message:'Parse error'}},400)}
   }
 }

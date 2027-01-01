@@ -1,10 +1,11 @@
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { readFileSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { afterEach, describe, expect, it } from "vitest";
-import { AgentId, JobId, WorkerId, emptyLoadout, type Loadout, type LoadoutStatus, type Resolution, type ToolProbe } from "@pitwall/protocol";
+import { authoredDigest, LoadoutSkill, AgentId, JobId, WorkerId, emptyLoadout, type Loadout, type LoadoutStatus, type Resolution, type ToolProbe } from "@pitwall/protocol";
 import { Store } from "../store/store.ts";
+import { sha256 } from "./package.ts";
 import { packageDir } from "./apply.ts";
 import { fakeGithub, repo, tarball } from "./fixtures/github.ts";
 import { resolveSkill } from "./github.ts";
@@ -42,6 +43,29 @@ function daemon(checkMs = 60_000) {
 const states = (status: LoadoutStatus | undefined) => Object.fromEntries((status?.items ?? []).map((i) => [`${i.item}/${i.tool}`, i.state]));
 
 describe("loadout service", () => {
+  it("installs verified authored text in the managed package without downloading anything", async () => {
+    const d = daemon();
+    d.service.start();
+    const created = new Date().toISOString();
+    const source = {
+      agent: "bot", grant: request, created, updated: created,
+      content: "---\nname: checks\ndescription: Run checks\n---\nCheck it.",
+      files: [{ path: "refs/check.txt", content: "Check ✓" }],
+    };
+    const digest = await authoredDigest(source, async data => sha256(data));
+    const skill = LoadoutSkill.parse({ name: "checks", description: "Run checks", source, digest, files: 2, bytes: 64 });
+    await d.apply({ ...emptyLoadout, revision: 1, skills: [skill] });
+    const dir = join(d.home, "loadout", packageDir(skill));
+    expect(readFileSync(join(dir, "SKILL.md"), "utf8")).toBe(source.content);
+    expect(readFileSync(join(dir, "refs/check.txt"), "utf8")).toBe("Check ✓");
+    expect(states(d.statuses().at(-1))).toMatchObject({ "skill:checks/claude": "synced", "skill:checks/codex": "synced" });
+    const corrupt = { ...skill, digest: "a".repeat(64) };
+    await d.apply({ ...emptyLoadout, revision: 2, skills: [corrupt] });
+    expect(existsSync(join(d.home, "loadout", packageDir(corrupt)))).toBe(false);
+    expect(states(d.statuses().at(-1))["skill:checks/claude"]).toBe("failed");
+    expect(d.github.urls).toEqual([]);
+  });
+
   it("applies a save, reports progress and the result, and reports nothing new when the same save comes again", async () => {
     const d = daemon();
     d.service.start();
