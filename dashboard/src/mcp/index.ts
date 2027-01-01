@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { usageWarning, Worker, REMOTE_RETENTION_MS, RemoteRequestStatus, RemoteRequest, RemoteResult, type RemoteResult as Result } from "@pitwall/protocol";
-import { bearer, json } from "../util.ts";
+import { bearer, json, randomToken } from "../util.ts";
 import { app, appUri } from "./card.ts";
 import { OAuth, type Grant } from "./oauth.ts";
 
@@ -30,12 +30,18 @@ const hasScope = (grant: Grant, scope: string) => grant.scope.split(' ').include
 const Packet = z.object({jsonrpc:z.literal('2.0'),id:z.union([z.string().max(200),z.number().finite()]).optional(),method:z.string().max(100),params:z.record(z.string(),z.unknown()).optional()});
 const Call = z.object({name:z.string(),arguments:z.record(z.string(),z.unknown()).default({})});
 const Args = z.object({request_id:z.uuid().optional()});
-const schema = `CREATE TABLE IF NOT EXISTS mcp_requests (id TEXT PRIMARY KEY, grant_id TEXT NOT NULL, daemon TEXT NOT NULL, agent TEXT NOT NULL, command TEXT NOT NULL, result TEXT, created INTEGER NOT NULL, delivery TEXT NOT NULL) STRICT;
+const schema = `CREATE TABLE IF NOT EXISTS mcp_requests (id TEXT PRIMARY KEY, grant_id TEXT NOT NULL, daemon TEXT NOT NULL, agent TEXT NOT NULL, command TEXT NOT NULL, result TEXT, created INTEGER NOT NULL, delivery TEXT NOT NULL, fingerprint TEXT) STRICT;
+CREATE TABLE IF NOT EXISTS mcp_fingerprint_key (id INTEGER PRIMARY KEY, secret TEXT NOT NULL) STRICT;
 CREATE INDEX IF NOT EXISTS mcp_created ON mcp_requests(created);`;
+
+// Polling uses the agent for access and the operation and worker for usage warnings.
+const receipt = `json_object('op', command ->> '$.op', 'agent', command ->> '$.agent', 'worker', command ->> '$.worker')`;
+const encoder = new TextEncoder();
 
 type Options = ConstructorParameters<typeof OAuth>[0] & { schedule: () => Promise<void>; send: (daemon:string,message:unknown)=>boolean };
 export class Mcp {
   readonly oauth: OAuth; readonly options: Options;
+  readonly #key: Promise<CryptoKey>;
   constructor(options: Options) {
     this.options = options;
     this.oauth = new OAuth(options);
@@ -44,10 +50,38 @@ export class Mcp {
     if (!this.oauth.one("SELECT 1 FROM pragma_table_info('mcp_requests') WHERE name = 'delivery'")) {
       options.sql.exec("ALTER TABLE mcp_requests ADD COLUMN delivery TEXT");
       // Older read snapshots predate job scoping. Leave mutation receipts intact.
-      options.sql.exec("DELETE FROM mcp_requests WHERE command ->> '$.op' IN ('status','thread','inbox')");
+      options.sql.exec("DELETE FROM mcp_requests WHERE result IS NOT NULL AND command ->> '$.op' IN ('status','thread','inbox')");
       options.sql.exec("UPDATE mcp_requests SET delivery = id");
     }
     options.sql.exec("CREATE UNIQUE INDEX IF NOT EXISTS mcp_delivery ON mcp_requests(delivery)");
+    if (!this.oauth.one("SELECT 1 FROM pragma_table_info('mcp_requests') WHERE name = 'fingerprint'")) {
+      options.sql.exec("ALTER TABLE mcp_requests ADD COLUMN fingerprint TEXT");
+    }
+    options.sql.exec("CREATE INDEX IF NOT EXISTS mcp_unmigrated ON mcp_requests(id) WHERE fingerprint IS NULL");
+    let secret = this.oauth.one<{secret:string}>("SELECT secret FROM mcp_fingerprint_key WHERE id = 1")?.secret;
+    if (!secret) {
+      secret = randomToken(32);
+      options.sql.exec("INSERT INTO mcp_fingerprint_key VALUES (1, ?)", secret);
+    }
+    this.#key = crypto.subtle.importKey('raw', encoder.encode(secret), {name:'HMAC', hash:'SHA-256'}, false, ['sign']);
+  }
+  async #fingerprint(id:string, command:string):Promise<string> {
+    const signature = await crypto.subtle.sign('HMAC', await this.#key, encoder.encode(id + ':' + command));
+    return btoa(String.fromCharCode(...new Uint8Array(signature)));
+  }
+  async migrateRequests():Promise<void> {
+    this.cleanup();
+    // A missing fingerprint marks unfinished work if the object restarts during migration.
+    for (;;) {
+      const rows = this.options.sql.exec<{id:string;command:string}>(
+        'SELECT id,command FROM mcp_requests WHERE fingerprint IS NULL LIMIT 32').toArray();
+      if (!rows.length) return;
+      for (const row of rows) {
+        const fingerprint = await this.#fingerprint(row.id, row.command);
+        this.options.sql.exec(`UPDATE mcp_requests SET fingerprint = ?,
+          command = CASE WHEN result IS NULL THEN command ELSE ${receipt} END WHERE id = ?`, fingerprint, row.id);
+      }
+    }
   }
   cleanup(): void {
     this.options.sql.exec("DELETE FROM mcp_requests WHERE created <= ?", Date.now() - REMOTE_RETENTION_MS);
@@ -56,7 +90,11 @@ export class Mcp {
     const row = this.oauth.one<{created:number}>("SELECT created FROM mcp_requests ORDER BY created LIMIT 1");
     return row ? row.created + REMOTE_RETENTION_MS : undefined;
   }
-  receive(daemon:string,request:string,result:Result):void { this.options.sql.exec('UPDATE mcp_requests SET result = ? WHERE delivery = ? AND daemon = ? AND result IS NULL AND created > ?',JSON.stringify(result),request,daemon,Date.now() - REMOTE_RETENTION_MS); }
+  receive(daemon:string,request:string,result:Result):void {
+    this.options.sql.exec(`UPDATE mcp_requests SET result = ?, command = ${receipt}
+      WHERE delivery = ? AND daemon = ? AND result IS NULL AND created > ?`,
+      JSON.stringify(result), request, daemon, Date.now() - REMOTE_RETENTION_MS);
+  }
   revokeComputer(daemon: string): void {
     this.options.sql.exec("UPDATE mcp_grants SET revoked = 1 WHERE daemon = ?", daemon);
     this.options.sql.exec("DELETE FROM mcp_requests WHERE daemon = ? AND result IS NULL", daemon);
@@ -124,15 +162,17 @@ export class Mcp {
     if(mutation(op)&&!args.data.request_id)return fail(-32602,'A stable request_id UUID is required for mutations');
     const requestId=args.data.request_id??crypto.randomUUID();
     const command=JSON.stringify(parsedCommand.data);
-    const existing=this.oauth.one<{grant_id:string;command:string}>('SELECT grant_id,command FROM mcp_requests WHERE id = ?',requestId);
-    if(existing&&(existing.grant_id!==grant.id||existing.command!==command))return fail(-32602,'Request id already used for another command');
+    const fingerprint = await this.#fingerprint(requestId, command);
+    if (!this.oauth.grant(grant.id)) return fail(-32001,'Connector access revoked');
+    const existing=this.oauth.one<{grant_id:string;fingerprint:string}>('SELECT grant_id,fingerprint FROM mcp_requests WHERE id = ?',requestId);
+    if(existing&&(existing.grant_id!==grant.id||existing.fingerprint!==fingerprint))return fail(-32602,'Request id already used for another command');
     if(!existing) {
       if(!this.options.computers().some(d=>d.id===grant.daemon&&d.connected))return reply({isError:true,content:[{type:'text',text:'Computer offline. Reconnect before making this request.'}]});
       const agent='connector:'+grant.id;
       // A client may reuse an expired ID while the previous result is still in transit.
       const delivery = crypto.randomUUID();
       const first = this.nextExpiry() === undefined;
-      this.options.sql.exec('INSERT INTO mcp_requests (id,grant_id,daemon,agent,command,created,delivery) VALUES (?, ?, ?, ?, ?, ?, ?)',requestId,grant.id,grant.daemon,agent,command,Date.now(),delivery);
+      this.options.sql.exec('INSERT INTO mcp_requests (id,grant_id,daemon,agent,command,created,delivery,fingerprint) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',requestId,grant.id,grant.daemon,agent,command,Date.now(),delivery,fingerprint);
       this.options.send(grant.daemon,{type:'remote.request',seq:1,request:delivery,agent,command:parsedCommand.data});
       if (first) await this.options.schedule();
     }
