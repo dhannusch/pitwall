@@ -158,15 +158,16 @@ export class Owner extends DurableObject<Env> {
     this.#sql.exec("CREATE VIEW IF NOT EXISTS paired_daemons AS SELECT * FROM daemons WHERE revoked_at IS NULL");
     this.#migratePairings();
     this.#push = new PushStore(this.#sql);
-    ctx.blockConcurrencyWhile(async () => {
-      this.#access = new AccessStore(this.#sql, fn => ctx.storage.transactionSync(fn), await sha256Hex(env.PITWALL_ADMIN_KEY ?? ''));
-      await this.#schedulePush();
-    });
     this.#mcp = new Mcp({sql:this.#sql, schedule:()=>this.#schedulePush(), session:async request=>{
       const url=new URL(request.url),name=url.protocol==='https:'?'__Host-pitwall':'pitwall_session';
       const token=(request.headers.get('cookie')??'').split(';').map(part=>part.trim().split('=')).find(part=>part[0]===name)?.[1];
       return token&&await this.sessionValid(token)?token:null;
     },computers:()=>this.pairedComputers().map(d=>({...d,connected:this.#link(d.id)!==undefined})),send:(daemon,message)=>{const link=this.#link(daemon);if(!link)return false;try{link.send(JSON.stringify(message));return true}catch{return false}}});
+    ctx.blockConcurrencyWhile(async () => {
+      await this.#mcp.migrateRequests();
+      this.#access = new AccessStore(this.#sql, fn => ctx.storage.transactionSync(fn), await sha256Hex(env.PITWALL_ADMIN_KEY ?? ''));
+      await this.#schedulePush();
+    });
     ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair("ping", "pong"));
   }
 

@@ -4,6 +4,7 @@
 
 ### Changed
 
+- Drop remote MCP command text from the dashboard once the computer returns a result. Retries still return the saved result.
 - Publish from checked-in release scripts and verify package digests.
 - Update `ws` in the dashboard development tools to 8.23.4.
 

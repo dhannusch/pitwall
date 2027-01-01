@@ -175,6 +175,9 @@ describe('MCP command routing',()=>{
     link.send({type:'remote.result',seq:1,request:message.request,result:{ok:true,result:{job_id:'job-live',state:'submitted'}}});await link.next();
     const response=await (await pending).json() as {result:{structuredContent:{url:string};content:{text:string}[]}};
     expect(response.result.structuredContent.url).toContain('daemon='+daemonId);expect(response.result.content[0]!.text).toContain('Open job:');
+    const rows = await (await ownerStorage(dashboard)).exec('SELECT * FROM mcp_requests WHERE id = ?', request_id);
+    expect(JSON.stringify(rows)).not.toContain('tiny task');
+    expect(rows).toMatchObject([{fingerprint: expect.any(String)}]);
     const poll = (agent?:string) => rpc(auth.access_token,'tools/call',{name:'pitwall_request_status',arguments:{request_id,agent}});
     expect(await (await poll(agent)).json()).toEqual(response);
     expect(await (await poll('other-bot')).json()).toHaveProperty('result.isError',true);
@@ -182,6 +185,39 @@ describe('MCP command routing',()=>{
     const conflict=await (await rpc(auth.access_token,'tools/call',{...args,arguments:{...args.arguments,task:'different'}})).json();expect(conflict).toHaveProperty('error');
     const noId=await (await rpc(auth.access_token,'tools/call',{name:'pitwall_run',arguments:{task:'new'}})).json();expect(noId).toHaveProperty('error');
     await link.close();
+  });
+  it('keeps completed retries and pending reply delivery across a storage upgrade', async () => {
+    const {daemonId, key} = await pairDaemon(origin, cookie);
+    const auth = await connect(daemonId);
+    const storage = await ownerStorage(dashboard);
+    const grants = await storage.exec<{id:string}>('SELECT id FROM mcp_grants WHERE client = ?', auth.client);
+    const grant = grants[0]!.id;
+    const run = {op:'run', task:'task before upgrade', worker:'codex', agent:'bot'};
+    const reply = {op:'reply', job:'job-a', text:'reply before upgrade', agent:'bot'};
+    const saved = {ok:true, result:{job_id:'job-a'}};
+    const completed = crypto.randomUUID(), pending = crypto.randomUUID(), delivery = crypto.randomUUID();
+    const insert = 'INSERT INTO mcp_requests (id,grant_id,daemon,agent,command,result,created,delivery) VALUES (?,?,?,?,?,?,?,?)';
+    await storage.exec(insert, completed, grant, daemonId, 'connector:'+grant, JSON.stringify(run), JSON.stringify(saved), Date.now(), crypto.randomUUID());
+    await storage.exec(insert, pending, grant, daemonId, 'connector:'+grant, JSON.stringify(reply), null, Date.now(), delivery);
+    const retry = async (request_id:string, {op,...args}:typeof run | typeof reply) =>
+      (await rpc(auth.access_token,'tools/call',{name:'pitwall_'+op,arguments:{request_id,...args}})).json();
+    const result = {ok:false, error:{code:'closed', message:'Job closed'}};
+    const restart = () => dashboard.server.getWorker().evictDurableObject('OWNER', {name:'owner', webSockets:'close'});
+    await restart();
+    const link = await openLink(origin, key);
+    try {
+      await link.next();
+      expect(await link.next()).toMatchObject({type:'remote.request', request:delivery, command:reply});
+      expect(await retry(completed, run)).toHaveProperty('result.structuredContent.result', saved);
+      link.send({type:'remote.result', seq:1, request:delivery, result});
+      expect(await link.next()).toMatchObject({type:'ack'});
+      const rows = await storage.exec('SELECT * FROM mcp_requests WHERE grant_id = ?', grant);
+      expect(rows).toHaveLength(2);
+      expect(JSON.stringify(rows)).not.toContain('before upgrade');
+    } finally { await link.close(); }
+    await restart();
+    expect(await retry(pending, reply)).toHaveProperty('result.structuredContent.result', result);
+    expect(await retry(pending, {...reply,text:'changed'})).toHaveProperty('error.code', -32602);
   });
   it('expires requests, ignores late results and accepts a fresh submission with the same ID', async () => {
     const {daemonId, key} = await pairDaemon(origin, cookie);
