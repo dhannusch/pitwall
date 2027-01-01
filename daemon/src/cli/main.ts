@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { pitwallPaths } from "../config.ts";
 import { parseCommand } from "./args.ts";
 import { call, start } from "./client.ts";
+import { maskSecrets } from "../link/mask.ts";
 import { PitwallError, type ErrorBody } from "./wire.ts";
 
 // Exit codes are set, never forced with process.exit, so a large answer on a pipe is written in full.
@@ -35,7 +36,10 @@ try {
     process.stdout.write(`${JSON.stringify(manageHooks(paths, command), null, 2)}\n`);
   } else if (command.kind === "daemon") {
     const { runDaemon } = await import("../daemon.ts");
-    await runDaemon(paths);
+    // stderr is the log file when the daemon runs in the background, so a failed start is masked too.
+    await runDaemon(paths).catch((error: unknown) => {
+      throw new PitwallError(error instanceof PitwallError ? error.code : "internal", maskSecrets(error instanceof Error ? error.message : String(error)));
+    });
   } else if (command.kind === "pair") {
     const { pair } = await import("../link/index.ts");
     const daemonId = await pair({ home: paths.home, dashboardUrl: command.dashboardUrl,
