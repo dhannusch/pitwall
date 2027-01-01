@@ -158,7 +158,10 @@ export class Owner extends DurableObject<Env> {
     this.#sql.exec("CREATE VIEW IF NOT EXISTS paired_daemons AS SELECT * FROM daemons WHERE revoked_at IS NULL");
     this.#migratePairings();
     this.#push = new PushStore(this.#sql);
-    this.#mcp = new Mcp({sql:this.#sql, schedule:()=>this.#schedulePush(), session:async request=>{
+    this.#mcp = new Mcp({sql:this.#sql,
+      loadout: daemon => this.#savedLoadout(daemon)?.loadout ?? emptyLoadout,
+      saveLoadout: this.saveLoadout.bind(this),
+      schedule:()=>this.#schedulePush(), session:async request=>{
       const url=new URL(request.url),name=url.protocol==='https:'?'__Host-pitwall':'pitwall_session';
       const token=(request.headers.get('cookie')??'').split(';').map(part=>part.trim().split('=')).find(part=>part[0]===name)?.[1];
       return token&&await this.sessionValid(token)?token:null;
@@ -674,6 +677,7 @@ export class Owner extends DurableObject<Env> {
           );
           break;
         case "loadout.resolved":
+          this.#mcp.resolved(daemon, message.request, message.result);
           this.#sql.exec(
             "UPDATE loadout_resolutions SET result = ? WHERE request = ? AND daemon = ?",
             JSON.stringify(message.result),

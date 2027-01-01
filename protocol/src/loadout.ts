@@ -63,13 +63,14 @@ export type LoadoutDefaults = z.infer<typeof LoadoutDefaults>;
 
 const defaultProfiles = LoadoutDefaults.parse({ codex: { permissions: "workspace-write" } });
 
+export const MAX_SKILLS = 24;
 export const MAX_INSTRUCTIONS = 32_000;
 
 /** What the owner saved for one computer. The dashboard raises `revision` on every save. */
 export const Loadout = z.object({
   revision: z.int().nonnegative(),
   instructions: z.string().max(MAX_INSTRUCTIONS),
-  skills: z.array(LoadoutSkill).max(24).refine(unique((s: LoadoutSkill) => s.name), "Skill names must differ."),
+  skills: z.array(LoadoutSkill).max(MAX_SKILLS).refine(unique((s: LoadoutSkill) => s.name), "Skill names must differ."),
   mcpServers: z
     .array(LoadoutMcpServer)
     .max(16)

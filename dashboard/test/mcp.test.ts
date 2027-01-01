@@ -11,23 +11,26 @@ afterAll(()=>dashboard?.server.close());
 const verifier='a'.repeat(64), challenge=createHash('sha256').update(verifier).digest('base64url');
 const callback='https://client.example/callback';
 const form=(path:string,body:Record<string,string>,headers:Record<string,string>={})=>fetch(origin+path,{method:'POST',redirect:'manual',headers:{'content-type':'application/x-www-form-urlencoded',...headers},body:new URLSearchParams(body)});
-async function authorize(daemon:string,scope='pitwall:read pitwall:jobs',folder=false){
+async function authorize(daemon:string,scope='pitwall:read pitwall:jobs',folder=false,loadout=false){
   const registration=await fetch(origin+'/oauth/register',{method:'POST',body:JSON.stringify({client_name:'Test connector',redirect_uris:[callback],token_endpoint_auth_method:'none'}),headers:{'content-type':'application/json'}}).then(r=>r.json()) as {client_id:string};
   const params=new URLSearchParams({client_id:registration.client_id,redirect_uri:callback,response_type:'code',code_challenge:challenge,code_challenge_method:'S256',resource:origin+'/mcp',scope,state:'client-state'});
   const consent=await fetch(origin+'/oauth/authorize?'+params,{headers:{cookie}});expect(consent.status).toBe(200);expect(consent.headers.get('content-security-policy')).toContain("form-action 'self' https://client.example;");
   const html=await consent.text();const csrf=/name="consent" value="([^"]+)"/.exec(html)![1]!;
-  const approval=await form('/oauth/authorize',{consent:csrf,daemon,decision:'allow','pitwall:read':'yes','pitwall:jobs':'yes',...(folder?{'pitwall:folders':'yes'}:{})},{cookie,origin});
+  const approval=await form('/oauth/authorize',{consent:csrf,daemon,decision:'allow','pitwall:read':'yes','pitwall:jobs':'yes',...(folder?{'pitwall:folders':'yes'}:{}),...(loadout?{'pitwall:loadout':'yes'}:{})},{cookie,origin});
   expect(approval.status).toBe(303);const url=new URL(approval.headers.get('location')!);expect(url.searchParams.get('state')).toBe('client-state');
   return {client:registration.client_id,code:url.searchParams.get('code')!,csrf,html};
 }
 const exchange=(client:string,code:string,overrides:Record<string,string>={})=>form('/oauth/token',{grant_type:'authorization_code',client_id:client,resource:origin+'/mcp',redirect_uri:callback,code_verifier:verifier,code,...overrides});
-async function connect(daemon:string,scope?:string){const auth=await authorize(daemon,scope);const tokens=await (await exchange(auth.client,auth.code)).json() as {access_token:string;refresh_token:string};return {...tokens,...auth};}
+async function connect(daemon:string,scope?:string,loadout=false){const auth=await authorize(daemon,scope,false,loadout);const tokens=await (await exchange(auth.client,auth.code)).json() as {access_token:string;refresh_token:string};return {...tokens,...auth};}
 const rpc=(token:string,method:string,params:unknown={},extra:Record<string,string>={})=>fetch(origin+'/mcp',{method:'POST',headers:{authorization:'Bearer '+token,'content-type':'application/json',accept:'application/json, text/event-stream',...extra},body:JSON.stringify({jsonrpc:'2.0',id:1,method,params})});
 
 describe('OAuth connector boundary',()=>{
   it('discovers OAuth without accepting daemon keys or browser sessions as connector access',async()=>{
     const metadata=await fetch(origin+'/.well-known/oauth-protected-resource/mcp').then(r=>r.json());expect(metadata).toMatchObject({resource:origin+'/mcp',authorization_servers:[origin]});
     const auth=await fetch(origin+'/.well-known/oauth-authorization-server').then(r=>r.json());expect(auth).toMatchObject({code_challenge_methods_supported:['S256']});
+    for (const discovery of [metadata, auth]) {
+      expect(discovery).toMatchObject({scopes_supported:expect.arrayContaining(['pitwall:loadout'])});
+    }
     const {key}=await pairDaemon(origin,cookie);
     expect((await rpc(key,'initialize')).status).toBe(401);
     const noToken=await fetch(origin+'/mcp',{headers:{cookie}});expect(noToken.status).toBe(401);expect(noToken.headers.get('www-authenticate')).toContain('resource_metadata');
@@ -72,6 +75,130 @@ describe('OAuth connector boundary',()=>{
     expect((await fetch(origin+'/oauth/authorize?client_id=unregistered',{headers:{cookie}})).status).toBe(400);
     const signedOut=await fetch(origin+'/oauth/authorize?client_id=unregistered');expect(signedOut.status).toBe(401);expect(signedOut.headers.get('content-security-policy')).toContain("form-action 'self';");
     const normal=await fetch(origin+'/connectors',{headers:{cookie}});expect(normal.headers.get('content-security-policy')).toContain("form-action 'self';");
+  });
+});
+
+describe('Loadout skills over MCP', () => {
+  const scope = 'pitwall:read pitwall:loadout';
+  const url = 'https://github.com/acme/skills/tree/main/skills/pdf';
+  const skill = {
+    name:'pdf', description:'Read PDFs', digest:'a'.repeat(64), files:3, bytes:1000,
+    source:{repo:'acme/skills', path:'skills/pdf', commit:'b'.repeat(40)},
+  };
+  const call = async (token:string, name:string, args:object = {}) =>
+    (await rpc(token, 'tools/call', {name, arguments:args})).json();
+  const tools = async (token:string) => {
+    const list = await (await rpc(token, 'tools/list')).json() as {result:{tools:{name:string}[]}};
+    return list.result.tools.map(tool => tool.name);
+  };
+
+  it('offers writes unchecked and only exposes saved skills to a read grant', async () => {
+    const {daemonId} = await pairDaemon(origin, cookie);
+    const reader = await connect(daemonId, scope);
+    expect(reader.html).toContain('name="pitwall:loadout" value="yes"> Change the skills workers get');
+    const names = await tools(reader.access_token);
+    expect(names).toContain('pitwall_skills');
+    expect(await call(reader.access_token, 'pitwall_skills')).toMatchObject({
+      result:{structuredContent:{result:{ok:true, result:{revision:0, skills:[]}}}},
+    });
+    const writer = await connect(daemonId, scope, true);
+    const allowed = await tools(writer.access_token);
+    expect(await (await fetch(origin+'/connectors',{headers:{cookie}})).text()).toContain('Change the skills workers get');
+    for (const name of ['pitwall_add_skill','pitwall_remove_skill']) {
+      const args = name === 'pitwall_add_skill' ? {url} : {name:'pdf'};
+      expect(names).not.toContain(name);
+      expect(allowed).toContain(name);
+      expect((await rpc(reader.access_token, 'tools/call', {name,arguments:{...args,request_id:crypto.randomUUID()}})).status).toBe(403);
+      expect(await call(writer.access_token, name, args)).toMatchObject({error:{code:-32602}});
+    }
+    expect(await call(writer.access_token, 'pitwall_add_skill', {
+      url:'https://example.com/skills',request_id:crypto.randomUUID(),
+    })).toMatchObject({error:{code:-32602}});
+  });
+
+  it('pins once, lists the saved skill, rejects duplicates and removes by name', async () => {
+    const {daemonId, key} = await pairDaemon(origin, cookie);
+    const {access_token:token} = await connect(daemonId, scope, true);
+    const link = await openLink(origin,key);
+    await link.next();
+    try {
+      const args = {request_id:crypto.randomUUID(), url, agent:'bot'};
+      const added = call(token, 'pitwall_add_skill', args);
+      const frame = await link.next() as {request:string};
+      expect(frame).toMatchObject({type:'loadout.resolve',url});
+      link.send({type:'remote.result',seq:1,request:frame.request,result:{ok:true,result:{}}});
+      expect(await link.next()).toEqual({type:'ack',upTo:1});
+      link.send({type:'loadout.resolved',seq:2,request:frame.request,result:{ok:true,skill}});
+      expect(await link.next()).toMatchObject({type:'loadout.apply',loadout:{revision:1,skills:[skill]}});
+      expect(await link.next()).toMatchObject({type:'ack'});
+      const receipt = await added;
+      const storage = await ownerStorage(dashboard);
+      const stored = await storage.exec<{command:string; fingerprint:string; loadout_base:number|null}>(
+        'SELECT command, fingerprint, loadout_base FROM mcp_requests WHERE id = ?', args.request_id);
+      expect(stored).toMatchObject([{fingerprint:expect.any(String), loadout_base:null}]);
+      expect(JSON.parse(stored[0]!.command)).toEqual({op:'add_skill',agent:'bot',worker:null});
+      expect(await call(token,'pitwall_add_skill',{...args,url:url+'/other'})).toHaveProperty('error.code',-32602);
+      const page = origin+'/loadout?daemon='+daemonId;
+      expect(receipt).toMatchObject({result:{structuredContent:{url:page,agent:'bot',result:{ok:true,result:{revision:1,skill}}}}});
+      expect(await call(token,'pitwall_add_skill',args)).toEqual(receipt);
+      expect(await call(token,'pitwall_request_status',{request_id:args.request_id,agent:'bot'})).toEqual(receipt);
+      expect(await (await fetch(page,{headers:{cookie}})).text()).toContain('Read PDFs');
+      expect(await call(token,'pitwall_skills')).toMatchObject({result:{structuredContent:{result:{result:{skills:[skill]}}}}});
+
+      const duplicate = call(token,'pitwall_add_skill',{url,request_id:crypto.randomUUID()});
+      const second = await link.next() as {request:string};
+      link.send({type:'loadout.resolved',seq:3,request:second.request,result:{ok:true,skill}});
+      expect(await link.next()).toMatchObject({type:'ack'});
+      expect(await duplicate).toMatchObject({result:{isError:true,structuredContent:{result:{error:{code:'duplicate_skill'}}}}});
+
+      const remove = {name:'pdf',request_id:crypto.randomUUID()};
+      const removed = await call(token,'pitwall_remove_skill',remove);
+      expect(removed).toMatchObject({result:{structuredContent:{result:{ok:true,result:{revision:2,skill}}}}});
+      expect(await link.next()).toMatchObject({type:'loadout.apply',loadout:{revision:2,skills:[]}});
+      expect(await call(token,'pitwall_remove_skill',remove)).toEqual(removed);
+      const history = await (await fetch(origin+'/connectors',{headers:{cookie}})).text();
+      expect(history).toContain('Test connector (bot) added');
+      expect(history).toContain('removed <strong>pdf</strong>');
+      expect(history).toContain(url.replace('main',skill.source.commit));
+    } finally { await link.close(); }
+  });
+
+  it('leaves dashboard edits intact on conflict, resolution failure and a full Loadout', async () => {
+    const {daemonId:daemon, key} = await pairDaemon(origin, cookie);
+    const {access_token:token} = await connect(daemon, scope, true);
+    let link = await openLink(origin,key);
+    await link.next();
+    const add = () => call(token,'pitwall_add_skill',{url,request_id:crypto.randomUUID()});
+    const save = async (base:number, skills:unknown[]) => {
+      const response = await fetch(origin+'/api/loadout/save', {
+        method:'POST', headers:{cookie,origin,'content-type':'application/json'},
+        body:JSON.stringify({daemon,base,restore:[],loadout:{instructions:'Private',skills,mcpServers:[]}}),
+      });
+      expect(response.status).toBe(200);
+      expect(await link.next()).toMatchObject({type:'loadout.apply',loadout:{revision:base+1}});
+    };
+    try {
+      const pending = add();
+      const first = await link.next() as {request:string};
+      await save(0, []);
+      await link.close();
+      link = await openLink(origin,key);
+      expect(await link.next()).toMatchObject({type:'ack'});
+      expect(await link.next()).toEqual(first);
+      expect(await link.next()).toMatchObject({type:'loadout.apply',loadout:{revision:1}});
+
+      link.send({type:'loadout.resolved',seq:1,request:first.request,result:{ok:true,skill}});
+      expect(await link.next()).toMatchObject({type:'ack'});
+      expect(await pending).toMatchObject({result:{isError:true,structuredContent:{result:{error:{code:'revision_conflict'}}}}});
+      const failed = add();
+      const second = await link.next() as {request:string};
+      link.send({type:'loadout.resolved',seq:2,request:second.request,result:{ok:false,error:'Package too large'}});
+      expect(await link.next()).toMatchObject({type:'ack'});
+      expect(await failed).toMatchObject({result:{isError:true,structuredContent:{result:{error:{code:'resolve_failed',message:'Package too large'}}}}});
+      await save(1, Array.from({length:24},(_,i)=>({...skill,name:'skill-'+i})));
+      expect(await add()).toMatchObject({result:{isError:true,structuredContent:{result:{error:{code:'loadout_full'}}}}});
+      expect(JSON.stringify(await call(token,'pitwall_skills'))).not.toContain('Private');
+    } finally { await link.close(); }
   });
 });
 

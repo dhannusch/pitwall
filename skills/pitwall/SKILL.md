@@ -1,6 +1,6 @@
 ---
 name: pitwall
-description: Hire the owner's Claude Code and Codex workers through Pitwall (start jobs with the Pitwall connector's run tool by default so the owner sees a live job card), follow jobs, answer worker questions, and return dashboard links.
+description: Hire the owner's Claude Code and Codex workers through Pitwall (start jobs with the Pitwall connector's run tool by default so the owner sees a live job card), manage worker skills, follow jobs, answer worker questions, and return dashboard links.
 ---
 # Pitwall
 
@@ -48,6 +48,22 @@ fails, or the owner asks for it. Keep using the CLI for actions the connector
 does not offer, such as `pr`, `prune`, `start` and `autostart`. If the dashboard
 reports the computer offline, run a CLI command such as `pitwall status` on the
 worker computer to bring the daemon up, then retry the connector.
+
+## Manage worker skills
+
+When the owner asks to add or remove a skill for Pitwall, check the computer's
+saved skills with `pitwall_skills` (`pitwall:read`). Changes require the owner
+to grant **Change the skills workers get** (`pitwall:loadout`).
+
+- Call `pitwall_add_skill` with the public GitHub folder `url` containing
+  `SKILL.md`. Ask for the URL if the intended source is unclear.
+- Call `pitwall_remove_skill` with the listed `name`. Keep the pinned source
+  from the result so the owner can add it back.
+
+Pass your stable `agent` and a fresh UUID `request_id` for each change. Reuse
+both for retries and poll `pitwall_request_status` if pending. Share the
+Loadout link and pinned commit. Changes apply to new Claude and Codex jobs
+on that computer. Running and resumed jobs keep their setup.
 
 ## Hire and follow workers
 
