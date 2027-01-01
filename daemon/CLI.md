@@ -467,7 +467,7 @@ Codex runs in its `workspace-write` sandbox, which keeps every `.git` folder rea
 | `pitwall.sock` | The daemon's socket. |
 | `daemon.pid` | The running daemon's process id. |
 | `daemon.lock` | Held by the running daemon. The OS releases it when the daemon dies, so a stale socket or pid file is replaced on the next start. |
-| `daemon.log` | The background daemon's log. |
+| `daemon.log` | The background daemon's log. Known secret patterns are masked before each record is written. |
 | `jobs/<job>/work` | The job's folder. |
 | `jobs/<job>/folder.json` | The job's branch and the commit its changes are measured from. |
 

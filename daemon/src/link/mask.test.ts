@@ -6,6 +6,8 @@ const ALNUM = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
 const fill = (length: number, alphabet = ALNUM) =>
   Array.from({ length }, (_, i) => alphabet[(i * 7 + 3) % alphabet.length]).join("");
 
+const basic = (userInfo: string) => Buffer.from(userInfo).toString("base64");
+
 const privateKey = [
   "-----BEGIN OPENSSH PRIVATE KEY-----",
   fill(70),
@@ -30,6 +32,24 @@ const cases: { name: string; before: string; secret: string; after: string }[] =
   { name: "Stripe key", before: "STRIPE_SECRET_KEY=", secret: `sk_${"live"}_${fill(24)}`, after: "" },
   { name: "Stripe key", before: "STRIPE_WEBHOOK_SECRET=", secret: `whsec_${fill(32)}`, after: "" },
   { name: "bearer token", before: "curl -H 'Authorization: Bearer ", secret: fill(40, `${ALNUM}._-`), after: "' https://api.example.com" },
+  { name: "URL credentials", before: "fetch https://", secret: "fake-user:fake-p@ss", after: "@example.test/repo" },
+  { name: "URL credentials", before: "git push http://", secret: "fake-user-info", after: "@example.test" },
+  { name: "URL credentials", before: "DATABASE_URL=postgres://", secret: "app:fake-pass", after: "@db.example.test:5432/app" },
+  { name: "basic credentials", before: "Authorization: Basic ", secret: basic("fake:fake"), after: "" },
+  { name: "basic credentials", before: "curl -H 'proxy-authorization: basic ", secret: basic("fake-user:fake"), after: "' https://api.example.test" },
+  { name: "basic credentials", before: '{"Authorization":"Basic ', secret: basic("fake:fakes"), after: '"}' },
+  { name: "secret", before: "GITLAB_TOKEN=", secret: "fake1", after: " next" },
+  { name: "secret", before: "webhook_secret: ", secret: "fake-hook", after: "" },
+  { name: "secret", before: "export DB_PASSWORD='", secret: "fake db pass", after: "'" },
+  { name: "secret", before: 'ACME_API_KEY = "', secret: "fake key", after: '"' },
+  { name: "secret", before: "ACME_APIKEY=", secret: "fake-apikey", after: "" },
+  { name: "secret", before: "Access_Token: ", secret: "fake-access", after: "" },
+  { name: "secret", before: '{"refresh_token":"', secret: "fake-refresh", after: '","expires_in":3600}' },
+  { name: "secret", before: "client_secret=", secret: "fake-client", after: "" },
+  { name: "secret", before: "api_key: '", secret: "fake-api", after: "'" },
+  { name: "secret", before: "x-api-key: ", secret: "fake-header", after: "" },
+  { name: "secret", before: String.raw`{"body":"{\"api_key\":\"`, secret: String.raw`fake \\\"quoted\\\" key\\n`, after: String.raw`\",\"user\":\"me\"}"}` },
+  { name: "secret", before: String.raw`{"command":"API_KEY=\"`, secret: "fake key", after: String.raw`\" npm test"}` },
   { name: "npm token", before: "npm login ", secret: 'npm_' + "FakeOnly".repeat(5), after: " done" },
   { name: "secret", before: "//registry.npmjs.org/:_authToken=", secret: "fake-npm-value==", after: "" },
   { name: "secret", before: "password=", secret: "fake-p@ss!", after: " next" },
@@ -56,6 +76,15 @@ const normal = [
   "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==",
   "Reset the password and keep the token secret. npm_config_cache is set.",
   "tokenizer=ready mypassword=example secret sauce",
+  "git clone ssh://git@github.com:22/acme/app and git@github.com:acme/app",
+  "GET http://localhost:3000/?email=me@example.test and https://example.test/@scope/pkg",
+  "token refreshed",
+  "password prompt shown",
+  "access_token expired, so refresh_token was used and client_secret was not needed",
+  "Set ACME_API_KEY or DB_PASSWORD before you start. An api_key is required.",
+  "input_tokens: 42, max_tokens=100, token_type: bearer, api_key_id=7, secrets: 3",
+  "Basic authentication-for-internal-services works, and authorization is basic",
+  String.raw`{"text":"{\"tokens\":\"42\",\"note\":\"token refreshed\"}"}`,
   "Tests: 42 passed, 0 failed (1.83s)",
 ].join("\n");
 
@@ -74,8 +103,23 @@ describe("maskSecrets", () => {
 
   it("keeps assignment masking stable and covers entire private key blocks", () => {
     const masked = maskSecrets('secret=' + privateKey + '\ntoken=fake-example');
-    expect(masked).toBe("secret=[masked secret]\ntoken=[masked secret]");
+    expect(masked).toBe("secret=[masked private key]\ntoken=[masked secret]");
     expect(maskSecrets(masked)).toBe(masked);
+  });
+
+  it("keeps every masked case unchanged when masked again", () => {
+    for (const { before, secret, after } of cases) {
+      const once = maskSecrets(`${before}${secret}${after}`);
+      expect(maskSecrets(once)).toBe(once);
+    }
+  });
+
+  it("stays fast on long text with no secret in it", () => {
+    for (const text of [" ".repeat(100_000), "x".repeat(100_000), "a-".repeat(50_000)]) {
+      const start = performance.now();
+      expect(maskSecrets(text)).toBe(text);
+      expect(performance.now() - start).toBeLessThan(5000);
+    }
   });
 
   it("leaves normal transcript text unchanged", () => {
