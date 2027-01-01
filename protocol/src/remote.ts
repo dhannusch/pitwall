@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { SkillName } from "./loadout.ts";
 import { AgentId } from "./model.ts";
 import { JobTitle } from "./title.ts";
 
@@ -8,6 +9,17 @@ const text = z.string().trim().min(1).max(64_000);
 const id = z.string().min(1).max(100);
 const agent = z.string().trim().pipe(AgentId.max(100)).optional().describe("The calling bot's own stable agent ID, the same ID it registers with pitwall hooks set.");
 export const RemoteRequestStatus = z.object({ request_id: z.uuid(), agent });
+
+/** Handled by the dashboard. Only the folder resolution goes to the daemon. */
+export const SkillRequest = z.discriminatedUnion("op", [
+  z.object({ op: z.literal("skills"), agent }),
+  z.object({
+    op: z.literal("add_skill"),
+    url: z.url().max(500).regex(/^https:\/\/github\.com\/[^?#\s]+$/i, "Use a public GitHub folder URL."),
+    agent,
+  }),
+  z.object({ op: z.literal("remove_skill"), name: SkillName, agent }),
+]);
 
 /** Public connector operations. Internal bridge calls and login/configuration commands are excluded. */
 export const RemoteRequest = z.discriminatedUnion("op", [

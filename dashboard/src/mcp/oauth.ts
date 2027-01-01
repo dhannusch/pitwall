@@ -1,3 +1,4 @@
+import { LoadoutSkill, REMOTE_RETENTION_MS } from "@pitwall/protocol";
 import { z } from "zod";
 import { json, randomToken, sha256Hex } from "../util.ts";
 import { page } from "../ui/material/shell.ts";
@@ -9,7 +10,12 @@ const redirect = z.string().url().max(2000).refine(value => {
 });
 const Registration = z.object({ client_name: z.string().min(1).max(100), redirect_uris: z.array(redirect).min(1).max(10), token_endpoint_auth_method: z.literal("none").default("none"), grant_types: z.array(z.enum(["authorization_code", "refresh_token"])).default(["authorization_code", "refresh_token"]), response_types: z.array(z.literal("code")).default(["code"]) });
 const Authorize = z.object({ client_id: z.string().min(1).max(100), redirect_uri: redirect, response_type: z.literal("code"), code_challenge_method: z.literal("S256"), code_challenge: z.string().regex(/^[A-Za-z0-9_-]{43}$/), state: z.string().max(2000).optional(), resource: z.string().url().max(2000), scope: z.string().max(200).default("pitwall:read pitwall:jobs") });
-const scopes = new Set(["pitwall:read", "pitwall:jobs", "pitwall:folders"]);
+const permissions = new Map([
+  ["pitwall:read", "Read job results, threads, usage, allowed folders and Loadout skills"],
+  ["pitwall:jobs", "Start jobs, answer workers and stop jobs"],
+  ["pitwall:folders", "Change which folders workers may access"],
+  ["pitwall:loadout", "Change the skills workers get"],
+]);
 const error = (name: string, description: string, status = 400) => json({ error: name, error_description: description }, status);
 export type Grant = { id: string; client: string; daemon: string; scope: string; resource: string; revoked: number };
 type Options = { sql: SqlStorage; session: (request: Request) => Promise<string | null>; computers: () => { id: string; name: string; connected: boolean }[] };
@@ -63,8 +69,8 @@ export class OAuth {
   }
   metadata(url: URL): Response {
     const origin = url.origin;
-    if (['/.well-known/oauth-protected-resource','/.well-known/oauth-protected-resource/mcp'].includes(url.pathname)) return json({ resource: origin+'/mcp', authorization_servers: [origin], scopes_supported: ['pitwall:read','pitwall:jobs'], bearer_methods_supported:['header'], resource_name:'Pitwall' });
-    if (['/.well-known/oauth-authorization-server','/.well-known/openid-configuration'].includes(url.pathname)) return json({ issuer: origin, authorization_endpoint:origin+'/oauth/authorize', token_endpoint:origin+'/oauth/token', registration_endpoint:origin+'/oauth/register', revocation_endpoint:origin+'/oauth/revoke', response_types_supported:['code'], grant_types_supported:['authorization_code','refresh_token'], token_endpoint_auth_methods_supported:['none'], code_challenge_methods_supported:['S256'], scopes_supported:[...scopes], client_id_metadata_document_supported:false });
+    if (['/.well-known/oauth-protected-resource','/.well-known/oauth-protected-resource/mcp'].includes(url.pathname)) return json({ resource: origin+'/mcp', authorization_servers: [origin], scopes_supported: [...permissions.keys()], bearer_methods_supported:['header'], resource_name:'Pitwall' });
+    if (['/.well-known/oauth-authorization-server','/.well-known/openid-configuration'].includes(url.pathname)) return json({ issuer: origin, authorization_endpoint:origin+'/oauth/authorize', token_endpoint:origin+'/oauth/token', registration_endpoint:origin+'/oauth/register', revocation_endpoint:origin+'/oauth/revoke', response_types_supported:['code'], grant_types_supported:['authorization_code','refresh_token'], token_endpoint_auth_methods_supported:['none'], code_challenge_methods_supported:['S256'], scopes_supported:[...permissions.keys()], client_id_metadata_document_supported:false });
     return error('invalid_request','Unknown metadata endpoint.',404);
   }
   async body(request: Request, isJson = false): Promise<unknown | Response> {
@@ -99,11 +105,11 @@ export class OAuth {
       if (input.resource !== origin+'/mcp') return error('invalid_target','This authorization is only for this Pitwall MCP endpoint.');
       const requested = input.scope.split(/\s+/).filter(Boolean);
       if (!requested.includes('pitwall:read')) return error('invalid_scope','Connector requests must include pitwall:read.');
-      if (!requested.length || requested.some(scope=>!scopes.has(scope))) return error('invalid_scope','Unknown connector permission.');
+      if (!requested.length || requested.some(scope=>!permissions.has(scope))) return error('invalid_scope','Unknown connector permission.');
       const csrf = randomToken(32);
       this.sql.exec('INSERT INTO mcp_consents VALUES (?, ?, ?, ?)',await sha256Hex(csrf),await sha256Hex(session),JSON.stringify(input),Date.now()+600_000);
       const computers = this.options.computers().toSorted((a,b)=>Number(b.connected)-Number(a.connected));
-      return page({title:'Connect to Pitwall',formActionOrigins:[new URL(input.redirect_uri).origin],body:`<h1>Connect ${esc(metadata.client_name)}</h1><p>This connector will act on the computer you choose.</p><p>Client callback: <code>${esc(new URL(input.redirect_uri).origin)}</code></p><form method="post"><input type="hidden" name="consent" value="${csrf}"><label>Computer<select name="daemon" required>${computers.map(d=>`<option value="${esc(d.id)}">${esc(d.name)}${d.connected?'':' · Offline'}</option>`).join('')}</select></label><p>Allow this connector to:</p>${requested.map(scope=>`<label style="display:block;margin:16px 0"><input type="checkbox" name="${scope}" value="yes"${scope==='pitwall:folders'?'':' checked'}${scope==='pitwall:read'?' required':''}> ${scope==='pitwall:read'?'Read job results, threads, usage and allowed folders':scope==='pitwall:jobs'?'Start jobs, answer workers and stop jobs':'Change which folders workers may access'}</label>`).join('')}<p>The connector can read the data returned by these tools. Tool logins stay on your computer.</p><p style="margin:20px 0">${computers.length?'<button name="decision" value="allow">Connect</button> ':''}<button name="decision" value="deny">Cancel</button></p></form>`});
+      return page({title:'Connect to Pitwall',formActionOrigins:[new URL(input.redirect_uri).origin],body:`<h1>Connect ${esc(metadata.client_name)}</h1><p>This connector will act on the computer you choose.</p><p>Client callback: <code>${esc(new URL(input.redirect_uri).origin)}</code></p><form method="post"><input type="hidden" name="consent" value="${csrf}"><label>Computer<select name="daemon" required>${computers.map(d=>`<option value="${esc(d.id)}">${esc(d.name)}${d.connected?'':' · Offline'}</option>`).join('')}</select></label><p>Allow this connector to:</p>${requested.map(scope=>`<label style="display:block;margin:16px 0"><input type="checkbox" name="${scope}" value="yes"${scope==='pitwall:read'||scope==='pitwall:jobs'?' checked':''}${scope==='pitwall:read'?' required':''}> ${permissions.get(scope)}</label>`).join('')}<p>The connector can read the data returned by these tools. Tool logins stay on your computer.</p><p style="margin:20px 0">${computers.length?'<button name="decision" value="allow">Connect</button> ':''}<button name="decision" value="deny">Cancel</button></p></form>`});
     }
     if (request.method !== 'POST' || request.headers.get('origin') !== origin) return error('invalid_request','Submit consent from Pitwall.',403);
     const raw = await this.body(request); if (raw instanceof Response) return raw;
@@ -165,6 +171,28 @@ export class OAuth {
     this.sql.exec('INSERT INTO mcp_tokens VALUES (?, ?, ?, ?)',refreshHash,grant.id,'refresh',Date.now()+30*86400_000);
     return json({access_token:access,token_type:'Bearer',expires_in:3600,refresh_token:refresh,scope:grant.scope},200,{'pragma':'no-cache'});
   }
+  private skillChanges(): string {
+    const changes = this.sql.exec<{
+      daemon:string; client:string; agent:string; op:string; revision:number; skill:string;
+    }>(`SELECT r.daemon, c.data ->> '$.client_name' AS client, coalesce(r.command ->> '$.agent', r.agent) AS agent,
+              r.command ->> '$.op' AS op, r.result ->> '$.result.revision' AS revision, r.result ->> '$.result.skill' AS skill
+         FROM mcp_requests r JOIN mcp_grants g ON g.id = r.grant_id JOIN mcp_clients c ON c.id = g.client
+         WHERE r.created > ? AND r.command ->> '$.op' IN ('add_skill', 'remove_skill') AND r.result ->> '$.ok' = 1
+         ORDER BY r.created DESC LIMIT 25`, Date.now() - REMOTE_RETENTION_MS).toArray();
+    if (!changes.length) return '';
+    const computers = this.options.computers();
+    const rows = changes.map(change => {
+      const {name, source} = LoadoutSkill.parse(JSON.parse(change.skill));
+      const computer = computers.find(d => d.id === change.daemon)?.name ?? change.daemon;
+      const folder = `https://github.com/${source.repo}/tree/${source.commit}/${source.path.split('/').map(encodeURIComponent).join('/')}`;
+      return `<li style="margin-top:16px">${esc(change.client)} (${esc(change.agent)}) ${change.op === 'add_skill' ? 'added' : 'removed'} <strong>${esc(name)}</strong>
+        on ${esc(computer)} · <a href="/loadout?daemon=${encodeURIComponent(change.daemon)}">Loadout</a> revision ${esc(change.revision)}
+        <br><code>${esc(folder)}</code></li>`;
+    });
+    return `<section class="well" style="padding:24px;margin-top:20px;overflow-wrap:anywhere"><h2>Recent skill changes</h2>
+      <p>Up to 25 changes from the last seven days. To restore a removed skill, paste its pinned URL into Add skill in Loadout.</p>
+      <ul>${rows.join('')}</ul></section>`;
+  }
   async connections(request: Request): Promise<Response> {
     const session = await this.options.session(request);
     if (!session) return page({title:'Sign in',status:401,body:'<h1>Sign in to manage connectors</h1>'});
@@ -176,6 +204,6 @@ export class OAuth {
       this.sql.exec('UPDATE mcp_grants SET revoked = 1 WHERE id = ?',parsed.data.grant);
     } else if (request.method !== 'GET') return error('invalid_request','Method not allowed.',405);
     const grants = this.sql.exec<Grant>('SELECT * FROM mcp_grants WHERE revoked = 0').toArray();
-    return page({title:'Connectors',current:'connectors',body:`<h1>Connectors</h1><p>Add this server URL in your agent’s custom connector:</p><p style="margin:16px 0;overflow-wrap:anywhere"><code>${esc(new URL(request.url).origin+'/mcp')}</code></p><p>You choose the computer and permissions when connecting.</p><p>Revoking a connection blocks new requests. Requests already accepted may finish, and running jobs keep working.</p>${grants.map(grant=>{const client=this.one<{data:string}>('SELECT data FROM mcp_clients WHERE id = ?',grant.client);const name=client?Registration.parse(JSON.parse(client.data)).client_name:'Connector';return `<section class="well" style="padding:24px;margin-top:20px"><h2>${esc(name)}</h2><p>${esc(this.options.computers().find(d=>d.id===grant.daemon)?.name ?? grant.daemon)}</p><p>${esc(grant.scope.split(' ').map(scope=>scope==='pitwall:read'?'Read jobs and usage':scope==='pitwall:jobs'?'Start, reply and stop jobs':'Manage allowed folders').join(' · '))}</p><form method="post"><input type="hidden" name="grant" value="${esc(grant.id)}"><button>Revoke access</button></form></section>`}).join('')||'<p>No connected clients.</p>'}`});
+    return page({title:'Connectors',current:'connectors',body:`<h1>Connectors</h1><p>Add this server URL in your agent’s custom connector:</p><p style="margin:16px 0;overflow-wrap:anywhere"><code>${esc(new URL(request.url).origin+'/mcp')}</code></p><p>You choose the computer and permissions when connecting.</p><p>Revoking a connection blocks new requests. Requests already accepted may finish, and running jobs keep working.</p>${grants.map(grant=>{const client=this.one<{data:string}>('SELECT data FROM mcp_clients WHERE id = ?',grant.client);const name=client?Registration.parse(JSON.parse(client.data)).client_name:'Connector';return `<section class="well" style="padding:24px;margin-top:20px"><h2>${esc(name)}</h2><p>${esc(this.options.computers().find(d=>d.id===grant.daemon)?.name ?? grant.daemon)}</p><p>${esc(grant.scope.split(' ').map(scope=>permissions.get(scope)).join(' · '))}</p><form method="post"><input type="hidden" name="grant" value="${esc(grant.id)}"><button>Revoke access</button></form></section>`}).join('')||'<p>No connected clients.</p>'}${this.skillChanges()}`});
   }
 }

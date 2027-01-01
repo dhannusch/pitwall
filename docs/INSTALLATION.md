@@ -90,6 +90,8 @@ Add the dashboard's MCP URL as a remote MCP connector in your bot platform. Use 
 
 The endpoint uses OAuth. On the Pitwall Connect page, the owner signs in, selects the paired computer, and approves the requested scopes. If the Connect window asks the owner to sign in, choose **Sign in with a device**. On a signed-in device, open **Settings → Devices → Approve a device** and approve the displayed code. Continue in the original Connect window.
 
+To let a bot manage worker skills, have the connector request `pitwall:loadout` and check **Change the skills workers get** at consent. It starts unchecked. Reconnect to grant it to an existing connector. Read access alone lets the bot list saved skills with `pitwall_skills`. With permission, it can add a public GitHub folder containing `SKILL.md` with `pitwall_add_skill` or remove a skill by name with `pitwall_remove_skill`. Review or undo changes in **Loadout**. They affect new jobs for both tools on the selected computer. **Settings → Connectors** shows up to 25 changes from the past seven days, including pinned URLs for adding removed skills back.
+
 Start jobs with the connector's `pitwall_run` tool. Pass a fresh UUID as `request_id` for each new job and reuse it only to retry the same submission. Clients that support MCP Apps show the owner a live job card in chat. Keep the text and dashboard link fallback. Use the CLI to start jobs only when the connector is unavailable, the connector fails, or the owner asks.
 
 ### Wake the hiring bot by webhook (recommended default)
