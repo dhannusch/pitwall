@@ -17,6 +17,8 @@ const permissions = new Map([
   ["pitwall:folders", "Change which folders workers may access"],
   ["pitwall:loadout", "Change the skills workers get"],
 ]);
+const scopes = (value: string) => value.split(/\s+/).filter(Boolean);
+const unknownScope = (scope: string) => !permissions.has(scope);
 const error = (name: string, description: string, status = 400) => json({ error: name, error_description: description }, status);
 export type Grant = { id: string; client: string; daemon: string; scope: string; resource: string; revoked: number };
 type Options = {
@@ -107,43 +109,51 @@ export class OAuth {
       const metadata = Registration.parse(JSON.parse(client.data));
       if (!metadata.redirect_uris.includes(input.redirect_uri)) return error('invalid_request','Redirect URI does not match the registered client.');
       if (input.resource !== origin+'/mcp') return error('invalid_target','This authorization is only for this Pitwall MCP endpoint.');
-      const requested = input.scope.split(/\s+/).filter(Boolean);
+      const requested = scopes(input.scope);
       if (!requested.includes('pitwall:read')) return error('invalid_scope','Connector requests must include pitwall:read.');
-      if (!requested.length || requested.some(scope=>!permissions.has(scope))) return error('invalid_scope','Unknown connector permission.');
+      if (requested.some(unknownScope)) return error('invalid_scope','Unknown connector permission.');
       const csrf = randomToken(32);
       this.sql.exec('INSERT INTO mcp_consents VALUES (?, ?, ?, ?)',await sha256Hex(csrf),await sha256Hex(session),JSON.stringify(input),Date.now()+600_000);
       const computers = this.options.computers().toSorted((a,b)=>Number(b.connected)-Number(a.connected));
-      return page({title:'Connect to Pitwall',formActionOrigins:[new URL(input.redirect_uri).origin],body:`<h1>Connect ${esc(metadata.client_name)}</h1><p>This connector will act on the computer you choose.</p><p>Client callback: <code>${esc(new URL(input.redirect_uri).origin)}</code></p><form method="post"><input type="hidden" name="consent" value="${csrf}"><label>Computer<select name="daemon" required>${computers.map(d=>`<option value="${esc(d.id)}">${esc(d.name)}${d.connected?'':' · Offline'}</option>`).join('')}</select></label><p>Allow this connector to:</p>${requested.map(scope=>`<label style="display:block;margin:16px 0"><input type="checkbox" name="${scope}" value="yes"${scope==='pitwall:read'||scope==='pitwall:jobs'?' checked':''}${scope==='pitwall:read'?' required':''}> ${permissions.get(scope)}</label>`).join('')}<p>The connector can read the data returned by these tools. Tool logins stay on your computer.</p><p style="margin:20px 0">${computers.length?'<button name="decision" value="allow">Connect</button> ':''}<button name="decision" value="deny">Cancel</button></p></form>`});
+      const checkboxes = [...permissions].map(([scope, label]) => {
+        const required = scope === 'pitwall:read';
+        const checked = required || (scope === 'pitwall:jobs' && requested.includes(scope));
+        return `<label style="display:block;margin:16px 0"><input type="checkbox" name="${scope}" value="yes"${checked?' checked':''}${required?' required':''}> ${label}</label>`;
+      }).join('');
+      return page({title:'Connect to Pitwall',formActionOrigins:[new URL(input.redirect_uri).origin],body:`<h1>Connect ${esc(metadata.client_name)}</h1><p>This connector will act on the computer you choose.</p><p>Client callback: <code>${esc(new URL(input.redirect_uri).origin)}</code></p><form method="post"><input type="hidden" name="consent" value="${csrf}"><label>Computer<select name="daemon" required>${computers.map(d=>`<option value="${esc(d.id)}">${esc(d.name)}${d.connected?'':' · Offline'}</option>`).join('')}</select></label><p>Allow this connector to:</p>${checkboxes}<p>The connector can read the data returned by these tools. Tool logins stay on your computer.</p><p style="margin:20px 0">${computers.length?'<button name="decision" value="allow">Connect</button> ':''}<button name="decision" value="deny">Cancel</button></p></form>`});
     }
     if (request.method !== 'POST' || request.headers.get('origin') !== origin) return error('invalid_request','Submit consent from Pitwall.',403);
     const raw = await this.body(request); if (raw instanceof Response) return raw;
     const parsed = z.object({consent:z.string().max(100),daemon:z.string().max(100).optional(),decision:z.enum(['allow','deny'])}).passthrough().safeParse(raw);
     if (!parsed.success) return error('invalid_request','Invalid consent.');
-    const hash = await sha256Hex(parsed.data.consent), sessionHash = await sha256Hex(session);
+    const {daemon, consent, decision, ...choices} = parsed.data;
+    const hash = await sha256Hex(consent), sessionHash = await sha256Hex(session);
     const held = this.one<{data:string}>('SELECT data FROM mcp_consents WHERE hash = ? AND session = ? AND expires > ?',hash,sessionHash,Date.now());
     if (!held) return error('invalid_request','Consent expired. Reconnect to start again.');
     const input = Authorize.parse(JSON.parse(held.data));
     const callback = new URL(input.redirect_uri);
     if (input.state !== undefined) callback.searchParams.set('state',input.state);
     callback.searchParams.set('iss',origin);
-    if (parsed.data.decision === 'deny') { this.sql.exec('DELETE FROM mcp_consents WHERE hash = ?',hash); callback.searchParams.set('error','access_denied'); return this.redirect(callback); }
-    const daemon = parsed.data.daemon;
-    const granted = input.scope.split(/\s+/).filter(scope=>parsed.data[scope]==='yes').join(' ');
-    if (!granted.split(' ').includes('pitwall:read')) return error('invalid_scope','Read access is required. Select it or cancel this connection.');
+    if (decision === 'deny') { this.sql.exec('DELETE FROM mcp_consents WHERE hash = ?',hash); callback.searchParams.set('error','access_denied'); return this.redirect(callback); }
+    if (Object.keys(choices).some(unknownScope)) return error('invalid_scope','Unknown connector permission.');
+    const granted = [...permissions.keys()].filter(scope => choices[scope] === 'yes');
+    if (!granted.includes('pitwall:read')) return error('invalid_scope','Read access is required. Select it or cancel this connection.');
     const code = randomToken(32), codeHash = await sha256Hex(code), grant = crypto.randomUUID();
     if (!this.options.computers().some(d=>d.id===daemon)) return error('invalid_request','Choose a paired computer.');
     // No await between consuming consent and storing the code.
     if (this.sql.exec('DELETE FROM mcp_consents WHERE hash = ? RETURNING hash',hash).toArray().length !== 1) return error('invalid_request','Consent already used.');
-    this.sql.exec('INSERT INTO mcp_grants (id,client,daemon,scope,resource) VALUES (?, ?, ?, ?, ?)',grant,input.client_id,daemon,granted,input.resource);
+    this.sql.exec('INSERT INTO mcp_grants (id,client,daemon,scope,resource) VALUES (?, ?, ?, ?, ?)',grant,input.client_id,daemon,granted.join(' '),input.resource);
     this.sql.exec('INSERT INTO mcp_codes VALUES (?, ?, ?, ?)',codeHash,JSON.stringify(input),grant,Date.now()+120_000);
     callback.searchParams.set('code',code); return this.redirect(callback);
   }
   redirect(url: URL): Response { return new Response(null,{status:303,headers:{location:url.href,'cache-control':'no-store','referrer-policy':'no-referrer'}}); }
   async token(request: Request): Promise<Response> {
     const raw = await this.body(request); if (raw instanceof Response) return raw;
-    const input = z.object({grant_type:z.enum(['authorization_code','refresh_token']),client_id:z.string().max(100),resource:z.string().max(2000),code:z.string().max(200).optional(),redirect_uri:z.string().max(2000).optional(),code_verifier:z.string().regex(/^[A-Za-z0-9._~-]{43,128}$/).optional(),refresh_token:z.string().max(200).optional()}).safeParse(raw);
+    const input = z.object({grant_type:z.enum(['authorization_code','refresh_token']),client_id:z.string().max(100),resource:z.string().max(2000),code:z.string().max(200).optional(),redirect_uri:z.string().max(2000).optional(),code_verifier:z.string().regex(/^[A-Za-z0-9._~-]{43,128}$/).optional(),refresh_token:z.string().max(200).optional(),scope:z.string().max(200).optional()}).safeParse(raw);
     if (!input.success) return error('invalid_request','Invalid token request.');
     const data = input.data; let grant: Grant | null = null; let consume: () => boolean;
+    // Clients may repeat their original scopes. Only the owner's grant determines token permissions.
+    if (data.scope && scopes(data.scope).some(unknownScope)) return error('invalid_scope','Unknown connector permission.');
     if (data.grant_type === 'authorization_code') {
       if (!data.code || !data.code_verifier) return error('invalid_grant','Pass the code and PKCE verifier.');
       const hash = await sha256Hex(data.code);

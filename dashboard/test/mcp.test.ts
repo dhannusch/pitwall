@@ -11,12 +11,19 @@ afterAll(()=>dashboard?.server.close());
 const verifier='a'.repeat(64), challenge=createHash('sha256').update(verifier).digest('base64url');
 const callback='https://client.example/callback';
 const form=(path:string,body:Record<string,string>,headers:Record<string,string>={})=>fetch(origin+path,{method:'POST',redirect:'manual',headers:{'content-type':'application/x-www-form-urlencoded',...headers},body:new URLSearchParams(body)});
-async function authorize(daemon:string,scope='pitwall:read pitwall:jobs',folder=false,loadout=false){
+async function authorize(daemon:string,scope?:string,folder=false,loadout=false){
   const registration=await fetch(origin+'/oauth/register',{method:'POST',body:JSON.stringify({client_name:'Test connector',redirect_uris:[callback],token_endpoint_auth_method:'none'}),headers:{'content-type':'application/json'}}).then(r=>r.json()) as {client_id:string};
-  const params=new URLSearchParams({client_id:registration.client_id,redirect_uri:callback,response_type:'code',code_challenge:challenge,code_challenge_method:'S256',resource:origin+'/mcp',scope,state:'client-state'});
+  const params=new URLSearchParams({client_id:registration.client_id,redirect_uri:callback,response_type:'code',code_challenge:challenge,code_challenge_method:'S256',resource:origin+'/mcp',state:'client-state'});
+  if (scope !== undefined) params.set('scope', scope);
   const consent=await fetch(origin+'/oauth/authorize?'+params,{headers:{cookie}});expect(consent.status).toBe(200);expect(consent.headers.get('content-security-policy')).toContain("form-action 'self' https://client.example;");
   const html=await consent.text();const csrf=/name="consent" value="([^"]+)"/.exec(html)![1]!;
-  const approval=await form('/oauth/authorize',{consent:csrf,daemon,decision:'allow','pitwall:read':'yes','pitwall:jobs':'yes',...(folder?{'pitwall:folders':'yes'}:{}),...(loadout?{'pitwall:loadout':'yes'}:{})},{cookie,origin});
+  const choices: Record<string,string> = {};
+  for (const [, name, attributes] of html.matchAll(/<input type="checkbox" name="([^"]+)"([^>]*)>/g)) {
+    if (attributes!.includes('checked')) choices[name!] = 'yes';
+  }
+  if (folder) choices['pitwall:folders'] = 'yes';
+  if (loadout) choices['pitwall:loadout'] = 'yes';
+  const approval=await form('/oauth/authorize',{consent:csrf,daemon,decision:'allow',...choices},{cookie,origin});
   expect(approval.status).toBe(303);const url=new URL(approval.headers.get('location')!);expect(url.searchParams.get('state')).toBe('client-state');
   return {client:registration.client_id,code:url.searchParams.get('code')!,csrf,html};
 }
@@ -24,17 +31,60 @@ const exchange=(client:string,code:string,overrides:Record<string,string>={})=>f
 async function connect(daemon:string,scope?:string,loadout=false){const auth=await authorize(daemon,scope,false,loadout);const tokens=await (await exchange(auth.client,auth.code)).json() as {access_token:string;refresh_token:string};return {...tokens,...auth};}
 const rpc=(token:string,method:string,params:unknown={},extra:Record<string,string>={})=>fetch(origin+'/mcp',{method:'POST',headers:{authorization:'Bearer '+token,'content-type':'application/json',accept:'application/json, text/event-stream',...extra},body:JSON.stringify({jsonrpc:'2.0',id:1,method,params})});
 
+const tools = async (token:string) => {
+  const list = await (await rpc(token, 'tools/list')).json() as {result:{tools:{name:string}[]}};
+  return list.result.tools.map(tool => tool.name);
+};
+
 describe('OAuth connector boundary',()=>{
   it('discovers OAuth without accepting daemon keys or browser sessions as connector access',async()=>{
     const metadata=await fetch(origin+'/.well-known/oauth-protected-resource/mcp').then(r=>r.json());expect(metadata).toMatchObject({resource:origin+'/mcp',authorization_servers:[origin]});
     const auth=await fetch(origin+'/.well-known/oauth-authorization-server').then(r=>r.json());expect(auth).toMatchObject({code_challenge_methods_supported:['S256']});
     for (const discovery of [metadata, auth]) {
-      expect(discovery).toMatchObject({scopes_supported:expect.arrayContaining(['pitwall:loadout'])});
+      expect(discovery).toMatchObject({scopes_supported:['pitwall:read','pitwall:jobs','pitwall:folders','pitwall:loadout']});
     }
     const {key}=await pairDaemon(origin,cookie);
     expect((await rpc(key,'initialize')).status).toBe(401);
     const noToken=await fetch(origin+'/mcp',{headers:{cookie}});expect(noToken.status).toBe(401);expect(noToken.headers.get('www-authenticate')).toContain('resource_metadata');
     for(const uri of ['javascript:alert(1)','https://user:pass@example.com/cb','https://example.com/#fragment','http://example.com/cb'])expect((await fetch(origin+'/oauth/register',{method:'POST',body:JSON.stringify({client_name:'Bad',redirect_uris:[uri]})})).status).toBe(400);
+  });
+  it('offers every permission without a scope parameter and grants only the defaults', async () => {
+    const {daemonId} = await pairDaemon(origin, cookie);
+    const auth = await connect(daemonId);
+    expect(auth.html.match(/<input type="checkbox"[^>]*>/g)).toEqual([
+      '<input type="checkbox" name="pitwall:read" value="yes" checked required>',
+      '<input type="checkbox" name="pitwall:jobs" value="yes" checked>',
+      '<input type="checkbox" name="pitwall:folders" value="yes">',
+      '<input type="checkbox" name="pitwall:loadout" value="yes">',
+    ]);
+    expect(auth).toMatchObject({scope:'pitwall:read pitwall:jobs'});
+    const names = await tools(auth.access_token);
+    expect(names).toContain('pitwall_run');
+    expect(names).not.toContain('pitwall_allow');
+    expect(names).not.toContain('pitwall_create_skill');
+  });
+  it('keeps owner-selected permissions beyond the client request across refresh', async () => {
+    const {daemonId} = await pairDaemon(origin, cookie);
+    const basics = 'pitwall:read pitwall:jobs';
+    const auth = await authorize(daemonId, basics, true, true);
+    expect(auth.html).toContain('Change which folders workers may access');
+    expect(auth.html).toContain('Change the skills workers get');
+    const scope = basics + ' pitwall:folders pitwall:loadout';
+    const stored = await (await ownerStorage(dashboard)).exec('SELECT scope FROM mcp_grants WHERE client = ?', auth.client);
+    expect(stored).toEqual([{scope}]);
+    const invalid = await exchange(auth.client, auth.code, {scope:'pitwall:unknown'});
+    expect(invalid.status).toBe(400);
+    expect(await invalid.json()).toMatchObject({error:'invalid_scope'});
+    const issued = await (await exchange(auth.client, auth.code)).json() as {access_token:string;refresh_token:string};
+    const refreshed = await (await form('/oauth/token', {
+      grant_type:'refresh_token', client_id:auth.client, resource:origin+'/mcp', refresh_token:issued.refresh_token, scope:basics,
+    })).json() as {access_token:string};
+    for (const token of [issued, refreshed]) {
+      expect(token).toMatchObject({scope});
+      expect(await tools(token.access_token)).toEqual(expect.arrayContaining([
+        'pitwall_allow','pitwall_add_skill','pitwall_create_skill','pitwall_remove_skill',
+      ]));
+    }
   });
   it('binds single-use codes to the client, redirect, resource and PKCE, and stores only token hashes',async()=>{
     const {daemonId}=await pairDaemon(origin,cookie);const auth=await authorize(daemonId);
@@ -62,10 +112,19 @@ describe('OAuth connector boundary',()=>{
     const {daemonId}=await pairDaemon(origin,cookie);const auth=await authorize(daemonId,'pitwall:read pitwall:jobs pitwall:folders');
     const minimal=new URLSearchParams({client_id:auth.client,redirect_uri:callback,response_type:'code',code_challenge:challenge,code_challenge_method:'S256',resource:origin+'/mcp',scope:'pitwall:jobs'});
     expect((await fetch(origin+'/oauth/authorize?'+minimal,{headers:{cookie}})).status).toBe(400);
+    minimal.set('scope','pitwall:read pitwall:unknown');
+    const unknown = await fetch(origin+'/oauth/authorize?'+minimal,{headers:{cookie}});
+    expect(unknown.status).toBe(400);
+    expect(await unknown.json()).toMatchObject({error:'invalid_scope'});
     minimal.set('scope','pitwall:read pitwall:jobs');
     const another=await fetch(origin+'/oauth/authorize?'+minimal,{headers:{cookie}}).then(r=>r.text());
     const held=/name="consent" value="([^"]+)"/.exec(another)![1]!;
     expect((await form('/oauth/authorize',{consent:held,daemon:daemonId,decision:'allow','pitwall:jobs':'yes'},{cookie,origin})).status).toBe(400);
+    const forged = await form('/oauth/authorize', {
+      consent:held, daemon:daemonId, decision:'allow', 'pitwall:read':'yes', 'pitwall:unknown':'yes',
+    }, {cookie,origin});
+    expect(forged.status).toBe(400);
+    expect(await forged.json()).toMatchObject({error:'invalid_scope'});
     expect(auth.html).toContain('Change which folders');expect(auth.html).not.toContain('name="pitwall:folders" value="yes" checked');
     expect((await form('/oauth/authorize',{consent:auth.csrf,daemon:daemonId,decision:'allow'},{cookie,origin})).status).toBe(400);
     const tokens=await (await exchange(auth.client,auth.code)).json() as {access_token:string};
@@ -89,14 +148,10 @@ describe('Loadout skills over MCP', () => {
   };
   const call = async (token:string, name:string, args:object = {}) =>
     (await rpc(token, 'tools/call', {name, arguments:args})).json();
-  const tools = async (token:string) => {
-    const list = await (await rpc(token, 'tools/list')).json() as {result:{tools:{name:string}[]}};
-    return list.result.tools.map(tool => tool.name);
-  };
-
   it('offers writes unchecked and only exposes saved skills to a read grant', async () => {
     const {daemonId} = await pairDaemon(origin, cookie);
     const reader = await connect(daemonId, scope);
+    expect(reader).toMatchObject({scope:'pitwall:read'});
     expect(reader.html).toContain('name="pitwall:loadout" value="yes"> Change the skills workers get');
     const names = await tools(reader.access_token);
     expect(names).toContain('pitwall_skills');
